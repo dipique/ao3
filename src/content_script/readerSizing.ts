@@ -1,4 +1,7 @@
+import type { ChapterJumps, NavDirection } from '#content_script/chapterNav.ts'
+
 import { ADDON_CLASS } from '#common'
+import { CHAPTER_NAV_ACTIONS, CHAPTER_NAV_LABELS, chapterJumps, pageJumps } from '#content_script/chapterNav.ts'
 import { borrowMenuTrigger } from '#content_script/contextTrigger.js'
 import { workPageTitle } from '#content_script/workPage.ts'
 
@@ -13,6 +16,9 @@ import { workPageTitle } from '#content_script/workPage.ts'
  *   column; dragging either one narrows or widens the (centred) column, down to a
  *   {@link MIN_WIDTH_REM} floor. They ride the viewport while the title scrolls
  *   away, so right-clicking one opens the title's work menu.
+ * - **Step between chapters.** When the page shows a whole work of more than one
+ *   chapter, each handle carries arrows above its grip (jump to top, previous
+ *   chapter) and below it (next chapter, jump to bottom).
  *
  * Both values persist in the page's own `localStorage` (see {@link LS_SCALE} /
  * {@link LS_WIDTH}), so they're per-device and never travel through the synced
@@ -26,6 +32,7 @@ import { workPageTitle } from '#content_script/workPage.ts'
 const HANDLE_CLASS = `${ADDON_CLASS}--reader-handle`
 const LEFT_HANDLE_CLASS = `${ADDON_CLASS}--reader-handle-left`
 const RIGHT_HANDLE_CLASS = `${ADDON_CLASS}--reader-handle-right`
+const ARROW_CLASS = `${ADDON_CLASS}--reader-arrow`
 /** Body class set while any of our handles is being dragged (kills text selection page-wide). */
 const RESIZING_CLASS = `${ADDON_CLASS}--resizing`
 
@@ -77,6 +84,74 @@ function makeHandle(sideClass: string): HTMLElement {
   return handle
 }
 
+const NAV_ORDER = ['top', 'previous', 'next', 'bottom'] as const
+
+function makeArrow(direction: NavDirection, onJump: (direction: NavDirection) => void): HTMLButtonElement {
+  const arrow = document.createElement('button')
+  arrow.type = 'button'
+  arrow.className = `${ARROW_CLASS} ${ARROW_CLASS}-${direction}`
+  arrow.title = CHAPTER_NAV_LABELS[direction]
+  arrow.tabIndex = -1
+  arrow.dataset.ao3eAction = CHAPTER_NAV_ACTIONS[direction]
+  arrow.addEventListener('click', () => onJump(direction))
+  return arrow
+}
+
+/**
+ * Jump-to-top, previous/next chapter and jump-to-bottom arrows for the given
+ * handles, or null unless the page shows more than one chapter (a whole work; a
+ * single chapter's page has one).
+ */
+function attachChapterArrows(chaptersRegion: HTMLElement | null, handles: HTMLElement[]) {
+  const chapters = [...chaptersRegion?.querySelectorAll<HTMLElement>(':scope > .chapter[id^="chapter-"]') ?? []]
+  if (chapters.length < 2)
+    return null
+
+  let jumps: ChapterJumps = { previous: null, next: null }
+  const jump = (direction: NavDirection): void => {
+    if (direction === 'top') {
+      window.scrollTo({ top: 0 })
+    }
+    else if (direction === 'bottom') {
+      window.scrollTo({ top: document.documentElement.scrollHeight })
+    }
+    else {
+      const target = jumps[direction]
+      if (target !== null)
+        chapters[target]!.scrollIntoView({ block: 'start' })
+    }
+  }
+
+  // Top and previous sit above the grip, next and bottom below it.
+  const arrows = handles.flatMap((handle) => {
+    const made = NAV_ORDER.map(direction => ({ direction, button: makeArrow(direction, jump) }))
+    handle.prepend(made[0]!.button, made[1]!.button)
+    handle.append(made[2]!.button, made[3]!.button)
+    return made
+  })
+
+  const update = (): void => {
+    const view = {
+      viewportHeight: window.innerHeight,
+      scrollY: window.scrollY,
+      atBottom: Math.ceil(window.scrollY + window.innerHeight) >= document.documentElement.scrollHeight,
+    }
+    jumps = chapterJumps(chapters.map(c => c.getBoundingClientRect().top), view)
+    const page = pageJumps(view)
+    const open: Record<NavDirection, boolean> = {
+      top: page.top,
+      previous: jumps.previous !== null,
+      next: jumps.next !== null,
+      bottom: page.bottom,
+    }
+    for (const { direction, button } of arrows)
+      button.disabled = !open[direction]
+  }
+
+  update()
+  return { update }
+}
+
 export function attachReaderSizing(workskin: HTMLElement): ReaderSizing {
   // ---- Font scale (zoom gesture) --------------------------------------
   let scale = clampScale(Number.parseFloat(localStorage.getItem(LS_SCALE) ?? '') || 1)
@@ -117,6 +192,7 @@ export function attachReaderSizing(workskin: HTMLElement): ReaderSizing {
   // The chapter text region; grips are kept within it vertically so they never
   // drift up over the work's header/preface (falls back to the whole column).
   const chapters = workskin.querySelector<HTMLElement>('#chapters')
+  const chapterArrows = attachChapterArrows(chapters, [leftHandle, rightHandle])
 
   // Re-place the handles on the column's current screen edges, and pin their
   // centre to the viewport's vertical middle — clamped to the #chapters region
@@ -129,6 +205,7 @@ export function attachReaderSizing(workskin: HTMLElement): ReaderSizing {
     const y = Math.min(Math.max(window.innerHeight / 2, region.top), region.bottom)
     leftHandle.style.top = `${y}px`
     rightHandle.style.top = `${y}px`
+    chapterArrows?.update()
   }
 
   // Apply the effective width = min(target, what currently fits) and re-place
@@ -159,7 +236,7 @@ export function attachReaderSizing(workskin: HTMLElement): ReaderSizing {
   window.addEventListener('resize', onViewportChange)
 
   const beginDrag = (side: 'left' | 'right') => (e: PointerEvent): void => {
-    if (e.button !== 0)
+    if (e.button !== 0 || (e.target as Element).closest(`.${ARROW_CLASS}`))
       return
     e.preventDefault()
     const handle = e.currentTarget as HTMLElement

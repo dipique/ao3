@@ -135,6 +135,76 @@
   transform: translate(-50%, -50%) scale(1.3);
 }
 
+/* Chapter arrows on a handle, on a whole work of several chapters: previous
+   and next chapter at its top and bottom, and jump to top and bottom just
+   outside it as doubled triangles. Triangles to match the grip's geometry,
+   fainter than the grip until pointed at. */
+.AO3E--reader-arrow {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  /* Faded as a whole, so a doubled triangle's overlap doesn't darken. */
+  opacity: 0.2;
+  transition: opacity 0.15s ease;
+}
+.AO3E--reader-arrow-top {
+  top: -16px;
+}
+.AO3E--reader-arrow-previous {
+  top: 0;
+}
+.AO3E--reader-arrow-next {
+  bottom: 0;
+}
+.AO3E--reader-arrow-bottom {
+  bottom: -16px;
+}
+.AO3E--reader-arrow::before,
+.AO3E--reader-arrow-top::after,
+.AO3E--reader-arrow-bottom::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 10px;
+  height: 8px;
+  translate: -50% -50%;
+  background: currentColor;
+  transition: scale 0.15s ease;
+}
+:is(.AO3E--reader-arrow-top, .AO3E--reader-arrow-previous)::before,
+.AO3E--reader-arrow-top::after {
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+:is(.AO3E--reader-arrow-next, .AO3E--reader-arrow-bottom)::before,
+.AO3E--reader-arrow-bottom::after {
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+/* The doubled triangles overlap by half their height. */
+:is(.AO3E--reader-arrow-top, .AO3E--reader-arrow-bottom)::before {
+  translate: -50% -75%;
+}
+:is(.AO3E--reader-arrow-top, .AO3E--reader-arrow-bottom)::after {
+  translate: -50% -25%;
+}
+.AO3E--reader-arrow:not(:disabled):hover {
+  opacity: 0.8;
+}
+.AO3E--reader-arrow:not(:disabled):hover::before,
+.AO3E--reader-arrow:not(:disabled):hover::after {
+  scale: 1.3;
+}
+.AO3E--reader-arrow:disabled {
+  cursor: default;
+  opacity: 0.07;
+}
+
 /* While a handle is being dragged, suppress text selection everywhere and keep
    the resize cursor even as the pointer leaves the thin handle. */
 .AO3E--resizing {
