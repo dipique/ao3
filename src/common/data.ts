@@ -116,8 +116,22 @@ const TAG_NAME_SUBSTITUTIONS: Record<string, string> = {
  * Takes a either a full URL or a tag name with url substitutions and returns the tag name from it
  */
 export function tagNameFromURL(url: string): string {
-  const raw = url.includes('/tags/') ? url.split('/tags/')[1]! : url
+  const raw = url.includes('/tags/') ? decodePathSegment(url.split('/tags/')[1]!.split(/[/?#]/)[0]!) : url
   return Object.entries(TAG_NAME_SUBSTITUTIONS).reduce((acc, [from, to]) => acc.replaceAll(from, to), raw)
+}
+
+function decodePathSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment)
+  }
+  catch {
+    return segment
+  }
+}
+
+/** The path of a tag's works page, from its name: the inverse of {@link tagNameFromURL}. */
+export function tagUrlFromName(name: string): string {
+  return `/tags/${encodeURIComponent(tagURLPathFromName(name))}/works`
 }
 
 /**

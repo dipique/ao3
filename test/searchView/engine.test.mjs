@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
+import { consolidationIndex } from '../../src/common/tagConsolidation.ts'
 // Node 25 strips the TS types on import; engine.ts is DOM-free and its only
 // runtime import is the pure textQuery.ts, so it loads without a build or a DOM.
 import {
@@ -10,6 +11,7 @@ import {
   cloneFilterState,
   completionOf,
   computeView,
+  consolidatedTagView,
   DELETED,
   emptyFilterState,
   FACET_KEYS,
@@ -21,6 +23,7 @@ import {
   readerFilter,
   selectCompletion,
   sortWorks,
+  tagsOf,
   VIEW_ONLY_KEYS,
   WIP_VALUE,
 } from '../../src/content_script/searchView/engine.ts'
@@ -643,5 +646,62 @@ describe('the reader’s own filter', () => {
       for (const dir of ['include', 'exclude', 'require'])
         assert.deepEqual([...own.facets[key][dir]], [...state.facets[key][dir]], `${key} ${dir}`)
     }
+  })
+})
+
+describe('consolidated tags', () => {
+  const index = consolidationIndex({ enabled: true, sets: [{ prime: 'Blood', synonyms: ['Blood & Violence', 'Gore'] }] })
+  const consolidated = (overrides) => {
+    const w = work(overrides)
+    w.tagView = consolidatedTagView(w, index)
+    return w
+  }
+
+  test('facets list the prime and not its synonyms, in the first synonym group', () => {
+    const set = [
+      consolidated({ characters: ['Gore'], freeforms: ['Blood & Violence', 'Fluff'] }),
+      consolidated({ freeforms: ['Blood'] }),
+    ]
+    const facets = buildFacets(set)
+    assert.deepEqual(facets.characters.map(f => [f.value, f.count]), [['Blood', 1]])
+    assert.deepEqual(facets.freeforms.map(f => f.value).sort(), ['Blood', 'Fluff'])
+    assert.deepEqual(facetValues(set[0], 'freeforms'), ['Fluff'])
+  })
+
+  test('text search reads the consolidated tags', () => {
+    const w = consolidated({ freeforms: ['Gore'] })
+    const f = emptyFilterState()
+    f.text = 'blood'
+    assert.equal(matches(w, f), true)
+    f.text = 'gore'
+    assert.equal(matches(w, f), false)
+  })
+
+  test('a work without a tag view reads its own fields, and no index leaves none', () => {
+    const w = work({ freeforms: ['Gore'] })
+    assert.deepEqual(tagsOf(w).freeforms, ['Gore'])
+    assert.equal(consolidatedTagView(w, null), undefined)
+  })
+
+  test('text search follows a re-stamped tag view', () => {
+    const w = consolidated({ freeforms: ['Gore'] })
+    const f = emptyFilterState()
+    f.text = 'gore'
+    assert.equal(matches(w, f), false)
+    w.tagView = undefined
+    assert.equal(matches(w, f), true)
+  })
+})
+
+describe('the score sort', () => {
+  test('orders works by the score the host stamped, a work without one at 0, ties broken by list order as every sort does', () => {
+    const set = [
+      work({ workId: '1', markedOrder: 0, score: 2 }),
+      work({ workId: '2', markedOrder: 1 }),
+      work({ workId: '3', markedOrder: 2, score: -3 }),
+      work({ workId: '4', markedOrder: 3, score: 2 }),
+    ]
+    assert.deepEqual(sortWorks(set, 'score', 'desc').map(w => w.workId), ['4', '1', '2', '3'])
+    assert.deepEqual(sortWorks(set, 'score', 'asc').map(w => w.workId), ['3', '2', '1', '4'])
   })
 })

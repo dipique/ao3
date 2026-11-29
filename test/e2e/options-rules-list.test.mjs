@@ -73,7 +73,7 @@ describe('options UI — rules list', { skip }, () => {
     }
   })
 
-  test('a highlight rule has no priority to show, and its star is in its colour', async () => {
+  test('a highlight rule shows its priority as one for scoring, and its star is in its colour', async () => {
     const highlight = await row(2)
     assert.ok(mentions(await options.text(highlight), rulePriorityCell(RULES[2], SETTINGS).title))
     const star = await highlight.$('[i-mdi-star]')

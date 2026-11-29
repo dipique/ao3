@@ -1,9 +1,10 @@
-import type { Completion } from '#common'
-import type { Work } from '#content_script/blurb.js'
+import type { Completion, ConsolidationIndex } from '#common'
+import type { TagView, Work } from '#content_script/blurb.js'
 
 import type { TextQuery } from './textQuery.ts'
 
 import { TagType } from '../../common/data.ts'
+import { consolidateTags } from '../../common/tagConsolidation.ts'
 import { foldText, parseTextQuery, queryMatches } from './textQuery.ts'
 
 /**
@@ -101,6 +102,7 @@ export type SortKey
     | 'hits'
     | 'comments'
     | 'bookmarks'
+    | 'score'
 
 export const SORT_LABELS: Record<SortKey, string> = {
   marked: 'Date marked for later',
@@ -113,6 +115,7 @@ export const SORT_LABELS: Record<SortKey, string> = {
   hits: 'Hits',
   comments: 'Comments',
   bookmarks: 'Bookmarks',
+  score: 'Score',
 }
 
 /** The `status` facet's value for a work its author hasn't marked complete. */
@@ -148,6 +151,36 @@ export function ownStatuses(work: Pick<Work, 'complete' | 'deleted'>, cached: bo
   return values
 }
 
+/** The tag list each tag type fills in a {@link TagView}, in the order AO3 lists them. */
+const TAG_VIEW_FIELDS: [keyof TagView, TagType][] = [
+  ['fandoms', TagType.Fandom],
+  ['warnings', TagType.ArchiveWarning],
+  ['relationships', TagType.Relationship],
+  ['characters', TagType.Character],
+  ['freeforms', TagType.Freeform],
+]
+
+/** A work's tags as the view reads them: consolidated when the host stamped them so, else its own. */
+export function tagsOf(work: Work): TagView {
+  return work.tagView ?? work
+}
+
+/**
+ * A work's tags with the reader's tag consolidation applied, or undefined when
+ * there is none. A prime lands in the list of the type it takes on the work.
+ */
+export function consolidatedTagView(work: TagView, index: ConsolidationIndex | null): TagView | undefined {
+  if (!index)
+    return undefined
+  const tags = TAG_VIEW_FIELDS.flatMap(([field, type]) => work[field].map(name => ({ name, type })))
+  const view: TagView = { fandoms: [], warnings: [], relationships: [], characters: [], freeforms: [] }
+  for (const tag of consolidateTags(tags, index)) {
+    const field = TAG_VIEW_FIELDS.find(([, type]) => type === tag.type)?.[0] ?? 'freeforms'
+    view[field].push(tag.name)
+  }
+  return view
+}
+
 export function facetValues(work: Work, key: FacetKey): string[] {
   switch (key) {
     // Precomputed by the host, not derived here: a work's statuses depend on the
@@ -162,12 +195,12 @@ export function facetValues(work: Work, key: FacetKey): string[] {
     // else, so the group has no values and the sidebar leaves it out.
     case 'source': return work.sources ?? []
     case 'rating': return work.rating ? [work.rating] : []
-    case 'warnings': return work.warnings
+    case 'warnings': return tagsOf(work).warnings
     case 'categories': return work.categories
-    case 'fandoms': return work.fandoms
-    case 'relationships': return work.relationships
-    case 'characters': return work.characters
-    case 'freeforms': return work.freeforms
+    case 'fandoms': return tagsOf(work).fandoms
+    case 'relationships': return tagsOf(work).relationships
+    case 'characters': return tagsOf(work).characters
+    case 'freeforms': return tagsOf(work).freeforms
     case 'language': return work.language ? [work.language] : []
   }
 }
@@ -306,7 +339,8 @@ export function readerFilter(f: FilterState, auto: ReadonlySet<string>, released
 
 // A work's searchable text never changes, so build it once and cache it. Keyed
 // by the work object, so it's dropped automatically when works are replaced.
-const haystackCache = new WeakMap<Work, string>()
+/** Each work's haystack, with the tag view it was built from. */
+const haystackCache = new WeakMap<Work, { tags: TagView, hay: string }>()
 
 /**
  * Folded text blob a free-text query is matched against. Each field's runs of
@@ -314,23 +348,24 @@ const haystackCache = new WeakMap<Work, string>()
  * the fields are kept apart by a newline, which no phrase holds.
  */
 function haystack(work: Work): string {
-  let hay = haystackCache.get(work)
-  if (hay === undefined) {
-    hay = foldText([
-      work.title,
-      ...work.authors.map(a => a.text),
-      work.summaryText,
-      ...work.fandoms,
-      ...work.relationships,
-      ...work.characters,
-      ...work.freeforms,
-      ...work.warnings,
-      ...work.categories,
-      work.rating ?? '',
-      work.language ?? '',
-    ].map(field => field.replace(/\s+/g, ' ')).join(' \n '))
-    haystackCache.set(work, hay)
-  }
+  const tags = tagsOf(work)
+  const cached = haystackCache.get(work)
+  if (cached?.tags === tags)
+    return cached.hay
+  const hay = foldText([
+    work.title,
+    ...work.authors.map(a => a.text),
+    work.summaryText,
+    ...tags.fandoms,
+    ...tags.relationships,
+    ...tags.characters,
+    ...tags.freeforms,
+    ...tags.warnings,
+    ...work.categories,
+    work.rating ?? '',
+    work.language ?? '',
+  ].map(field => field.replace(/\s+/g, ' ')).join(' \n '))
+  haystackCache.set(work, { tags, hay })
   return hay
 }
 
@@ -404,6 +439,8 @@ function compareKey(a: Work, b: Work, sort: SortKey): number {
     case 'hits': return a.hits - b.hits
     case 'comments': return a.comments - b.comments
     case 'bookmarks': return a.bookmarks - b.bookmarks
+    // Stamped by the host from the reader's rules; a work it never scored counts as 0.
+    case 'score': return (a.score ?? 0) - (b.score ?? 0)
   }
 }
 

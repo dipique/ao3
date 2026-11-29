@@ -9,8 +9,9 @@ import MdiRefresh from '~icons/mdi/refresh.jsx'
 
 import type { Work } from '#content_script/blurb.js'
 
-import { ADDON_CLASS, timeAgo } from '#common'
+import { ADDON_CLASS, scoreHover, timeAgo } from '#common'
 import { hasNode } from '#content_script/blurb.js'
+import { setTagHover } from '#content_script/tagLists.ts'
 import React from '#dom'
 
 import type { FacetCounts, FacetDir, FacetKey, FacetSelection, FacetValueCount, FacetValueRef, FilterState, SortKey, StableDrop } from './engine.ts'
@@ -1614,12 +1615,6 @@ export function createSearchView(initialWorks: Work[], handlers: SearchViewHandl
       shown = page
     }
 
-    // New blurbs in the list: wire the context-menu toolbars over it again. They
-    // keep one registry for the whole list and start it afresh each run, and
-    // they take up the indicators an earlier run left rather than adding more.
-    if (added)
-      config.decorateContainer?.(resultsOl)
-
     // Decorate the page's blurbs the first time they're shown (kudos ratio, etc.)
     // and attach the optional per-blurb action.
     for (const work of page) {
@@ -1636,6 +1631,9 @@ export function createSearchView(initialWorks: Work[], handlers: SearchViewHandl
       if (drop === 'hidden')
         work.el.dataset.ao3eFiltered = ''
       config.decorateBlurb?.(work.el)
+      const title = work.el.querySelector('.header h4.heading a[href*="/works/"]')
+      if (title && work.score !== undefined)
+        setTagHover(title, scoreHover(work.score))
       if (drop) {
         collapsedInPlace.add(work)
         // A no-op when the hiding decoration has already drawn its own line, so
@@ -1644,6 +1642,13 @@ export function createSearchView(initialWorks: Work[], handlers: SearchViewHandl
         config.collapseWork?.(work.el, drop === 'gone' ? config.goneReason ?? DROP_REASONS.gone : DROP_REASONS[drop])
       }
     }
+    // New blurbs in the list: wire the context-menu toolbars over it again. They
+    // keep one registry for the whole list and start it afresh each run, and
+    // they take up the indicators an earlier run left rather than adding more.
+    // After the blurbs are decorated, as on AO3's own pages, so the toolbars
+    // find the tag links decoration adds, such as a synonym's prime.
+    if (added)
+      config.decorateContainer?.(resultsOl)
     syncSnippets(page)
 
     const noun = total === 1 ? 'work' : 'works'

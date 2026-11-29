@@ -61,9 +61,11 @@ export * from './syncMessages.ts'
 export { syncMeta } from './syncMeta.ts'
 export type { SyncMeta, SyncPause } from './syncMeta.ts'
 
-export type { ToastHandle, ToastOptions } from './toast/toast.tsx'
-export { toast } from './toast/toast.tsx'
+export * from './tagConsolidation.ts'
 
+export type { ToastHandle, ToastOptions } from './toast/toast.tsx'
+
+export { toast } from './toast/toast.tsx'
 export * from './trackedLists.ts'
 
 export * from './trackedReads.ts'
@@ -77,3 +79,5 @@ export * from './workId.ts'
 export * from './workMarks.ts'
 
 export * from './workProgress.ts'
+
+export * from './workScore.ts'

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { Rule } from '#common'
 
-import { matchesById, ruleHighlightColor, ruleTargetLabel } from '#common'
+import { consolidationIndex, matchesById, ruleHighlightColor, ruleTargetLabel, synonymPrimesOf, synonymRuleNote } from '#common'
 
 import type { KeySort, RuleSortKey } from '../../model/listView.ts'
 
@@ -9,6 +9,14 @@ import { heldOrderStale, holdWithout, RULE_SORTS, rulePriorityCell, shownRules, 
 
 const { filters, colors } = useOption('rules')
 const defaults = useRulePriorityDefaults()
+const consolidation = useOption('tagConsolidation')
+const synonyms = computed(() => consolidationIndex({ enabled: consolidation.enabled.value, sets: consolidation.sets.value }))
+
+/** The note on a rule that targets a synonym, and so does nothing; null for any other rule. */
+function synonymNote(rule: Rule): string | null {
+  const primes = synonymPrimesOf(rule, synonyms.value)
+  return primes.length ? synonymRuleNote(primes) : null
+}
 
 const context = OptionRowRulesContext.inject()
 
@@ -176,7 +184,10 @@ function add(event: MouseEvent) {
           </Tooltip>
         </span>
         <template #meta>
-          {{ ruleTargetLabel(rule.target) }}
+          <span v-if="synonymNote(rule)" class="text-destructive" :title="synonymNote(rule)!" data-synonym-note>{{ synonymNote(rule) }}</span>
+          <template v-else>
+            {{ ruleTargetLabel(rule.target) }}
+          </template>
         </template>
         <template #actions>
           <DialogDetachedTrigger

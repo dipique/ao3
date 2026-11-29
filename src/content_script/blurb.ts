@@ -1,7 +1,15 @@
 import type { BlurbSource, DeletedEntry, DeletedWork, Tag, TagType } from '#common'
 
-import { authorFromURL, entityIdFromURL } from '#common'
+import { ADDON_CLASS, authorFromURL, entityIdFromURL } from '#common'
 import { getTagFromElement } from '#content_script/utils.js'
+
+/**
+ * The tag links under `el` matching `selector` that AO3 drew, leaving out any
+ * the extension inserted (a prime standing in for its synonyms).
+ */
+function archiveTagLinks(el: Element, selector: string): Element[] {
+  return Array.from(el.querySelectorAll(selector)).filter(link => !link.closest(`.${ADDON_CLASS}`))
+}
 
 /** A blurb tag, plus the fandom link href (needed to resolve a fandom's id). */
 export type BlurbTag = Tag & { href?: string }
@@ -69,7 +77,7 @@ export function readChapterCounts(el: Element | null | undefined): ChapterCounts
 export function getBlurb(blurbElement: Element): Blurb {
   const language = blurbElement.querySelector('dd.language')?.textContent
 
-  const fandoms = Array.from(blurbElement.querySelectorAll('.fandoms a')).map(
+  const fandoms = archiveTagLinks(blurbElement, '.fandoms a').map(
     fandom => fandom.textContent!,
   )
 
@@ -85,16 +93,12 @@ export function getBlurb(blurbElement: Element): Blurb {
       name: name.trim(),
       type: 'c' as TagType,
     })),
-    ...Array.from(blurbElement.querySelectorAll('.fandoms .tag')).map(tag => ({
+    ...archiveTagLinks(blurbElement, '.fandoms .tag').map(tag => ({
       name: tag.textContent!,
       type: 'f' as TagType,
       href: tag instanceof HTMLAnchorElement ? tag.href : undefined,
     })),
-    ...Array.from(
-      blurbElement.querySelectorAll(':not(.own) > ul.tags .tag'),
-    ).map((tag) => {
-      return getTagFromElement(tag)
-    }),
+    ...archiveTagLinks(blurbElement, ':not(.own) > ul.tags .tag').map(tag => getTagFromElement(tag)),
   ]
 
   // The work this blurb is for, from its title link (absent on e.g. series-listing blurbs).
@@ -144,6 +148,15 @@ export interface WorkAuthor {
   pseud?: string
   /** Byline display text, e.g. "Alsike". */
   text: string
+}
+
+/** A work's tag lists by type: the fields a tag view stands in for. */
+export interface TagView {
+  fandoms: string[]
+  warnings: string[]
+  relationships: string[]
+  characters: string[]
+  freeforms: string[]
 }
 
 export interface Work {
@@ -212,6 +225,20 @@ export interface Work {
    * matched to the work it stands for; nothing stores or shows it.
    */
   deletedEntry?: DeletedEntry
+  /**
+   * The work's tags after the reader's tag consolidation, by type; read
+   * through `tagsOf`, which falls back to the work's own fields. Stamped by
+   * the host on every load, like {@link Work.statuses}: it depends on the
+   * options, and {@link parseWork} never sets it, so what is stored stays as
+   * AO3 sent it.
+   */
+  tagView?: TagView
+  /**
+   * The sum of the points of every rule matching the work: positive for the
+   * rules that show or highlight it, negative for those that hide or collapse
+   * it. Stamped by the host on every load.
+   */
+  score?: number
   /**
    * The reader's rules take this work out of the listing outright (as opposed to
    * collapsing it, which the view leaves to HideWorks to draw on the blurb). Such
@@ -335,7 +362,7 @@ function parseUpdatedAt(el: Element): number {
 
 /** Trimmed text of each `a.tag` in the blurb's primary tag list of a given type. */
 function tagTexts(el: Element, typeClass: string): string[] {
-  return Array.from(el.querySelectorAll(`:not(.own) > ul.tags li.${typeClass} a.tag`))
+  return archiveTagLinks(el, `:not(.own) > ul.tags li.${typeClass} a.tag`)
     .map(a => a.textContent!.trim())
     .filter(Boolean)
 }
@@ -394,7 +421,7 @@ export function parseWork(el: HTMLLIElement, markedOrder: number): Work {
     dateUpdated: parseUpdatedAt(el),
     dateText: el.querySelector('p.datetime')?.textContent?.trim() ?? '',
     markedOrder,
-    fandoms: Array.from(el.querySelectorAll('.fandoms a.tag')).map(a => a.textContent!.trim()).filter(Boolean),
+    fandoms: archiveTagLinks(el, '.fandoms a.tag').map(a => a.textContent!.trim()).filter(Boolean),
     rating: el.querySelector('.required-tags .rating')?.textContent?.trim() || null,
     warnings,
     categories: splitRequired(el.querySelector('.required-tags .category')),

@@ -279,7 +279,7 @@ describe('shownRules: the sort', () => {
 
   test('priority sorts by number, both ways, with the rules that show none after', () => {
     assert.deepEqual(order('priority'), ['Zebra', 'apple', 'Mango', 'banana'])
-    assert.deepEqual(order('priority', 'desc'), ['apple', 'Zebra', 'Mango', 'banana'])
+    assert.deepEqual(order('priority', 'desc'), ['Mango', 'apple', 'Zebra', 'banana'])
   })
 
   test('an "always show" with no priority of its own sorts at the default in the settings', () => {
@@ -293,14 +293,14 @@ describe('shownRules: the sort', () => {
   })
 
   test('the rules that show no priority keep the list\'s own order among themselves, whichever way the sort points', () => {
-    // Highlight and hide-tag rules show "–", whatever number they store. The
-    // list's own order (by target, then text) differs here from the stored
-    // order, from the text's, and from the stored numbers'.
+    // Hide-tag rules show "–", whatever number they store. The list's own
+    // order (by target, then text) differs here from the stored order, from
+    // the text's, and from the stored numbers'.
     const mixed = [
-      { target: 'tag', value: 'apple', matcher: 'exact', behavior: 'highlight', priority: 9 },
+      { target: 'tag', value: 'apple', matcher: 'exact', behavior: 'hideFilter', priority: 9 },
       { target: 'author', value: 'cherry', matcher: 'exact', behavior: 'hideFilter', priority: 1 },
       { target: 'tag', value: 'Banana', matcher: 'exact', behavior: 'hide', priority: 5 },
-      { target: 'author', value: 'banana', matcher: 'exact', behavior: 'highlight' },
+      { target: 'author', value: 'banana', matcher: 'exact', behavior: 'hideFilter' },
       { target: 'tag', value: 'date', matcher: 'exact', behavior: 'invert' },
     ]
     assert.deepEqual(order(null, 'asc', '', mixed).filter(value => ['apple', 'cherry', 'banana'].includes(value)), ['banana', 'cherry', 'apple'])
@@ -480,10 +480,14 @@ describe('rulePriorityCell', () => {
     assert.equal(cell({ behavior: 'invert', priority: 2 }).custom, true)
   })
 
-  test('highlight and hide-tag rules show none, since they never contest a work', () => {
-    assert.deepEqual(cell({ behavior: 'highlight', priority: 7 }), { text: '–', gives: [], custom: false })
+  test('a highlight shows its priority, saying it only counts for scoring', () => {
+    assert.deepEqual(cell({ behavior: 'highlight', priority: 7 }), { text: '7', gives: [7], custom: true })
+    assert.deepEqual(cell({ behavior: 'highlight' }), { text: '0', gives: [0], custom: false })
+    assert.notEqual(rulePriorityCell(rule({ behavior: 'highlight', priority: 7 }), SETTINGS).title, rulePriorityCell(rule({ priority: 7 }), SETTINGS).title, 'it does not claim to beat other rules')
+  })
+
+  test('hide-tag rules show none, since they never contest a work', () => {
     assert.deepEqual(cell({ behavior: 'hideFilter' }), { text: '–', gives: [], custom: false })
-    assert.notEqual(rulePriorityCell(rule({ behavior: 'highlight' }), SETTINGS).title, rulePriorityCell(rule({ behavior: 'hideFilter' }), SETTINGS).title, 'each names its own kind of rule')
   })
 
   test('a disabled rule shows the priority it keeps for when it is on again', () => {

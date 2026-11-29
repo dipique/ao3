@@ -1,4 +1,5 @@
 import { ADDON_CLASS } from '#common'
+import { restoreTagLists } from '#content_script/tagLists.ts'
 
 /**
  * Taking a blurb back to what the store keeps: the markup as AO3 served it
@@ -26,7 +27,8 @@ const STYLE_PREFIX = '--ao3e-'
  * Nearly everything the units add is marked with {@link ADDON_CLASS}: nodes
  * carry the class itself, classes put on native elements start with it, and so
  * do their `data-ao3e-*` attributes and `--ao3e-*` colours. The exceptions are
- * undone by name — HideWorks' wrapper around a hidden work's children and the
+ * undone by name — the hover text tag consolidation puts on a prime and the
+ * wrappers around a fandom heading's hidden commas, HideWorks' wrapper around a hidden work's children and the
  * `hidden` it sets on the `<li>`, Stats' unmarked `<div>` around each `dt`/`dd`
  * pair and the reformatted numbers it stashes the originals of, and the span the
  * completion menu wraps around a chapter total, whose text is AO3's.
@@ -47,6 +49,7 @@ export function pristineBlurb<T extends Element>(blurb: T, { inPlace = false } =
   li.querySelectorAll<HTMLElement>(`[${DATA_PREFIX}original]`).forEach((el) => {
     el.textContent = el.dataset.ao3eOriginal!
   })
+  restoreTagLists(li)
   li.querySelectorAll(`.${ADDON_CLASS}`).forEach(el => el.remove())
 
   // Every element is read through its attribute strings, and `classList` and

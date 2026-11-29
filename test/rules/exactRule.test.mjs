@@ -45,6 +45,12 @@ describe('replaceExactRule', () => {
     assert.deepEqual(next, [rule({ behavior: 'collapse', priority: 7 })])
   })
 
+  test('a menu switching a rule to Highlight leaves the old priority behind, since its menu row has none to show', () => {
+    const next = replaceExactRule([rule({ behavior: 'hide', priority: 7 })], fandom, 'highlight', SETTINGS)
+    assert.deepEqual(next, [rule({ behavior: 'highlight' })])
+    assert.deepEqual(replaceExactRule([rule({ behavior: 'hide' })], fandom, 'highlight', SETTINGS, 3), [rule({ behavior: 'highlight', priority: 3 })])
+  })
+
   test('a rule at its default priority takes the new behaviour\'s default', () => {
     assert.deepEqual(replaceExactRule([rule({ behavior: 'hide' })], fandom, 'invert', SETTINGS), [rule({ behavior: 'invert' })])
     assert.deepEqual(replaceExactRule([rule({ behavior: 'invert' })], fandom, 'hide', SETTINGS), [rule({ behavior: 'hide' })])

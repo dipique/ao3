@@ -51,11 +51,12 @@ export function ruleAffectsWorks(rule: { behavior?: FilterBehavior }): boolean {
 
 /**
  * Whether a rule has a priority to show: it takes part in deciding whether a
- * work is shown ({@link ruleAffectsWorks}), or it is switched off (`none`) and
- * keeps its priority for when it's switched back on.
+ * work is shown ({@link ruleAffectsWorks}), it highlights (where the priority
+ * only weighs in a work's score), or it is switched off (`none`) and keeps its
+ * priority for when it's switched back on.
  */
 export function ruleHasPriority(rule: { behavior?: FilterBehavior }): boolean {
-  return rule.behavior === 'none' || ruleAffectsWorks(rule)
+  return rule.behavior === 'none' || rule.behavior === 'highlight' || ruleAffectsWorks(rule)
 }
 
 /**
@@ -453,6 +454,53 @@ export function ruleMatchesEntity(rule: Rule, kind: 'work' | 'series', entity: F
   return ruleValueMatches({ ...rule, value }, entity.name)
 }
 
+/** What a rule can be matched against on a work: its tags, authors, the work itself and its series. */
+export interface MatchableBlurb<T extends Tag = Tag> {
+  tags: readonly T[]
+  authors: readonly { userId: string, pseud?: string }[]
+  /** Set when the work is posted anonymously. */
+  anonymous?: true
+  work?: FilterableEntity
+  series: readonly FilterableEntity[]
+}
+
+/** One thing on a work that rules match: a tag, an author, the anonymous byline, the work, or a series. */
+export type BlurbSubject<T extends Tag = Tag>
+  = | { kind: 'tag', tag: T }
+    | { kind: 'author', author: { userId: string, pseud?: string } }
+    | { kind: 'anonymous' }
+    | { kind: 'work', entity: FilterableEntity }
+    | { kind: 'series', entity: FilterableEntity }
+
+/**
+ * Every subject on the work that `rules` match, each with the rules matching
+ * it, in list order: its tags, its authors, the anonymous byline, the work and
+ * its series, in that order. Subjects no rule matches are left out. The one
+ * account of what "matches" means, for deciding whether a work shows and for
+ * scoring it.
+ */
+export function rulesMatchingBlurb<T extends Tag>(rules: readonly Rule[], blurb: MatchableBlurb<T>): { subject: BlurbSubject<T>, rules: Rule[] }[] {
+  const out: { subject: BlurbSubject<T>, rules: Rule[] }[] = []
+  const add = (subject: BlurbSubject<T>, matches: (rule: Rule) => boolean) => {
+    const matched = rules.filter(matches)
+    if (matched.length > 0)
+      out.push({ subject, rules: matched })
+  }
+  for (const tag of blurb.tags)
+    add({ kind: 'tag', tag }, rule => ruleMatchesTag(rule, tag))
+  for (const author of blurb.authors)
+    add({ kind: 'author', author }, rule => ruleMatchesAuthor(rule, author))
+  if (blurb.anonymous)
+    add({ kind: 'anonymous' }, ruleMatchesAnonymous)
+  if (blurb.work) {
+    const work = blurb.work
+    add({ kind: 'work', entity: work }, rule => ruleMatchesEntity(rule, 'work', work))
+  }
+  for (const series of blurb.series)
+    add({ kind: 'series', entity: series }, rule => ruleMatchesEntity(rule, 'series', series))
+  return out
+}
+
 // ---------------------------------------------------------------------------
 // Exact rules — the one rule a menu on a tag, author, work or series link
 // reads and writes. Everything a menu can act on reduces to a {@link RuleKey}.
@@ -588,14 +636,16 @@ export function storedPriority(behavior: FilterBehavior, priority: number | unde
  * Without a `priority`, one the old rule set for itself is kept, so switching a
  * hide raised to 7 over to a collapse leaves a collapse at 7. A rule at its
  * behaviour's default takes the new behaviour's default instead: it never asked
- * for a strength of its own.
+ * for a strength of its own. A switch to `highlight` keeps nothing either: a
+ * highlight's priority only weighs in a work's score, and the menus that switch
+ * to it have no priority row to show it on.
  */
 export function replaceExactRule(rules: Rule[], key: RuleKey, behavior: FilterBehavior | null, defaults: RulePriorityDefaults, priority?: number): Rule[] {
   const old = findExactRule(rules, key)
   const next = rules.filter(rule => rule !== old)
   if (behavior === null)
     return next
-  const stored = storedPriority(behavior, priority ?? old?.priority, defaults)
+  const stored = storedPriority(behavior, priority ?? (behavior === 'highlight' ? undefined : old?.priority), defaults)
   next.push({
     target: key.target,
     value: key.value,

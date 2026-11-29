@@ -203,17 +203,17 @@ function sortedRules(rules: readonly Rule[], query: string, sort: KeySort<RuleSo
  */
 export function rulePriorityCell(rule: Pick<Rule, 'behavior' | 'priority'>, defaults: RulePriorityDefaults): { text: string, title: string, custom: boolean } {
   const behavior = rule.behavior ?? 'hide'
-  if (!ruleHasPriority(rule)) {
-    const kind = behavior === 'highlight' ? 'Highlight' : 'Hide-tag'
-    return { text: '–', title: `${kind} rules have no priority: they never conflict with other rules`, custom: false }
-  }
+  if (!ruleHasPriority(rule))
+    return { text: '–', title: 'Hide-tag rules have no priority: they never conflict with other rules', custom: false }
   const priority = rulePriority(rule, defaults)
   const custom = priority !== defaultRulePriority(behavior, defaults)
-  const title = behavior === 'none'
-    ? `Priority ${priority}, kept while the rule is disabled`
-    : custom
-      ? `Priority ${priority}: beats lower-priority rules that match the same work`
-      : `Priority ${priority} (default)`
+  const title = behavior === 'highlight'
+    ? `Priority ${priority}: only used for scoring works`
+    : behavior === 'none'
+      ? `Priority ${priority}, kept while the rule is disabled`
+      : custom
+        ? `Priority ${priority}: beats lower-priority rules that match the same work`
+        : `Priority ${priority} (default)`
   return { text: String(priority), title, custom }
 }
 

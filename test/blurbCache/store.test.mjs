@@ -105,6 +105,32 @@ describe('searchView/blurbStore', { skip }, () => {
     assert.deepEqual(result.lists.a.descriptor, DESCRIPTOR)
   })
 
+  test('what tag consolidation and scoring add to a work is never stored', async () => {
+    const result = await page.evaluate(async (descriptor) => {
+      const { writeSnapshot, toShortId } = window.Store
+      await window.reset()
+      const work = window.scraped('31')
+      work.tagView = { fandoms: ['Criminal Minds'], warnings: [], relationships: [], characters: [], freeforms: ['Blood'] }
+      work.score = 3
+      const fluff = work.el.querySelector('li.freeforms')
+      fluff.classList.add('AO3E--hidden-filter')
+      const emily = work.el.querySelector('li.characters a.tag')
+      emily.setAttribute('data-ao3e-hover-original', '')
+      emily.setAttribute('title', 'Original tag(s): Emily')
+      fluff.insertAdjacentHTML('afterend', '<li class="freeforms AO3E"><a class="tag" href="/tags/Blood/works">Blood</a></li>')
+      await writeSnapshot('a', [work], descriptor)
+      const all = await window.store()
+      const sid = toShortId('31')
+      return { data: all[`blurbData.${sid}`], html: all[`blurb.${sid}`].html }
+    }, DESCRIPTOR)
+
+    assert.equal('tagView' in result.data.work, false)
+    assert.equal('score' in result.data.work, false)
+    assert.deepEqual(result.data.work.freeforms, ['Fluff'])
+    assert.deepEqual(result.data.blurb.tags.map(tag => tag.name), ['Teen And Up Audiences', 'F/F', 'Criminal Minds', 'No Archive Warnings Apply', 'Emily Prentiss', 'Fluff'])
+    assert.ok(!result.html.includes('Blood') && !result.html.includes('AO3E') && !result.html.includes('Original tag'))
+  })
+
   test('a readings blurb: the block stays with its list, the token goes altogether', async () => {
     const result = await page.evaluate(async (descriptor) => {
       const { writeSnapshot, readSnapshot } = window.Store

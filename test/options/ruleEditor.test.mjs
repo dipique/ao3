@@ -65,7 +65,7 @@ describe('the actions', () => {
   })
 
   test('a priority is for the actions that enter the contest over a work: not Highlight or Hide Tag', () => {
-    assert.deepEqual(RULE_ACTIONS.map(action => action.value).filter(usesPriority), ['hide', 'collapse', 'invert'])
+    assert.deepEqual(RULE_ACTIONS.map(action => action.value).filter(usesPriority), ['hide', 'collapse', 'highlight', 'invert'])
   })
 })
 
@@ -228,6 +228,12 @@ describe('withSwatch', () => {
 
 describe('draftRule', () => {
   const base = { ...opened(undefined), value: 'Fluff', target: 'F' }
+
+  test('a Highlight stores a priority of its own, and none at its default', () => {
+    const highlight = withAction(base, 'highlight', SETTINGS)
+    assert.equal(saved({ ...highlight, priority: 3 }).priority, 3)
+    assert.equal('priority' in saved(highlight), false)
+  })
 
   test('the defaults are stored as missing: Hide Work, its own priority, the target\'s colour, no pseud', () => {
     assert.deepEqual(saved(base), { target: 'F', value: 'Fluff', matcher: 'exact' })

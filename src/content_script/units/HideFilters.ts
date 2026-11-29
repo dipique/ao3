@@ -1,18 +1,13 @@
 import type { Rule, Tag } from '#common'
 
-import { ADDON_CLASS, ruleMatchesTag, TagType } from '#common'
+import { ruleMatchesTag, TagType } from '#common'
 import { checkboxTagName } from '#content_script/filterSidebar.js'
+import { hideElement, hideTagLink, settleTrailingCommas, unhideTags } from '#content_script/tagLists.ts'
 import { Unit } from '#content_script/Unit.js'
 import { getTagFromElement } from '#content_script/utils.js'
 
-const HIDDEN_CLASS = `${ADDON_CLASS}--hidden-filter`
-/** Marks the last still-visible `li` of a comma list, so it drops its comma. */
-const LAST_VISIBLE_CLASS = `${ADDON_CLASS}--hidden-filter-last`
-
 /** Tag links, in blurb tag lists and in a work's own meta list. */
 const TAG_SELECTOR = 'a.tag'
-/** The `li` a tag link sits in, when it's part of a tag list (never the blurb's own `li`). */
-const TAG_ITEM_SELECTOR = 'ul.tags > li, ul.commas > li'
 
 /**
  * The sidebar's id-keyed filter checkbox groups and the tag type each lists.
@@ -46,12 +41,9 @@ export class HideFilters extends Unit {
   override get enabled() { return this.options.rules.enabled }
 
   static override async clean(): Promise<void> {
-    // Both classes sit on native page elements, so the generic ADDON_CLASS
+    // The classes sit on native page elements, so the generic ADDON_CLASS
     // cleanup won't catch them — undo them by hand.
-    for (const el of document.querySelectorAll(`.${HIDDEN_CLASS}`))
-      el.classList.remove(HIDDEN_CLASS)
-    for (const el of document.querySelectorAll(`.${LAST_VISIBLE_CLASS}`))
-      el.classList.remove(LAST_VISIBLE_CLASS)
+    unhideTags(document)
   }
 
   override async ready(): Promise<void> {
@@ -77,23 +69,10 @@ export class HideFilters extends Unit {
       if (!filters.some(f => ruleMatchesTag(f, tag)))
         continue
 
-      // Take out the whole list item when there is one (so its separator goes
-      // too); a fandom heading lists its links bare, so hide the link itself.
-      const item = el.closest<HTMLElement>(TAG_ITEM_SELECTOR)
-      ;(item ?? el).classList.add(HIDDEN_CLASS)
-      if (item?.parentElement)
-        lists.add(item.parentElement)
+      hideTagLink(el, lists)
       count++
     }
-
-    // AO3 draws the separators with `li:after`, and suppresses it on the last
-    // child — which may now be hidden, leaving a dangling comma. Mark the last
-    // one still showing so it drops its comma too.
-    for (const list of lists) {
-      const visible = Array.from(list.children).filter(li => !li.classList.contains(HIDDEN_CLASS))
-      visible.at(-1)?.classList.add(LAST_VISIBLE_CLASS)
-    }
-
+    settleTrailingCommas(lists)
     return count
   }
 
@@ -115,7 +94,7 @@ export class HideFilters extends Unit {
         if (!name || !filters.some(f => ruleMatchesTag(f, { name, type })))
           continue
         const row = input.closest<HTMLElement>('li') ?? input.closest<HTMLElement>('label') ?? input
-        row.classList.add(HIDDEN_CLASS)
+        hideElement(row)
         count++
       }
     }

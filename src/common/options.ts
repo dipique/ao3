@@ -1,6 +1,7 @@
 import type { Completion, Crossovers, Language, TextReplacement } from './data.ts'
 import type { Rule, RuleColors, RulePriorityDefaults } from './rules.ts'
 import type { SavedListsOption } from './savedLists.ts'
+import type { TagConsolidation } from './tagConsolidation.ts'
 import type { TrackedListsOption } from './trackedLists.ts'
 import type { WordCountRange } from './wordCount.ts'
 import type { WorkMarks } from './workMarks.ts'
@@ -60,6 +61,12 @@ export interface Options {
      */
     colors: RuleColors
   }
+  /**
+   * Sets of one prime tag and its synonyms. Wherever the extension reads a
+   * work's tags, each synonym is replaced by its prime before the rules see
+   * them, and the synonym is hidden. See {@link TagConsolidation}.
+   */
+  tagConsolidation: TagConsolidation
   /**
    * Narrow the search itself to match the rules, instead of only hiding what it
    * returns. Whenever a rule takes a work out of a listing *outright*, one value

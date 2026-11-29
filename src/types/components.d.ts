@@ -62,6 +62,7 @@ declare module 'vue' {
     OptionRowSearchCrossovers: typeof import('./../options_ui/components/option_rows/OptionRowSearchCrossovers.vue')['default']
     OptionRowSearchLanguage: typeof import('./../options_ui/components/option_rows/OptionRowSearchLanguage.vue')['default']
     OptionRowSearchWordCount: typeof import('./../options_ui/components/option_rows/OptionRowSearchWordCount.vue')['default']
+    OptionRowTagConsolidation: typeof import('./../options_ui/components/option_rows/OptionRowTagConsolidation.vue')['default']
     OptionRowTextReplacements: typeof import('./../options_ui/components/option_rows/OptionRowTextReplacements.vue')['default']
     OptionRowTrackedLists: typeof import('./../options_ui/components/option_rows/OptionRowTrackedLists.vue')['default']
     OptionRowWordCountRanges: typeof import('./../options_ui/components/option_rows/OptionRowWordCountRanges.vue')['default']
@@ -154,6 +155,8 @@ declare module 'vue' {
     Switch: typeof import('./../options_ui/components/basic/Switch.vue')['default']
     SyncBackupList: typeof import('./../options_ui/components/sync/SyncBackupList.vue')['default']
     SyncPanel: typeof import('./../options_ui/components/sync/SyncPanel.vue')['default']
+    TagNameField: typeof import('./../options_ui/components/basic/TagNameField.vue')['default']
+    TagSuggestBox: typeof import('./../options_ui/components/basic/TagSuggestBox.vue')['default']
     Tooltip: typeof import('./../options_ui/components/basic/Tooltip.vue')['default']
     TopBar: typeof import('./../options_ui/components/shell/TopBar.vue')['default']
   }

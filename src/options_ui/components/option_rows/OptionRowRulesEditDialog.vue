@@ -3,11 +3,11 @@ import type { ComponentInstance, GlobalComponents } from 'vue'
 
 import type { Rule, RuleTarget } from '#common'
 
-import { HIGHLIGHT_PRESETS, isTagTarget, MAX_PRIORITY, MIN_PRIORITY, RULE_TARGETS, ruleTargetColor, ruleTargetLabel } from '#common'
+import { consolidationIndex, HIGHLIGHT_PRESETS, isTagTarget, MAX_PRIORITY, MIN_PRIORITY, RULE_TARGETS, ruleTargetColor, ruleTargetLabel, synonymPrimesOf, synonymRuleNote } from '#common'
 
 import type { RuleAction, Swatch } from '../../model/ruleEditor.ts'
 
-import { canSave, draftRule, HIDE_TAG_OFF, openDraft, RULE_ACTIONS, RULE_OFF_HELP, ruleSummary, saveButton, usesColor, usesPriority, valueField, withAction, withSwatch, withTarget } from '../../model/ruleEditor.ts'
+import { canSave, draftRule, HIDE_TAG_OFF, HIGHLIGHT_PRIORITY_NOTE, openDraft, RULE_ACTIONS, RULE_OFF_HELP, ruleSummary, saveButton, usesColor, usesPriority, valueField, withAction, withSwatch, withTarget } from '../../model/ruleEditor.ts'
 
 const context = OptionRowRulesContext.inject()
 const { filters, colors } = useOption('rules')
@@ -64,6 +64,13 @@ const ACTION_ICONS: Record<RuleAction, string> = {
 }
 
 const field = computed(() => valueField(draft.value.target, draft.value.matcher, draft.value.value))
+const consolidation = useOption('tagConsolidation')
+/** Said under the value while it is a synonym: an exact rule on one has no effect. */
+const synonymNote = computed(() => {
+  const index = consolidationIndex({ enabled: consolidation.enabled.value, sets: consolidation.sets.value })
+  const primes = synonymPrimesOf({ target: draft.value.target, matcher: draft.value.matcher, value: draft.value.value }, index)
+  return primes.length ? synonymRuleNote(primes) : null
+})
 const tester = toRef(check, 'tester')
 const save = computed(() => saveButton(draft.value, check.run))
 const hideTagOff = computed(() => !isTagTarget(draft.value.target))
@@ -172,29 +179,7 @@ async function commit() {
                   <Icon v-bind="{ [matcher.icon]: '' }" />{{ matcher.label }}
                 </RekaRadioGroupItem>
               </RekaRadioGroupRoot>
-              <!-- A press in the box would take the focus out of the field, and the box with it. -->
-              <div v-if="suggest.shown" class="suggest" :data-suggest="suggest.box.kind" @mousedown.prevent>
-                <ul v-if="suggest.box.kind === 'names'" :id="suggest.listId" role="listbox" aria-label="Suggestions" class="suggest__list">
-                  <li
-                    v-for="(option, index) in suggest.box.options"
-                    :id="suggest.optionId(index)"
-                    :key="option.name"
-                    role="option"
-                    :aria-selected="index === suggest.active"
-                    class="suggest__option"
-                    :class="{ 'ring-inset input-ring-visible': index === suggest.active }"
-                    @click="suggest.pick(option.name)"
-                  >
-                    <!-- v-html is safe here: `highlight` escapes the name and only ever adds <mark>. -->
-                    <!-- eslint-disable-next-line vue/no-v-html -->
-                    <span class="suggest__name" v-html="option.html" />
-                    <span class="suggest__kind" aria-hidden="true">canonical</span>
-                  </li>
-                </ul>
-                <p v-else-if="suggest.box.kind !== 'none'" class="suggest__note">
-                  {{ suggest.box.text }}
-                </p>
-              </div>
+              <TagSuggestBox :suggest="suggest" />
             </div>
             <p role="status" class="sr-only">
               {{ suggestNote }}
@@ -202,6 +187,7 @@ async function commit() {
           </template>
           <template #help>
             {{ save.reason ?? field.help }}
+            <span v-if="synonymNote" class="synonym-note" data-synonym-note>{{ synonymNote }}</span>
           </template>
         </DialogField>
 
@@ -381,7 +367,8 @@ async function commit() {
               decrement-label="Lower priority"
               increment-label="Raise priority"
             />
-            <span class="priority-row__note">When rules disagree about a work, the highest priority wins; always-show wins a tie.</span>
+            <span v-if="draft.action === 'highlight'" class="priority-row__note" data-priority-note="highlight">{{ HIGHLIGHT_PRIORITY_NOTE }}</span>
+            <span v-else class="priority-row__note">When rules disagree about a work, the highest priority wins; always-show wins a tie.</span>
           </div>
         </DialogField>
 
@@ -483,62 +470,9 @@ async function commit() {
   font-size: 12.5px;
 }
 
-/* Under the field and the matcher beside it; on a narrow dialog, where the
-   matcher goes under the field, between the two. */
-.suggest {
-  flex-basis: 100%;
-  order: 3;
-  margin-top: -4px;
-  overflow: hidden;
-  border: 1px solid rgb(var(--color-border));
-  border-radius: 8px;
-  background-color: rgb(var(--color-default));
-}
-/* About seven names in sight; AO3 offers up to sixteen. */
-.suggest__list {
-  max-height: 204px;
-  margin: 0;
-  padding: 0;
-  overflow-y: auto;
-  list-style: none;
-  scrollbar-width: thin;
-}
-.suggest__option {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 28px;
-  padding: 5px 10px;
-  font-size: 12.5px;
-  line-height: 18px;
-  cursor: pointer;
-}
-.suggest__option + .suggest__option {
-  border-top: 1px solid rgb(var(--color-hair));
-}
-.suggest__option:hover,
-.suggest__option[aria-selected='true'] {
-  background-color: var(--row-hover);
-}
-.suggest__name {
-  min-width: 0;
-}
-.suggest__name :deep(mark) {
-  background: none;
-  color: inherit;
-  font-weight: 700;
-}
-.suggest__kind {
-  flex: none;
-  margin-left: auto;
-  color: rgb(var(--color-muted-fg));
-  font-size: 11px;
-}
-.suggest__note {
-  padding: 6px 10px;
-  color: rgb(var(--color-muted-fg));
-  font-size: 12px;
-  line-height: 16px;
+.synonym-note {
+  display: block;
+  color: rgb(var(--color-destructive));
 }
 
 .verdict {

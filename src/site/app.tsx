@@ -17,9 +17,11 @@ import { openMenuOf, pruneDetachedTriggers, setMenusEnabled } from '#content_scr
 import { createFloatingToolbar, toolbarButton } from '#content_script/floatingToolbar.tsx'
 import { attachReaderSizing } from '#content_script/readerSizing.ts'
 import { worksFromHtml } from '#content_script/searchView/cache.js'
-import { decorateBlurb, decorateContainer, decorateWorkTitle, makeFacetHider } from '#content_script/searchView/decorate.js'
+import { applyConsolidation } from '#content_script/searchView/consolidation.js'
+import { decorateBlurb, decorateContainer, decorateWorkTags, decorateWorkTitle, makeFacetHider } from '#content_script/searchView/decorate.js'
 import { applyHidden } from '#content_script/searchView/hidden.js'
 import { loadPrefs, savePrefs } from '#content_script/searchView/prefs.js'
+import { applyScores } from '#content_script/searchView/scores.js'
 import { applyStatus } from '#content_script/searchView/status.js'
 import { createWorkTextSearcher } from '#content_script/searchView/textSearch.js'
 import { createSearchView } from '#content_script/searchView/view.js'
@@ -296,6 +298,8 @@ export async function startSite(ctx: SiteContext): Promise<void> {
         work.deleted = { at: deletedAt }
     }
     applyStatus(works, current, textIds)
+    applyConsolidation(works, current)
+    applyScores(works, current)
     const autoExcludes = applyHidden(works, current, { hidesNothing })
     for (const work of works)
       noteIfAbsent(work, listed.get(work.workId))
@@ -425,6 +429,7 @@ export async function startSite(ctx: SiteContext): Promise<void> {
     reading.detachSizing = opts.readerMode && workskin ? attachReaderSizing(workskin).detach : null
     if (reading.detachSizing)
       body.dataset.ao3eSized = ''
+    decorateWorkTags(body, opts)
     decorateWorkTitle(body, opts)
     const comments = body.querySelector<HTMLElement>(`.${COMMENTS_CLASS}`)
     if (comments)

@@ -2,7 +2,7 @@ import type { FilterBehavior, HighlightPreset, Rule, RuleColors, RulePriorityDef
 import type { RegexRun } from './regexCheck.ts'
 
 import { TagType } from '../../common/data.ts'
-import { defaultRulePriority, HIGHLIGHT_PRESETS, isEntityTarget, isTagTarget, matchesById, ruleAffectsWorks, rulePriority, ruleTargetColor, ruleTargetLabel, storedPriority } from '../../common/rules.ts'
+import { defaultRulePriority, HIGHLIGHT_PRESETS, isEntityTarget, isTagTarget, matchesById, ruleHasPriority, rulePriority, ruleTargetColor, ruleTargetLabel, storedPriority } from '../../common/rules.ts'
 import { compilePattern } from './regexCheck.ts'
 
 /**
@@ -37,12 +37,16 @@ export function usesColor(action: RuleAction): boolean {
 }
 
 /**
- * Whether a rule doing this has a priority: only the actions that enter the
- * contest over whether a work shows, which Highlight and Hide Tag never join.
+ * Whether a rule doing this has a priority: the actions that enter the contest
+ * over whether a work shows, and Highlight, whose priority only weighs in a
+ * work's score. Hide Tag has none.
  */
 export function usesPriority(action: RuleAction): boolean {
-  return ruleAffectsWorks({ behavior: action })
+  return ruleHasPriority({ behavior: action })
 }
+
+/** Under a Highlight rule's priority: it never decides whether a work shows. */
+export const HIGHLIGHT_PRIORITY_NOTE = 'Only used for scoring works: a highlight never hides or shows one.'
 
 /** The highlight swatch picked: the target's default, a preset, or a colour of the reader's own. */
 export type Swatch = 'default' | HighlightPreset['name'] | 'custom'

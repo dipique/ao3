@@ -33,6 +33,7 @@
       subtitle="Choose what shows up in your listings and how it looks — hide or collapse works, make others stand out, or remove individual tags from work blurbs. Applies anywhere works are listed."
     >
       <OptionRowRules />
+      <OptionRowTagConsolidation />
       <OptionRowAutoExcludeHidden />
       <OptionRowHideCrossovers />
       <OptionRow

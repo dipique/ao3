@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 
 import { markItems } from '../../src/common/workMarks.ts'
+import { scoreHover } from '../../src/common/workScore.ts'
 import { WAIT_WORDS } from '../../src/content_script/archiveFetch.ts'
 import { CACHED } from '../../src/content_script/searchView/engine.ts'
 import { describeTextSearch } from '../../src/content_script/searchView/textSearch.ts'
@@ -847,6 +848,40 @@ describe('options UI — site export', { skip }, () => {
       }, STATUS_ROWS, CACHED)
       await reader.waitForFunction(sel => document.querySelectorAll(sel).length === 1, {}, VISIBLE)
       assert.deepEqual(await reader.$$eval(VISIBLE, els => els.map(el => el.id)), ['work_13'])
+    }
+    finally {
+      await reader.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  /** The rules carried in the file score its works, and its view sorts by score. */
+  test('the Score sort orders the works by the rules\' points, and a title names its score', async () => {
+    const { html } = await lastDownload()
+    const dir = writeExport(withData(html, (data) => {
+      data.options.items['option.rules'] = {
+        enabled: true,
+        colors: {},
+        filters: [
+          { target: 'work', value: '12', matcher: 'exact', behavior: 'highlight', priority: 3 },
+          { target: 'work', value: '13', matcher: 'exact', behavior: 'collapse' },
+        ],
+      }
+    }), 'library.html')
+    const reader = await browser.newPage()
+    const VISIBLE = `${RESULTS}:not(.AO3E--search-view--hidden)`
+    try {
+      await openFresh(reader, fileUrl(dir, 'library.html'))
+      await reader.waitForSelector(RESULTS, { timeout: 15000 })
+      await reader.$$eval('select', (selects) => {
+        const sort = selects.find(select => select.querySelector('option[value="score"]'))
+        sort.value = 'score'
+        sort.dispatchEvent(new Event('change'))
+      })
+      await reader.waitForFunction(sel => [...document.querySelectorAll(sel)].map(el => el.id).join() === 'work_13,work_11,work_12', {}, VISIBLE)
+      await reader.click('.AO3E--search-view--dir')
+      await reader.waitForFunction(sel => [...document.querySelectorAll(sel)].map(el => el.id).join() === 'work_12,work_11,work_13', {}, VISIBLE)
+      assert.equal(await reader.$eval('#work_12 h4.heading a[href*="/works/"]', el => el.title), scoreHover(4))
     }
     finally {
       await reader.close()

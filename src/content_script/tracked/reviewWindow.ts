@@ -6,6 +6,7 @@ import { copyViews, fromShortId, reviewStart, toShortId, unpackRows, utcToday, w
 import { recordRuleTiming } from '#content_script/ruleTiming.ts'
 import { readRecords, rewriteStale, worksFromRecords } from '#content_script/searchView/blurbStore.ts'
 import { readStoredLists } from '#content_script/searchView/cache.ts'
+import { applyConsolidation } from '#content_script/searchView/consolidation.ts'
 import { matches } from '#content_script/searchView/engine.ts'
 import { applyHidden } from '#content_script/searchView/hidden.ts'
 import { filterStateOf } from '#content_script/tracked/viewFilter.ts'
@@ -136,5 +137,6 @@ async function loadWorks(sids: string[], works: Map<string, Work>, missing: Set<
     if (!got.has(sid))
       missing.add(sid)
   }
+  applyConsolidation(found, options)
   applyHidden(found, options, { timed: recordRuleTiming })
 }

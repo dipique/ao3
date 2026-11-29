@@ -2,10 +2,10 @@ import MdiEyeOff from '~icons/mdi/eye-off.jsx'
 import MdiEye from '~icons/mdi/eye.jsx'
 import MdiMinusCircle from '~icons/mdi/minus-circle.jsx'
 
-import type { HideMode, MarkId, Options, ProgressSource, Rule } from '#common'
+import type { ConsolidationIndex, HideMode, MarkId, Options, ProgressSource, Rule } from '#common'
 import type { FilterTarget } from '#content_script/filterTarget.js'
 
-import { ADDON_CLASS, ANONYMOUS_AUTHOR, describeProgress, findProgress, hiddenByMarks, hiddenLabel, hidesMarkedForLaterOn, markHideMode, markHidePriority, markHidesResults, markLabel, marksHideAnything, MAX_PRIORITY, parseUser, progressSources, readiness, ruleAffectsWorks, ruleDescription, ruleHideMode, ruleMatchesAnonymous, ruleMatchesAuthor, ruleMatchesEntity, ruleMatchesTag, rulePriority, ruleSubject, SAVED_MARK, TagType, todayEpochDays } from '#common'
+import { ADDON_CLASS, ANONYMOUS_AUTHOR, consolidationIndexFor, describeProgress, findProgress, hiddenByMarks, hiddenLabel, hidesMarkedForLaterOn, markHideMode, markHidePriority, markHidesResults, markLabel, marksHideAnything, MAX_PRIORITY, parseUser, progressSources, readiness, ruleAffectsWorks, ruleDescription, ruleHideMode, rulePriority, rulesMatchingBlurb, ruleSubject, SAVED_MARK, TagType, tagUrlFromName, todayEpochDays, withConsolidatedTags } from '#common'
 import { type Blurb, type BlurbTag, getBlurb, knownBlurb } from '#content_script/blurb.js'
 import { attachPopoverTrigger, clearMenuTriggers } from '#content_script/contextTrigger.js'
 import {
@@ -17,6 +17,7 @@ import {
   filterTargetFor,
   nativeTargetForTag,
   onFilterTargetChange,
+  withArchiveNames,
 } from '#content_script/filterTarget.js'
 import { loadMarkedForLaterIndex } from '#content_script/markedForLaterIndex.js'
 import { markIcon } from '#content_script/markIcons.js'
@@ -227,6 +228,8 @@ interface RunState {
   /** How mark-hiding takes a work out of the listing, and how strongly it asks. */
   markMode: HideMode
   markPriority: number
+  /** The tag sets every blurb's tags are consolidated through before the rules see them. */
+  consolidation: ConsolidationIndex | null
 }
 
 const runStates = new WeakMap<Options, RunState>()
@@ -260,6 +263,7 @@ function runState(options: Options): RunState {
     rules: options.rules.enabled ? options.rules.filters.filter(ruleAffectsWorks) : [],
     markMode: markHideMode(workMarks),
     markPriority: markHidePriority(workMarks),
+    consolidation: consolidationIndexFor(options),
   }
   runStates.set(options, state)
   return state
@@ -416,7 +420,7 @@ export class HideWorks extends Unit {
    */
   processBlurb(blurb: Blurb): HideVerdict {
     const { options: { hideCrossovers, workMarks, hideShowReason, rules: defaults } } = this
-    const { hiddenMarks, progress, today, rules, markMode, markPriority } = this.run
+    const { hiddenMarks, progress, today, rules, markMode, markPriority, consolidation } = this.run
     const reasons: HideReasons = {}
     const kinds = new Set<HideKind>()
     /** What the crossover and Marked for Later hides ask for; a rule always says for itself. */
@@ -541,38 +545,32 @@ export class HideWorks extends Unit {
       })
     }
 
-    for (const tag of blurb.tags) {
-      const rule = weigh(rules.filter(r => ruleMatchesTag(r, tag)))
+    for (const { subject, rules: matched } of rulesMatchingBlurb(rules, withConsolidatedTags(blurb, consolidation))) {
+      const rule = weigh(matched)
       if (!rule)
         continue
-      const label = tag.type ? TagType.toDisplayString(tag.type) : 'Tag'
-      addHide(rule, label, 'tags', { value: tag.name, exclude: tagExcludeTarget(tag) })
-    }
-
-    for (const author of blurb.authors) {
-      const rule = weigh(rules.filter(r => ruleMatchesAuthor(r, author)))
-      if (!rule)
-        continue
-      const value = author.pseud ? `${author.userId} (${author.pseud})` : author.userId
-      addHide(rule, 'Author', 'authors', { value })
-    }
-
-    if (blurb.anonymous) {
-      const rule = weigh(rules.filter(ruleMatchesAnonymous))
-      if (rule)
-        addHide(rule, 'Author', 'authors', { value: ANONYMOUS_AUTHOR })
-    }
-
-    if (blurb.work) {
-      const rule = weigh(rules.filter(r => ruleMatchesEntity(r, 'work', blurb.work!)))
-      if (rule)
-        addHide(rule, 'Work', 'works', { value: blurb.work.name })
-    }
-
-    for (const series of blurb.series) {
-      const rule = weigh(rules.filter(r => ruleMatchesEntity(r, 'series', series)))
-      if (rule)
-        addHide(rule, 'Series', 'series', { value: series.name })
+      switch (subject.kind) {
+        case 'tag': {
+          const { tag } = subject
+          const label = tag.type ? TagType.toDisplayString(tag.type) : 'Tag'
+          addHide(rule, label, 'tags', { value: tag.name, exclude: tagExcludeTarget(tag) })
+          break
+        }
+        case 'author': {
+          const { author } = subject
+          addHide(rule, 'Author', 'authors', { value: author.pseud ? `${author.userId} (${author.pseud})` : author.userId })
+          break
+        }
+        case 'anonymous':
+          addHide(rule, 'Author', 'authors', { value: ANONYMOUS_AUTHOR })
+          break
+        case 'work':
+          addHide(rule, 'Work', 'works', { value: subject.entity.name })
+          break
+        case 'series':
+          addHide(rule, 'Series', 'series', { value: subject.entity.name })
+          break
+      }
     }
 
     // Settle the contest: anything at or below the force-show bar is overruled,
@@ -680,7 +678,8 @@ export class HideWorks extends Unit {
    * the caller can see which of the two filters it ended up pointing at.
    */
   buildExcludeButton(blurb: Element, target: ExcludeTarget): ExcludeButton | null {
-    const filter = filterTargetFor(blurb, facetForTagType(target.type), nativeTargetForTag(target, target.href))
+    const native = withArchiveNames(nativeTargetForTag(target, target.href), target.name, this.run.consolidation)
+    const filter = filterTargetFor(blurb, facetForTagType(target.type), native)
     if (!filter)
       return null
 
@@ -821,7 +820,8 @@ function hintNode(text: string): Node {
  * the tag itself, plus its link so an unknown fandom's id can still be fetched.
  */
 function tagExcludeTarget(tag: BlurbTag): ExcludeTarget {
-  return { name: tag.name, type: tag.type, href: tag.href }
+  // A prime the work doesn't carry has no link of its own.
+  return { name: tag.name, type: tag.type, href: tag.href ?? tagUrlFromName(tag.name) }
 }
 
 /**

@@ -2,9 +2,9 @@ import MdiCheckCircle from '~icons/mdi/check-circle.jsx'
 import MdiMinusCircle from '~icons/mdi/minus-circle.jsx'
 import MdiPlusCircle from '~icons/mdi/plus-circle.jsx'
 
-import type { Tag } from '#common'
+import type { ConsolidationIndex, Tag } from '#common'
 
-import { TagType } from '#common'
+import { archiveNamesFor, TagType } from '#common'
 import React from '#dom'
 
 import type { MenuItem } from './contextMenu.tsx'
@@ -236,6 +236,44 @@ export function nativeTargetForTag(tag: Tag, href?: string): FilterTarget | null
     case TagType.ArchiveWarning: return nativeCheckboxTarget('archive_warning')
     case TagType.Category: return nativeCheckboxTarget('category')
     default: return nativeTagTarget()
+  }
+}
+
+/**
+ * A native target for a tag that also selects every synonym of it, when the tag
+ * is a prime ({@link archiveNamesFor}): AO3 knows nothing of the sets, so
+ * excluding a prime there has to name each tag it stands for. The synonyms go
+ * to the sidebar's text-tag fields by name. Excluded counts only when all of
+ * its names are, and toggling the exclusion brings them all to the same state.
+ *
+ * Including is left to the prime alone, since AO3 requires every tag it is told
+ * to include; but the prime counts as included when any of its names is, so
+ * nothing excludes a tag the reader is filtering for.
+ */
+export function withArchiveNames(native: FilterTarget | null, name: string, index: ConsolidationIndex | null): FilterTarget | null {
+  const synonyms = archiveNamesFor(name, index).slice(1)
+  const byName = synonyms.length > 0 ? nativeTagTarget() : null
+  if (!native || !byName)
+    return native
+  const isSelected = (dir: FilterDir, value: string) => dir === 'exclude'
+    ? native.isSelected(dir, value) && synonyms.every(synonym => byName.isSelected(dir, synonym))
+    : native.isSelected(dir, value) || synonyms.some(synonym => byName.isSelected(dir, synonym))
+  return {
+    ...native,
+    isSelected,
+    toggle: (dir, value) => {
+      if (dir !== 'exclude') {
+        native.toggle(dir, value)
+        return
+      }
+      const selected = !isSelected(dir, value)
+      if (native.isSelected(dir, value) !== selected)
+        native.toggle(dir, value)
+      for (const synonym of synonyms) {
+        if (byName.isSelected(dir, synonym) !== selected)
+          byName.toggle(dir, synonym)
+      }
+    },
   }
 }
 

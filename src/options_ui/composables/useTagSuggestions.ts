@@ -33,9 +33,12 @@ export async function askAutocomplete(path: string, signal: AbortSignal): Promis
   }
 }
 
+/** What suggestions are asked for: a rule's target, matcher and value, or a bare tag name's. */
+export type SuggestDraft = Pick<RuleDraft, 'target' | 'matcher' | 'value'>
+
 /**
- * The rule editor's suggestions for its value field, from the editor opening
- * to it closing: `draft` is the editor's draft and `open` whether it is open,
+ * Suggestions for a tag name field, such as the rule editor's value field, from
+ * its dialog opening to it closing: `draft` is what the field asks about and `open` whether it is open,
  * and each opening starts afresh. What to ask and when, and what the box shows,
  * is {@link file://../model/tagSuggestions.ts}; this holds the state, waits
  * for the pause in typing, and asks AO3.
@@ -48,7 +51,7 @@ export async function askAutocomplete(path: string, signal: AbortSignal): Promis
  * The box shows while the reader is in the field. The field is a combobox
  * wherever it offers suggestions, and the list a listbox it controls.
  */
-export function useTagSuggestions(draft: Ref<RuleDraft>, open: Ref<boolean>) {
+export function useTagSuggestions(draft: Ref<SuggestDraft>, open: Ref<boolean>) {
   const state = shallowRef(NO_ANSWERS)
   const cursor = shallowRef(CURSOR_START)
   const focused = ref(false)

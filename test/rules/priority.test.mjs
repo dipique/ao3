@@ -323,14 +323,13 @@ describe('ruleAffectsWorks', () => {
 })
 
 describe('ruleHasPriority', () => {
-  test('a rule that decides whether a work is shown has one, and so does a switched-off rule', () => {
-    for (const behavior of [undefined, 'hide', 'collapse', 'invert', 'none'])
+  test('a rule that decides whether a work is shown has one, and so do a switched-off rule and a highlight, for scoring', () => {
+    for (const behavior of [undefined, 'hide', 'collapse', 'invert', 'none', 'highlight'])
       assert.equal(ruleHasPriority(rule({ behavior })), true, String(behavior))
   })
 
-  test('a rule that only changes how its match is drawn has none', () => {
-    for (const behavior of ['highlight', 'hideFilter'])
-      assert.equal(ruleHasPriority(rule({ behavior })), false, behavior)
+  test('a rule that only hides its tag has none', () => {
+    assert.equal(ruleHasPriority(rule({ behavior: 'hideFilter' })), false)
   })
 })
 

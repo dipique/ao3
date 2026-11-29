@@ -360,6 +360,6 @@ declare global {
   export type { SiteExportListRow, OrphanSummary } from '../options_ui/composables/useSiteExport'
   import('../options_ui/composables/useSiteExport')
   // @ts-ignore
-  export type { AutocompleteAnswer } from '../options_ui/composables/useTagSuggestions'
+  export type { AutocompleteAnswer, SuggestDraft } from '../options_ui/composables/useTagSuggestions'
   import('../options_ui/composables/useTagSuggestions')
 }
