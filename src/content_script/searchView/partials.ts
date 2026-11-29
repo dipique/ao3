@@ -31,9 +31,9 @@ export function contiguousPrefix<T>(pages: readonly (T | undefined)[]): T[] {
  * page to the next while it was read is listed once, where it was first seen.
  * A work with no id is never taken for another.
  */
-export function mergeRefresh(fresh: readonly Work[], stored: readonly Work[]): Work[] {
+export function mergeRefresh<W extends Pick<Work, 'workId'>>(fresh: readonly W[], stored: readonly W[]): W[] {
   const seen = new Set<string>()
-  const merged: Work[] = []
+  const merged: W[] = []
   for (const work of [...fresh, ...stored]) {
     if (work.workId) {
       if (seen.has(work.workId))

@@ -431,7 +431,10 @@ export function mergeDatedPage(copy: StoredList, page: PageRead, context: PageCo
   if (!copy.dated)
     throw new Error('A page merges only into a copy read by date')
   const dated = applyPage(copy.dated, page, context)
-  return { ...copy, scrapedAt: context.at, ids: copyIds(dated.rows, copy.ids), dated }
+  // How far a copy read by date is settled is its `dated` stretch, not a
+  // catch-up stamp, so the copy is as fresh as this read.
+  const { caughtUpAt: _caughtUp, ...rest } = copy
+  return { ...rest, scrapedAt: context.at, ids: copyIds(dated.rows, copy.ids), dated }
 }
 
 /**

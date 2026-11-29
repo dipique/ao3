@@ -5,7 +5,7 @@ import MdiMinusCircle from '~icons/mdi/minus-circle.jsx'
 import type { HideMode, MarkId, Options, ProgressSource, Rule } from '#common'
 import type { FilterTarget } from '#content_script/filterTarget.js'
 
-import { ADDON_CLASS, describeProgress, findProgress, hiddenByMarks, hiddenLabel, hidesMarkedForLaterOn, markHideMode, markHidePriority, markHidesResults, markLabel, marksHideAnything, parseUser, progressSources, readiness, ruleAffectsWorks, ruleDescription, ruleHideMode, ruleMatchesAuthor, ruleMatchesEntity, ruleMatchesTag, rulePriority, ruleSubject, SAVED_MARK, TagType, todayEpochDays } from '#common'
+import { ADDON_CLASS, describeProgress, findProgress, hiddenByMarks, hiddenLabel, hidesMarkedForLaterOn, markHideMode, markHidePriority, markHidesResults, markLabel, marksHideAnything, MAX_PRIORITY, parseUser, progressSources, readiness, ruleAffectsWorks, ruleDescription, ruleHideMode, ruleMatchesAuthor, ruleMatchesEntity, ruleMatchesTag, rulePriority, ruleSubject, SAVED_MARK, TagType, todayEpochDays } from '#common'
 import { type Blurb, type BlurbTag, getBlurb, knownBlurb } from '#content_script/blurb.js'
 import { attachPopoverTrigger, clearMenuTriggers } from '#content_script/contextTrigger.js'
 import {
@@ -24,6 +24,7 @@ import { forgetOverruled, type OverruledRule, recordOverruled } from '#content_s
 import { describeRemoval } from '#content_script/removalLog.js'
 import { recordRuleTiming } from '#content_script/ruleTiming.ts'
 import { Unit } from '#content_script/Unit.js'
+import { refreshFilterToolbar } from '#content_script/units/FilterToolbar.tsx'
 import React from '#dom'
 
 const BLURB_WRAPPER_CLASS = `${ADDON_CLASS}--hide-works--wrapper`
@@ -95,12 +96,18 @@ interface HideCandidate {
    */
   rule?: Rule
   /**
-   * The rule's effective priority. The hides that aren't rules sit at 0 — the
-   * crossover filter and Marked for Later, settings about the listing rather
-   * than claims about the work — except mark-hiding, which carries
-   * {@link WorkMarks.hidePriority} so it can be weighed against the rules.
+   * The rule's effective priority. The crossover filter, a setting about the
+   * listing rather than a claim about the work, sits at 0. Mark-hiding carries
+   * {@link WorkMarks.hidePriority} so it can be weighed against the rules, and
+   * Marked for Later sits at the top of the scale.
    */
   priority: number
+  /**
+   * No "always show" overrules it. Marked for Later's: these listings are
+   * searched for works to put on that list, and a work already on it can't go
+   * on it again, however much a rule likes it.
+   */
+  absolute?: boolean
   /**
    * What this reason asks for: the work gone, or collapsed to its reason line.
    * A rule says so itself, mark-hiding from {@link WorkMarks.hideMode}, and the
@@ -366,8 +373,12 @@ export class HideWorks extends Unit {
     }
     // A search view's per-blurb runs are left out: its whole set was weighed,
     // and recorded, before any blurb was shown (see `applyHidden`).
-    if (this.root === document)
+    if (this.root === document) {
       recordRuleTiming({ at: Date.now(), where: 'page', works, rules: this.run.rules, ms: performance.now() - started, matchMs, pageMs })
+      // Units are readied together, and this one waits on the saved-work index
+      // before it hides anything: the toolbar has counted the hidden works by now.
+      refreshFilterToolbar()
+    }
 
     // A fandom exclude button pointed at the sidebar needs the id lookup to show
     // its initial state and to filter on click. Load it lazily, then re-sync any
@@ -388,8 +399,10 @@ export class HideWorks extends Unit {
    * at 0), while leaving a hide rule above that able to win, and a force-show
    * dropped below it able to lose.
    *
-   * Crossover and Marked for Later hiding aren't rules at all and weigh 0, so an
-   * "always show" still overrules them. Mark-hiding is weighed too, but at
+   * Crossover hiding isn't a rule at all and weighs 0, so an "always show"
+   * still overrules it. Marked for Later hiding is never overruled, and weighs
+   * the most a rule can when the survivors decide how the work goes.
+   * Mark-hiding is weighed too, but at
    * {@link WorkMarks.hidePriority} (9 by default): having read a work already
    * isn't an opinion about it, so a rule saying the work is worth reading has to
    * outrank the mark before it puts one back on the page.
@@ -501,7 +514,8 @@ export class HideWorks extends Unit {
       hides.push({
         label,
         kind: 'later',
-        priority: 0,
+        priority: MAX_PRIORITY,
+        absolute: true,
         mode: plainMode,
         item: {
           value: blurb.work.name,
@@ -561,7 +575,7 @@ export class HideWorks extends Unit {
     let mode: HideMode | null = null
     let winner = -1
     const excludes: HideExclusion[] = []
-    const survivors = hides.filter(candidate => candidate.priority > bar)
+    const survivors = hides.filter(candidate => candidate.absolute || candidate.priority > bar)
     for (const candidate of survivors) {
       kinds.add(candidate.kind)
       if (candidate.mode === 'hide')
@@ -581,8 +595,8 @@ export class HideWorks extends Unit {
     // Only a work that is actually gone has anything to hand a filter; on one
     // that survived, or was merely collapsed, the collected reasons describe a
     // work still on the page.
-    const overruled = hides.flatMap(({ rule, priority }) =>
-      rule && priority <= bar ? [{ rule, subject: ruleSubject(rule), priority }] : [])
+    const overruled = hides.flatMap(({ rule, priority, absolute }) =>
+      rule && !absolute && priority <= bar ? [{ rule, subject: ruleSubject(rule), priority }] : [])
     return { mode, reasons, kinds, excludes: mode === 'hide' ? excludes : [], overruled }
   }
 

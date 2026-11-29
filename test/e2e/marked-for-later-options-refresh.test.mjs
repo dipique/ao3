@@ -117,7 +117,7 @@ describe('Marked for Later: the options page and an AO3 tab share one refresh', 
       await until('the AO3 page to stop updating', async () => await updatingNote(tab) === null)
       assert.equal((await storedClaim(tab))?.outcome, 'cancelled')
       await until('the tile’s actions to be back', actionsBack)
-      assert.deepEqual(await shownTitles(tab), ['Stored work 1', 'Stored work 2'], 'the stored copy stands')
+      assert.deepEqual(await shownTitles(tab), ['Live work 1', 'Live work 2'], 'the page it read is kept, over the stored copy of the same works')
       assert.deepEqual(asked.options, [], 'the options page asked AO3 for nothing')
     }
     finally {

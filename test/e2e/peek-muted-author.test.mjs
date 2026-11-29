@@ -42,14 +42,17 @@ function blurb(id, title, user, tag) {
  * user, carried by each of that user's blurbs — the rule below is the one it
  * writes. Two of the muted author's works are also ones the reader's rules hid,
  * one outright and one collapsed; the third is hidden by the mute alone.
+ * Without `muted`, AO3 hides nothing and only the rules take works away.
  */
-function listing() {
+function listing(muted = true) {
   return `<!doctype html>
 <html><head><title>Works</title><style>
   li.blurb { display: block; border: 1px solid #ddd; padding: 0.429em 0.75em; }
-</style><style>
+</style>${muted
+  ? `<style>
   .user-32838, .user-${MUTED_USER} { display: none !important; visibility: hidden !important; }
-</style></head><body class="logged-in works-index">
+</style>`
+  : ''}</head><body class="logged-in works-index">
   <div id="header"><ul class="primary navigation"><li class="dropdown"></li></ul></div>
   <div id="main" class="works-index">
     <ol class="work index group">
@@ -63,7 +66,7 @@ function listing() {
 }
 
 /** The listing in a tab of its own, with the extension run over it under `seed`. */
-async function openListing(seed) {
+async function openListing(seed, { muted = true } = {}) {
   ensureBuilt()
   const css = await readFile(join(DIST, 'content_script', 'content_script.css'), 'utf8')
   const js = await readFile(join(DIST, 'content_script', 'content_script.js'), 'utf8')
@@ -72,7 +75,7 @@ async function openListing(seed) {
   await tab.setRequestInterception(true)
   tab.on('request', (req) => {
     if (req.url().startsWith('https://archiveofourown.org/'))
-      void req.respond({ status: 200, contentType: 'text/html', body: listing() })
+      void req.respond({ status: 200, contentType: 'text/html', body: listing(muted) })
     else
       void req.abort()
   })
@@ -176,5 +179,28 @@ describe('peeking at a muted author\'s works with no hiding of our own', { skip 
     assert.equal(await onScreen(tab, 'work_3'), true)
     await clickPill(tab)
     assert.equal(await onScreen(tab, 'work_3'), false)
+  })
+})
+
+/**
+ * The rules alone, with no muted author on the page: the pill is there for the
+ * works they took away, though the rules finish hiding them after the toolbar
+ * has been drawn.
+ */
+describe('peeking at works only the rules hid', { skip }, () => {
+  let browser
+  let tab
+
+  before(async () => {
+    ({ browser, tab } = await openListing({ 'option.filterToolbar': true, 'option.rules': RULES }, { muted: false }))
+  }, { timeout: 300000 })
+
+  after(async () => {
+    await browser?.close()
+  })
+
+  test('the pill offers the two works the rules hid', async () => {
+    assert.equal(await onScreen(tab, 'work_1'), false)
+    assert.deepEqual(await pill(tab), { pressed: false, count: [2] })
   })
 })

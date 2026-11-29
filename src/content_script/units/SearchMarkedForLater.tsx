@@ -9,6 +9,7 @@ import { refreshIntervalMs } from '#content_script/searchView/freshness.ts'
 import { openSearchView, resumeSearchView, suspendSearchView } from '#content_script/searchView/host.tsx'
 import { detectPageCount } from '#content_script/searchView/scrape.ts'
 import { applyStatus } from '#content_script/searchView/status.ts'
+import { visitedDay } from '#content_script/searchView/visitedDay.ts'
 import { Unit } from '#content_script/Unit.js'
 import { onTakenOffMarkedForLater, seedMarkedForLater } from '#content_script/units/FilterEntityToolbars.tsx'
 
@@ -89,6 +90,9 @@ export class SearchMarkedForLater extends Unit {
       // A to-read list runs to hundreds of works for some readers, and a full
       // reload on every visit is exactly what gets them rate-limited.
       refreshInterval: () => refreshIntervalMs(this.options.searchProfileListsRefreshHours),
+      // The list runs from the work last visited, and saving one counts as a
+      // visit: an automatic reload reads only as far back as the last one went.
+      listedDay: visitedDay,
       // A to-read list is the reader's own: they put every work on it by hand,
       // and a rule taking one back off would only make the list they built lie
       // about what is on it.
@@ -110,7 +114,7 @@ export class SearchMarkedForLater extends Unit {
       // every *other* listing reads ({@link file://./../markedForLaterIndex.ts})
       // is written with the snapshot — an index that lagged it would show the
       // clock on works already triaged away.
-      onPersist: works => saveMarkedForLaterIndex(userId, works.map(work => work.workId)),
+      onPersist: (works, { caughtUp }) => saveMarkedForLaterIndex(userId, works.map(work => work.workId), { caughtUp }),
       // Its works are marked read from their own menus: the clock on each title
       // opens one. A work taken off the list there leaves the view at once.
       leaving: drop => onTakenOffMarkedForLater(drop),

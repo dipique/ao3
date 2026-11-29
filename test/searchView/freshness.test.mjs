@@ -55,6 +55,15 @@ describe('isFresh', () => {
     assert.equal(isFresh(copy(-HOUR_MS), wanted(DAY)), false)
   })
 
+  test('a copy is as old as the last read that caught it up, however recently a read cut short wrote it', () => {
+    assert.equal(isFresh({ ...copy(HOUR_MS), caughtUpAt: NOW - DAY }, wanted(DAY)), false)
+    assert.equal(isFresh({ ...copy(0), caughtUpAt: NOW - HOUR_MS }, wanted(DAY)), true)
+  })
+
+  test('a copy that never caught up is read again', () => {
+    assert.equal(isFresh({ ...copy(0), caughtUpAt: 0 }, wanted(DAY)), false)
+  })
+
   test('a copy naming works whose blurbs are gone is read again, since only a read can bring them back', () => {
     assert.equal(isFresh(copy(HOUR_MS, { missing: 1 }), wanted(DAY)), false)
   })

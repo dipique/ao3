@@ -105,7 +105,7 @@ describe('scrapeListing under a rate limit', { skip: skipWithoutChrome }, () => 
    * Returns what the scrape produced plus a log of every request, which is the
    * half that says whether we were polite about it.
    */
-  const scrape = opts => page.evaluate(async ({ script = {}, pageCount, waitBudget, refuseFirst = 0, want, order, firstPage = false, abortAtPause = false, idleReset }) => {
+  const scrape = opts => page.evaluate(async ({ script = {}, pageCount, waitBudget, refuseFirst = 0, want, order, firstPage = false, abortAtPause = false, idleReset, caughtUpFrom, concurrency = 3 }) => {
     const asked = []
     const answers = new Map(Object.entries(script).map(([n, steps]) => [n, [...steps]]))
     let refusals = refuseFirst
@@ -181,11 +181,14 @@ describe('scrapeListing under a rate limit', { skip: skipWithoutChrome }, () => 
       // A listing being searched rather than shown: stop once every wanted work
       // has turned up. Two works per page, so work n is on page ceil(n / 2).
       satisfied: want ? ids => want.every(id => ids.has(id)) : undefined,
+      // A listing read newest first, as far back as the works already read:
+      // here, any work numbered `caughtUpFrom` or more.
+      caughtUp: caughtUpFrom ? works => works.some(w => Number(w.workId) >= caughtUpFrom) : undefined,
       // See the suite's own note: no waiting inside a single request, so a
       // refusal reaches the scraper rather than being absorbed below it.
       patience: 0,
       waitBudget,
-      concurrency: 3,
+      concurrency,
       signal: controller.signal,
       onProgress,
       onPartial: (works, loadedPages) => {
@@ -194,9 +197,10 @@ describe('scrapeListing under a rate limit', { skip: skipWithoutChrome }, () => 
         if (paused && abortAtPause)
           controller.abort()
       },
-    }).catch(err => ({ error: err.name }))
+    }).catch(err => ({ error: err.name, landed: err.landed?.map(w => w.title) }))
     return {
       error: result.error,
+      landed: result.landed,
       titles: result.works?.map(w => w.title),
       loadedPages: result.loadedPages,
       totalPages: result.totalPages,
@@ -301,6 +305,40 @@ describe('scrapeListing under a rate limit', { skip: skipWithoutChrome }, () => 
   /** Work 1 … Work n, the titles of a listing's first `pages` pages. */
   const titlesOf = pages => Array.from({ length: pages * 2 }, (_, i) => `Work ${i + 1}`)
 
+  describe('reading a listing newest first', () => {
+    test('stops after the page that reaches back to what was read, one page at a time', async () => {
+      const result = await scrape({ pageCount: 50, waitBudget: 60_000, caughtUpFrom: 3, concurrency: 1 })
+
+      assert.equal(result.satisfied, true)
+      assert.deepEqual(result.asked.map(call => call.page), [1, 2])
+      assert.deepEqual(result.titles, titlesOf(2))
+    })
+
+    test('looks only at the pages from page 1 on, never past a gap', async () => {
+      // Page 2 is the one that reaches back, and page 3 lands before it: page 3
+      // reaching back too says nothing while page 2 is still to come.
+      const result = await scrape({ pageCount: 4, waitBudget: 60_000, caughtUpFrom: 3, order: [1, 3, 2] })
+
+      assert.equal(result.satisfied, true)
+      assert.deepEqual(result.titles.slice(0, 4), titlesOf(2))
+    })
+
+    test('asks for nothing when the page 1 in hand reaches back', async () => {
+      const result = await scrape({ pageCount: 50, waitBudget: 60_000, caughtUpFrom: 1, firstPage: true, concurrency: 1 })
+
+      assert.equal(result.satisfied, true)
+      assert.deepEqual(result.asked, [])
+      assert.deepEqual(result.titles, titlesOf(1))
+    })
+
+    test('reads to the end of a listing that never reaches back', async () => {
+      const result = await scrape({ pageCount: 3, waitBudget: 60_000, caughtUpFrom: 999, concurrency: 1 })
+
+      assert.equal(result.satisfied, false)
+      assert.equal(result.loadedPages, 3)
+    })
+  })
+
   describe('partial results', () => {
     test('each report is the pages landed from page 1 on, whatever landed beyond a gap', async () => {
       // Page 3 lands first, then page 1, then page 2: when page 1 lands the run
@@ -342,6 +380,15 @@ describe('scrapeListing under a rate limit', { skip: skipWithoutChrome }, () => 
       const paused = result.reports.findIndex(r => r.paused)
       assert.ok(paused >= 0)
       assert.equal(result.reports.length, paused + 1, 'the report the abort came from is the last')
+    })
+
+    test('an aborted scrape hands back the pages it had landed from page 1 on', async () => {
+      const result = await scrape({ pageCount: PACE_EVERY + 5, waitBudget: 60_000, abortAtPause: true })
+
+      assert.equal(result.error, 'AbortError')
+      const paused = result.reports.find(r => r.paused)
+      assert.deepEqual(result.landed.slice(0, paused.titles.length), paused.titles)
+      assert.ok(result.landed.length >= paused.titles.length)
     })
 
     test('a page 1 already in hand is reported before anything is asked', async () => {

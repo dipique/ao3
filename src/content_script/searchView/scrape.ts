@@ -232,6 +232,13 @@ export interface ScrapeOptions {
    */
   satisfied?: (ids: ReadonlySet<string>) => boolean
   /**
+   * Whether a page reaches back to works the caller has already read, for a
+   * listing that runs newest first. Asked of each page in order from page 1,
+   * never past one still to land; the first to say so is the last page wanted.
+   * Like {@link satisfied}, stopping here is not a shortfall.
+   */
+  caughtUp?: (works: Work[]) => boolean
+  /**
    * The works of pages 1..`loadedPages`, all landed; called only when that run
    * grows. A listing takes minutes to read, and its first pages are worth
    * showing while the rest come in.
@@ -250,7 +257,8 @@ export interface ScrapeResult {
   loadedPages: number
   totalPages: number
   /**
-   * {@link ScrapeOptions.satisfied} said to stop, so the pages not fetched were
+   * {@link ScrapeOptions.satisfied} or {@link ScrapeOptions.caughtUp} said to
+   * stop, so the pages not fetched were
    * not wanted. `loadedPages < totalPages` here means the scrape finished early
    * on purpose, which is the opposite of something having gone wrong.
    */
@@ -263,6 +271,18 @@ export interface ScrapeResult {
    * this as the listing.
    */
   blocked?: boolean
+}
+
+/**
+ * What {@link scrapeListing} throws once its signal aborts: the pages it had
+ * landed from page 1 on, as one listing, which a caller may keep.
+ */
+export type ScrapeAborted = DOMException & { landed: Work[] }
+
+/** The pages an aborted scrape had landed ({@link ScrapeAborted}), or null for any other error. */
+export function landedBeforeAbort(err: unknown): Work[] | null {
+  const landed = (err as Partial<ScrapeAborted> | null)?.landed
+  return (err as Error | null)?.name === 'AbortError' && Array.isArray(landed) ? landed : null
 }
 
 /**
@@ -329,6 +349,7 @@ export async function scrapeListing(opts: ScrapeOptions): Promise<ScrapeResult> 
     patience,
     waitBudget = WAIT_BUDGET.interactive,
     satisfied,
+    caughtUp,
     onPartial,
   } = opts
   const selector = blurbSelector ?? DEFAULT_BLURB_SELECTOR
@@ -365,6 +386,18 @@ export async function scrapeListing(opts: ScrapeOptions): Promise<ScrapeResult> 
   const parsed: Work[][] = []
   const worksOf = (index: number): Work[] => (parsed[index] ??= parsePage(docs[index]!, selector, startedAt))
   let reported = 0
+  // Pages from page 1 on that `caughtUp` has been asked about.
+  let asked = 0
+  const reachedBack = (): boolean => {
+    if (!caughtUp)
+      return false
+    const run = contiguousPrefix(docs).length
+    for (; asked < run; asked++) {
+      if (caughtUp(worksOf(asked)))
+        return true
+    }
+    return false
+  }
   const report = (): void => {
     if (!onPartial || signal?.aborted)
       return
@@ -376,6 +409,10 @@ export async function scrapeListing(opts: ScrapeOptions): Promise<ScrapeResult> 
   }
   onProgress?.(settled, pageCount)
   report()
+  if (reachedBack()) {
+    enough = true
+    wanted = []
+  }
 
   while (wanted.length) {
     if (signal?.aborted)
@@ -420,14 +457,13 @@ export async function scrapeListing(opts: ScrapeOptions): Promise<ScrapeResult> 
         }
         if (index === 0 || archiveWaitRemaining() > 0)
           report()
-        if (satisfied) {
-          if (satisfied(seenIds)) {
-            // Everything wanted has been found. Stop the pool where it stands —
-            // the pages nobody has reached hold nothing we came for.
-            enough = true
-            round.abort()
-            return
-          }
+        // Everything wanted has been found, or the listing has reached back to
+        // what was read. Stop the pool where it stands — the pages nobody has
+        // reached hold nothing we came for.
+        if ((satisfied && satisfied(seenIds)) || reachedBack()) {
+          enough = true
+          round.abort()
+          return
         }
       }
     }
@@ -477,8 +513,13 @@ export async function scrapeListing(opts: ScrapeOptions): Promise<ScrapeResult> 
     }
   }
 
-  if (signal?.aborted)
-    throw new DOMException('Scrape aborted', 'AbortError')
+  if (signal?.aborted) {
+    const run = contiguousPrefix(docs).length
+    const aborted: ScrapeAborted = Object.assign(new DOMException('Scrape aborted', 'AbortError'), {
+      landed: joinPages(Array.from({ length: run }, (_, i) => worksOf(i))),
+    })
+    throw aborted
+  }
 
   report()
   const landed = docs.flatMap((doc, index) => (doc ? [index] : []))

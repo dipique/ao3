@@ -6,9 +6,10 @@ import { PATIENCE, WAIT_BUDGET } from '#content_script/archiveFetch.js'
 
 import type { Recovered } from './workPageBlurb.tsx'
 
-import { readSnapshot, snapshotSize, writeSnapshot } from './cache.ts'
+import { readCopyCatchUp, readSnapshot, snapshotSize, writeSnapshot } from './cache.ts'
 import { isDeletedEntry, keepDeletedWorks } from './deletedWorks.ts'
-import { detectPageCount, detectResultCount, fetchPageDoc, MAX_SCANNED_PAGES, scrapeListing } from './scrape.ts'
+import { mergeRefresh } from './partials.ts'
+import { detectPageCount, detectResultCount, fetchPageDoc, landedBeforeAbort, MAX_SCANNED_PAGES, scrapeListing } from './scrape.ts'
 
 /**
  * Re-scrape a stored listing from outside the page it came from — the options
@@ -19,7 +20,7 @@ import { detectPageCount, detectResultCount, fetchPageDoc, MAX_SCANNED_PAGES, sc
  * from a fetched page 1 rather than the pagination on screen.
  *
  * **Import discipline.** This module deliberately imports only `scrape.ts`,
- * `cache.ts`, `deletedWorks.ts` and `blurb.ts`, never `host.tsx` — the host pulls in `decorate.ts`,
+ * `cache.ts`, `deletedWorks.ts`, `partials.ts` and `blurb.ts`, never `host.tsx` — the host pulls in `decorate.ts`,
  * and with it very nearly every Unit, which is a great deal of content script to
  * drag into the options bundle for a function that only fetches and stores.
  *
@@ -57,9 +58,10 @@ export interface RefreshOptions {
    * `SearchSource.onPersist` on the live path (a Marked for Later refresh, for
    * instance, is the only thing that can bring the saved-work id index up to
    * date). Left to the caller: which side-tables a listing owns is a property of
-   * the source, and this module only knows the descriptor.
+   * the source, and this module only knows the descriptor. `caughtUp`: the
+   * works are the whole listing as of now, read with no gap.
    */
-  onPersist?: (works: Work[]) => Promise<void>
+  onPersist?: (works: Work[], opts: { caughtUp: boolean }) => Promise<void>
   /**
    * Which of the listing's works the stored list actually holds, mirroring
    * `SearchSource.select` on the live path.
@@ -108,11 +110,13 @@ export interface RefreshResult {
    */
   recoveryBlocked: boolean
   /**
-   * AO3 kept refusing, so the scrape came back short and **nothing was written**
-   * — the stored list is still whatever it was. A partial listing saved over a
-   * complete one would lose works on the strength of a bad few minutes, and take
-   * the ids of whatever side table the source keeps with them. The caller should
-   * stop and resume later rather than treat this as the new list.
+   * AO3 kept refusing, so the scrape came back short and the stored list was
+   * **not replaced**: what it did read went in front of the stored works, none
+   * taken off, dated as the copy it was read over ({@link keepLanded}). A
+   * partial listing saved over a complete one would lose works on the strength
+   * of a bad few minutes, and take the ids of whatever side table the source
+   * keeps with them. The caller should stop and resume later rather than treat
+   * this as the new list.
    */
   blocked: boolean
   /**
@@ -167,6 +171,40 @@ export interface RefreshResult {
 export type NotWritten = 'blocked' | 'logged-out' | 'emptied'
 
 /**
+ * Put what a read cut short had landed in front of the stored works, taking
+ * none off, dated as the copy it was read over and no more caught up than it
+ * was: the next read still reads the listing again. Not over a copy another
+ * read has written since this one `began`; with no copy, it is a first one
+ * that never caught up.
+ */
+async function keepLanded(opts: {
+  cacheKey: string
+  descriptor: SnapshotDescriptor
+  landed: Work[]
+  began: number | undefined
+  select?: (works: Work[]) => Work[]
+  ceiling: number
+  onPersist?: RefreshOptions['onPersist']
+}): Promise<void> {
+  const { cacheKey, descriptor, landed, began, select, ceiling, onPersist } = opts
+  const previous = await readSnapshot(cacheKey)
+  if (previous?.scrapedAt !== began)
+    return
+  const carried = previous?.works ?? []
+  const listed = landed.filter(work => !isDeletedEntry(work))
+  const works = mergeRefresh(select ? select(listed) : listed, select ? select(carried) : carried)
+  if (works.length > ceiling)
+    works.length = ceiling
+  if (!works.length)
+    return
+  works.forEach((work, index) => {
+    work.markedOrder = index
+  })
+  await writeSnapshot(cacheKey, works, descriptor, { scrapedAt: previous?.scrapedAt })
+  await onPersist?.(mergeRefresh(landed, carried), { caughtUp: false })
+}
+
+/**
  * Fetch the listing named by `descriptor` and rewrite its snapshot.
  *
  * Throws if page 1 can't be fetched at all — without it there is no page count
@@ -176,6 +214,11 @@ export type NotWritten = 'blocked' | 'logged-out' | 'emptied'
 export async function refreshSnapshot(opts: RefreshOptions): Promise<RefreshResult> {
   const { cacheKey, descriptor, limit, onProgress, signal, onPersist, select, satisfied, recover, dateFilter } = opts
   const listUrl = dateFilter ? withDateFilter(withoutDateBounds(descriptor.listUrl), dateFilter) : descriptor.listUrl
+  // The copy says which read it is: the whole listing's, whatever date filter
+  // it was last read under, or the one this read was under.
+  const { dateFilter: _lastRead, ...whole } = descriptor
+  const written = dateFilter ? { ...whole, listUrl: withoutDateBounds(whole.listUrl), dateFilter } : whole
+  const began = (await readCopyCatchUp(cacheKey))?.scrapedAt
 
   // This is the job's refresh, run from the options page with nobody watching —
   // so it waits a rate limit out rather than failing back to a reader who isn't
@@ -193,7 +236,8 @@ export async function refreshSnapshot(opts: RefreshOptions): Promise<RefreshResu
     ? Math.min(totalPages, MAX_SCANNED_PAGES)
     : Math.min(totalPages, Math.ceil(ceiling / WORKS_PER_PAGE))
 
-  const { works: scraped, loadedPages, blocked } = await scrapeListing({
+  const keep = (landed: Work[]): Promise<void> => keepLanded({ cacheKey, descriptor: written, landed, began, select, ceiling, onPersist })
+  const read = await scrapeListing({
     pageCount: fetchedPages,
     pageUrl: page => withPage(listUrl, page),
     blurbSelector: descriptor.blurbSelector,
@@ -205,7 +249,14 @@ export async function refreshSnapshot(opts: RefreshOptions): Promise<RefreshResu
     // Nobody is watching this one, so it waits a rate limit out rather than
     // handing back a listing with holes in it.
     waitBudget: WAIT_BUDGET.bulk,
+  }).catch(async (err) => {
+    // Stopped on the way: what it had read is kept, then the stop goes on.
+    const landed = landedBeforeAbort(err)
+    if (landed && (loggedIn || !opts.requireLogin))
+      await keep(landed)
+    throw err
   })
+  const { works: scraped, loadedPages, blocked } = read
 
   const listed = scraped.filter(work => !isDeletedEntry(work))
   let works = select ? select(listed) : listed
@@ -253,11 +304,12 @@ export async function refreshSnapshot(opts: RefreshOptions): Promise<RefreshResu
         : undefined
 
   if (!notWritten) {
-    // The copy says which read it is: the whole listing's, whatever date filter
-    // it was last read under, or the one this read was under.
-    const { dateFilter: _lastRead, ...whole } = descriptor
-    await writeSnapshot(cacheKey, works, dateFilter ? { ...whole, listUrl: withoutDateBounds(whole.listUrl), dateFilter } : whole)
-    await onPersist?.(works)
+    const caughtUp = !recoveryBlocked && (!!read.satisfied || loadedPages >= fetchedPages)
+    await writeSnapshot(cacheKey, works, written, { caughtUp })
+    await onPersist?.(works, { caughtUp })
+  }
+  else if (notWritten === 'blocked' && (loggedIn || !opts.requireLogin)) {
+    await keep(scraped)
   }
 
   return {

@@ -65,8 +65,16 @@ export interface LegacySearchSnapshot {
 export interface StoredList {
   /** Schema version — {@link file://./blurbRecord.ts}'s `LIST_VERSION`. */
   v: number
-  /** Epoch ms the listing was last scraped (for "as of" display + staleness). */
+  /** Epoch ms the listing was last scraped (for "as of" display). */
   scrapedAt: number
+  /**
+   * Epoch ms a read last caught the copy up with its listing: read it from the
+   * top down to everything changed since the read before. What staleness counts
+   * from, and how far back an automatic refresh of a listing that runs newest
+   * first reads. 0 for never; absent on a copy stored before this was kept,
+   * which counts as caught up at `scrapedAt`.
+   */
+  caughtUpAt?: number
   /**
    * Ordered short work ids (`packOrderedIds` in {@link file://./workId.ts}).
    * The order is the listing's, and is what the view's "listing order" sort shows.
@@ -120,8 +128,14 @@ export interface SearchViewPrefs {
 export interface MarkedForLaterIndex {
   /** The (lower-cased) AO3 user the ids belong to; '' when there's no index yet. */
   userId: string
-  /** Epoch ms the list was last scraped, for staleness. */
+  /** Epoch ms the index was last written. */
   updatedAt: number
+  /**
+   * Epoch ms the list it was written from last caught up with AO3's
+   * ({@link StoredList.caughtUpAt}); absent or 0 for never. While recent, the
+   * index answers for works off it too (`savedIndexAnswers`).
+   */
+  caughtUpAt?: number
   /** The saved work ids, delta-packed like the read/favourite marks. */
   ids: string
 }

@@ -22,6 +22,23 @@ export function savedIndexChanges(before: ReadonlySet<string>, after: ReadonlySe
 }
 
 /**
+ * Whether the Marked for Later index says for certain whether a work is saved:
+ * whether it is on the list *and* whether it isn't, with no page of the work
+ * fetched to ask. It does while the list it was written from caught up within
+ * `intervalMs` (the reader's "Reload your own lists" interval, the same trust
+ * the list's own view gives its copy). Saves and removals made in this browser
+ * since go into it as they're made; one made elsewhere waits for the list's
+ * next read. Otherwise a work on it is only probably saved, and one off it
+ * unknown.
+ */
+export function savedIndexAnswers(caughtUpAt: number | undefined, intervalMs: number, now: number): boolean {
+  if (!caughtUpAt)
+    return false
+  const age = now - caughtUpAt
+  return age >= 0 && age < intervalMs
+}
+
+/**
  * Why a request to take a work off Marked for Later couldn't be made from an
  * AO3 tab, for a reader to act on: there was no AO3 page to make it from, or
  * none of them answered.

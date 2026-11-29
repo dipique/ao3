@@ -223,7 +223,10 @@ describe('a search view\'s first walk across a re-run', { skip }, () => {
       assert.equal(await tab.$(BUTTON), null, 'nor any offer of one')
       await until('the held page to be given up on', () => failed.includes(`${LISTING}?page=2`))
       assert.deepEqual(walks(requests), EVERY_PAGE_ONCE)
-      assert.equal(await stored(tab, 'cache.searchLists'), null, 'nothing kept')
+      const kept = Object.values(await stored(tab, 'cache.searchLists') ?? {})
+      assert.equal(kept.length, 1)
+      assert.deepEqual(storedListIds(kept[0]), IDS.slice(0, PER_PAGE), 'the page it had read is kept')
+      assert.equal(kept[0].caughtUpAt, 0, 'as a copy that never caught up, so the next open reads the listing again')
     }
     finally {
       page.release()

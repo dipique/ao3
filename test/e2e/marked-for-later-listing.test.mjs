@@ -64,6 +64,7 @@ describe('Marked for Later kept from a listing', { skip }, () => {
   const open = async (seed, { saved = false } = {}) => {
     const tab = await browser.newPage()
     const posts = []
+    const pageFetches = []
     await tab.setRequestInterception(true)
     tab.on('request', (req) => {
       const url = new URL(req.url())
@@ -71,6 +72,8 @@ describe('Marked for Later kept from a listing', { skip }, () => {
         return void req.abort()
       if (req.method() === 'POST')
         posts.push(url.pathname)
+      else if (url.pathname === `/works/${WORK_ID}`)
+        pageFetches.push(url.pathname)
       const body = url.pathname === `/works/${WORK_ID}` ? workPage({ saved }) : SEARCH_PAGE
       void req.respond({ status: 200, contentType: 'text/html; charset=utf-8', body })
     })
@@ -81,7 +84,7 @@ describe('Marked for Later kept from a listing', { skip }, () => {
     })
     await tab.goto(SEARCH_URL, { waitUntil: 'domcontentloaded' })
     await inject(tab)
-    return { tab, posts }
+    return { tab, posts, pageFetches }
   }
 
   /** Pick the row that does `action` (with `value`) in the work's own menu, and wait for the menu to say it's done. */
@@ -132,6 +135,34 @@ describe('Marked for Later kept from a listing', { skip }, () => {
     finally {
       await tab.close()
     }
+  })
+
+  describe('an index the list caught up within the reader\'s interval', () => {
+    const HOUR = 60 * 60_000
+    const indexSeed = caughtUpAt => ({ 'cache.markedForLater': { userId: 'me', updatedAt: caughtUpAt, caughtUpAt, ids: '' } })
+
+    test('says a work off it isn\'t saved, with no page of the work fetched to ask', async () => {
+      const { tab, posts, pageFetches } = await open(indexSeed(Date.now() - HOUR))
+      try {
+        await markForLater(tab)
+        assert.deepEqual(pageFetches, [])
+        assert.deepEqual(posts, [`/works/${WORK_ID}/mark_for_later`])
+      }
+      finally {
+        await tab.close()
+      }
+    })
+
+    test('one caught up longer ago than that only suggests, so the work\'s page is asked', async () => {
+      const { tab, pageFetches } = await open(indexSeed(Date.now() - 25 * HOUR))
+      try {
+        await markForLater(tab)
+        assert.deepEqual(pageFetches, [`/works/${WORK_ID}`])
+      }
+      finally {
+        await tab.close()
+      }
+    })
   })
 
   describe('taking a saved work off the list', () => {

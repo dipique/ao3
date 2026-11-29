@@ -22,7 +22,8 @@ import type { ScrapeResult } from './scrape.ts'
 import type { DeferredUpdate, SearchView, SearchViewConfig, ViewState } from './view.tsx'
 import type { Recovered, RecoverOptions } from './workPageBlurb.tsx'
 
-import { pristineBlurb, readSnapshot, snapshotSize, takeFromSnapshot, writeSnapshot } from './cache.ts'
+import { pristineBlurb, readCopyCatchUp, readSnapshot, snapshotSize, takeFromSnapshot, writeSnapshot } from './cache.ts'
+import { catchUpDay, mergeCaughtUp, reachesBefore } from './catchUp.ts'
 import { cx, HOST, NATIVE_HIDDEN_CLASS } from './classes.ts'
 import { collapseWork, decorateBlurb, decorateContainer, makeFacetHider } from './decorate.ts'
 import { isDeletedEntry, keepDeletedWorks } from './deletedWorks.ts'
@@ -33,7 +34,7 @@ import { followState, sharesRefresh, updatingNote } from './listRefresh.ts'
 import { mergeRefresh } from './partials.ts'
 import { loadPrefs, savePrefs } from './prefs.ts'
 import { acquireRefresh, requestCancel, watchRefresh } from './refreshClaim.ts'
-import { isArchiveBusy, MAX_SCANNED_PAGES, scrapeListing } from './scrape.ts'
+import { isArchiveBusy, landedBeforeAbort, MAX_SCANNED_PAGES, scrapeListing } from './scrape.ts'
 import { createSearchView } from './view.tsx'
 
 /**
@@ -157,6 +158,14 @@ export interface SearchSource {
    */
   satisfied?: (ids: ReadonlySet<string>) => boolean
   /**
+   * The day each work is listed by, for a listing that runs newest first by it:
+   * a readings page runs from the work last visited. A source that has one is
+   * refreshed automatically only back to the day before its copy last caught up
+   * ({@link file://./catchUp.ts}), and that read merged into the stored works;
+   * the reader's Refresh still reads the whole listing.
+   */
+  listedDay?: (work: Work) => number | null
+  /**
    * Produce this source's works some other way than by reading one listing page
    * by page. Set, it replaces the whole scrape — the budget, the pages, the
    * limit gate, the recovery — on the first load and on every refresh alike, so
@@ -271,8 +280,12 @@ export interface SearchSource {
    * scraped. A snapshot is by definition the answer to an older question.
    */
   prepare?: (works: Work[], opts: { fresh: boolean }) => void
-  /** Persist alongside the blurb snapshot the host always writes (e.g. an id index). */
-  onPersist?: (works: Work[]) => Promise<void>
+  /**
+   * Persist alongside the blurb snapshot the host always writes (e.g. an id
+   * index). `caughtUp`: the works are the whole listing as of now, read with no
+   * gap ({@link file://./catchUp.ts}), not one stored before or cut short.
+   */
+  onPersist?: (works: Work[], opts: { caughtUp: boolean }) => Promise<void>
   /** Source-specific view config, layered over the host's shared defaults. */
   viewConfig?: SearchViewConfig
   /** Shown when the source turns out to hold no works at all. */
@@ -955,13 +968,15 @@ function prepare(source: SearchSource, works: Work[], options: Options, fresh: b
  * Write the blurb snapshot of a read just made, plus whatever else the source
  * keeps in step with it. `readAt` dates the copy instead of now, for a read
  * that fell short of the whole list; `whole` says it took in all of it
- * ({@link wholeRead}).
+ * ({@link wholeRead}); `caughtUp` that it left no gap down to where it meant to
+ * stop ({@link caughtUp}). `partial` is a first read stopped part-way: it is
+ * kept, never trusted, and the source's side records aren't rewritten from it.
  */
-async function persist(source: SearchSource, works: Work[], opts: { listing?: Work[], readAt?: number, whole?: boolean } = {}): Promise<void> {
-  await writeSnapshot(source.cacheKey, works, source.descriptor(), { scrapedAt: opts.readAt, whole: opts.whole })
+async function persist(source: SearchSource, works: Work[], opts: { listing?: Work[], readAt?: number, whole?: boolean, caughtUp?: boolean, partial?: boolean } = {}): Promise<void> {
+  await writeSnapshot(source.cacheKey, works, source.descriptor(), { scrapedAt: opts.readAt, whole: opts.whole, caughtUp: opts.caughtUp })
   // A pruned list says nothing about what the listing holds; see `belongs`.
-  if (!source.belongs || opts.listing)
-    await source.onPersist?.(opts.listing ?? works)
+  if (!opts.partial && (!source.belongs || opts.listing))
+    await source.onPersist?.(opts.listing ?? works, { caughtUp: !!opts.caughtUp })
 }
 
 /**
@@ -1193,6 +1208,10 @@ function startWalk(source: SearchSource, options: Options, container: HTMLElemen
 
 async function walk(source: SearchSource, options: Options, container: HTMLElement, w: Omit<Walk, 'outcome'>, show: () => void): Promise<WalkOutcome> {
   const { signal } = w.controller
+  // As far as the listing was read, and the ceiling it was read under, for a
+  // walk stopped on the way ({@link keepWalked}).
+  let limit = 0
+  let landed: Work[] | null = null
   try {
     if (source.load) {
       // A source that produces its own works has no listing to budget, no
@@ -1203,6 +1222,7 @@ async function walk(source: SearchSource, options: Options, container: HTMLEleme
       return { kind: 'loaded', loaded: await source.load({ signal, onProgress: w.progress.onLoad, full: true, applied: true }) }
     }
     const budget = await budgetFor(source, options)
+    limit = budget.limit
     if (signal.aborted)
       return { kind: 'stopped' }
     // No gate for a source that selects: what the gate asks about is loading
@@ -1239,14 +1259,20 @@ async function walk(source: SearchSource, options: Options, container: HTMLEleme
       },
       signal,
     })
-    if (signal.aborted)
+    landed = result.works
+    if (signal.aborted) {
+      await keepWalked(source, landed, limit)
       return { kind: 'stopped' }
+    }
     const completed = result.blocked
       ? { works: selected(source, result.works), blocked: true }
       : await complete(source, selected(source, result.works), { signal, full: true, onProgress: progress.onRecover })
     return { kind: 'scraped', budget, result, completed }
   }
   catch (err) {
+    const stoppedWith = landedBeforeAbort(err) ?? (signal.aborted ? landed : null)
+    if (stoppedWith)
+      await keepWalked(source, stoppedWith, limit).catch(error => log.error(`Could not keep what was read of ${source.id}`, error))
     return { kind: 'failed', err }
   }
   finally {
@@ -1275,13 +1301,35 @@ function wholeRead(result: ScrapeResult, budget: Budget): boolean {
   return !result.blocked && !result.satisfied && result.loadedPages >= budget.totalPages && result.works.length <= budget.limit
 }
 
+/**
+ * Whether a read caught its copy up with the listing: every page it meant to
+ * read, none refused or failed, down to its last — the budget's, or the one
+ * that found what it came for or reached back to what was read — and every
+ * work it went on to fetch one by one.
+ */
+function caughtUp(result: ScrapeResult, budget: Budget, completed: { blocked: boolean }): boolean {
+  return !result.blocked && !completed.blocked && (!!result.satisfied || result.loadedPages >= budget.pages)
+}
+
 /** Store the list a first walk read, with the side records the source keeps in step with its listing. */
-async function persistWalk(source: SearchSource, works: Work[], result: ScrapeResult, budget: Budget): Promise<void> {
+async function persistWalk(source: SearchSource, works: Work[], result: ScrapeResult, budget: Budget, completed: { blocked: boolean }): Promise<void> {
   // Not persisted when the archive refused us outright: an empty scrape
   // would otherwise overwrite a perfectly good stored list with nothing,
   // and "AO3 said no" is not news about what is on the reader's list.
   if (!result.blocked || works.length)
-    await persist(source, works, { listing: result.works, whole: wholeRead(result, budget) })
+    await persist(source, works, { listing: result.works, whole: wholeRead(result, budget), caughtUp: caughtUp(result, budget, completed) })
+}
+
+/**
+ * Keep what a first walk had read when it was stopped — the reader cancelling,
+ * or the page moving on — rather than nothing: the next open draws it at once,
+ * and reads the listing again behind it, since a copy that never caught up is
+ * never fresh.
+ */
+async function keepWalked(source: SearchSource, landed: Work[], limit: number): Promise<void> {
+  const works = applyLimit(renumber(selected(source, landed)), limit)
+  if (works.length)
+    await persist(source, works, { partial: true })
 }
 
 /** Whether a first walk came back with nothing to show, in which case it says why and closes the view. */
@@ -1334,7 +1382,7 @@ async function finishWalk(job: LoadJob, walked: Walk): Promise<void> {
     let works = applyLimit(renumber(belonging(job.source, completed.works)), limitFor(job.options))
     if (!result.blocked)
       works = await withDeleted(job.source, works, result.works, () => storedWorks(job.cacheKey))
-    await persistWalk(job.source, works, result, budget)
+    await persistWalk(job.source, works, result, budget, completed)
     if (!current() || closedEmpty(job.source, works, result))
       return
     land(job, works, { grow: true })
@@ -1389,7 +1437,7 @@ async function reload(job: LoadJob, full: boolean, force: boolean): Promise<void
   }
   if (signal.aborted)
     return
-  await persist(job.source, works)
+  await persist(job.source, works, { caughtUp: true })
   land(job, works, { force })
 }
 
@@ -1484,6 +1532,10 @@ async function refresh(
    * so the view goes on showing what is stored.
    */
   let putBack = null as (() => void) | null
+  /** The listing as far as it was read from page 1, for a refresh stopped or failed on the way. */
+  let landed = null as Work[] | null
+  /** Keep what a refresh stopped or failed on the way had read, over what is stored. */
+  let keepRead = null as ((listing: Work[]) => Promise<void>) | null
   job.draw()
   const unwatch = watchWaitLine((next) => {
     line = next
@@ -1508,6 +1560,34 @@ async function refresh(
     const storedAt = active?.view === view ? active.scrapedAt : Date.now()
     job.latest = { works: began, at: storedAt }
     /** The listing read so far over the stored works, as the view has it, and as the source's side records would. */
+    const over = (listing: Work[]): { works: Work[], listing: Work[] } => {
+      const found = topUp ? topUp.plan.select(listing) : selected(job.source, listing)
+      return {
+        works: applyLimit(renumber(belonging(job.source, mergeRefresh(found, stored()))), limitFor(job.options)),
+        listing: mergeRefresh(listing, stored()),
+      }
+    }
+    keepRead = async (listing) => {
+      // Not over a copy written since this began: a read that took over, on
+      // this page or another, has the list now.
+      if ((await readCopyCatchUp(source.cacheKey))?.scrapedAt !== storedAt)
+        return
+      const read = over(listing)
+      // Dated as the copy it was read over, and no more caught up than it was.
+      await persist(job.source, read.works, { listing: topUp ? undefined : read.listing, readAt: storedAt })
+      putBack = null
+      if (current())
+        land(job, read.works, { grow: true, at: storedAt })
+    }
+    // An automatic refresh of a listing that runs newest first reads back only
+    // to the day before its copy last caught up, one page at a time, since the
+    // first page is most often the last one wanted. The reader's Refresh reads
+    // the whole listing.
+    const { listedDay } = source
+    const copy = !force && listedDay ? await readCopyCatchUp(source.cacheKey) : null
+    const since = copy ? catchUpDay(copy) : null
+    if (own.signal.aborted)
+      return
     let merged = null as { works: Work[], listing: Work[] } | null
     const result = await scrapeListing({
       pageCount: budget.pages,
@@ -1515,20 +1595,22 @@ async function refresh(
       blurbSelector: source.blurbSelector,
       firstPageDoc: source.firstPageDoc?.(),
       satisfied: topUp ? topUp.plan.satisfied : source.satisfied,
+      caughtUp: since !== null && listedDay ? works => reachesBefore(works, since, listedDay) : undefined,
+      concurrency: since !== null ? 1 : undefined,
       signal: own.signal,
       onProgress: job.hold ? job.hold.progress : undefined,
       onPartial: (listing) => {
-        const found = topUp ? topUp.plan.select(listing) : selected(job.source, listing)
-        const works = applyLimit(renumber(belonging(job.source, mergeRefresh(found, stored()))), limitFor(job.options))
-        merged = { works, listing: mergeRefresh(listing, stored()) }
+        landed = listing
+        merged = over(listing)
         putBack ??= () => {
           const works = applyLimit(renumber(belonging(job.source, stored())), limitFor(job.options))
           feed(job, works)
           job.latest = { works, at: storedAt }
         }
-        feed(job, works)
+        feed(job, merged.works)
       },
     })
+    landed = result.works
     if (own.signal.aborted)
       return
     // A refusal taught us nothing about the rest of the list: what the archive
@@ -1550,6 +1632,13 @@ async function refresh(
       toast(`AO3 asked us to slow down, so only part of the list was refreshed. The rest is still what was stored. Try again in a few minutes.`, { type: 'error' })
       return
     }
+    // Read back to the day before the copy last caught up rather than to the
+    // end: the stored works it didn't reach stay, after the pages it did read
+    // and less those they say have left the list.
+    const behind = since !== null && listedDay && !topUp && result.satisfied
+      ? (read: Work[]): Work[] => mergeCaughtUp(read, stored(), since, listedDay)
+      : null
+    const listing = behind ? behind(result.works) : result.works
     const kept = topUp
       ? [...topUp.plan.select(result.works), ...topUp.stored]
       : selected(job.source, result.works)
@@ -1559,8 +1648,11 @@ async function refresh(
     if (own.signal.aborted)
       return
     // The ceiling as the view now on screen was opened with: a re-run may have
-    // brought a new one. Works AO3 deleted stay, where they stood.
-    const works = await withDeleted(job.source, applyLimit(renumber(completed.works), limitFor(job.options)), result.works, stored)
+    // brought a new one. Works AO3 deleted stay, where they stood on the pages
+    // read; the stored works those didn't reach go after them.
+    const limit = limitFor(job.options)
+    const placed = await withDeleted(job.source, behind ? renumber(completed.works) : applyLimit(renumber(completed.works), limit), result.works, stored)
+    const works = behind ? applyLimit(renumber(behind(placed)), limit) : placed
     if (own.signal.aborted)
       return
     // The same refusal the options-page refresh makes — see `NotWritten` in
@@ -1574,7 +1666,7 @@ async function refresh(
       toast(`AO3 returned this list with no works in it, so it wasn't refreshed. It is still showing what was stored.`, { type: 'error' })
       return
     }
-    await persist(job.source, works, { listing: topUp ? undefined : result.works, whole: !topUp && wholeRead(result, budget) })
+    await persist(job.source, works, { listing: topUp ? undefined : listing, whole: !topUp && wholeRead(result, budget), caughtUp: caughtUp(result, budget, completed) })
     outcome = 'written'
     putBack = null
     land(job, works, { grow: true })
@@ -1590,9 +1682,15 @@ async function refresh(
       outcome = 'failed'
       log.error(`Background refresh failed for ${source.id}`, err)
     }
+    landed = landedBeforeAbort(err) ?? landed
   }
   finally {
     unwatch()
+    // Stopped or failed on the way: what it read is kept, not put back, and
+    // stored before the claim is let go — a page following this refresh takes
+    // a copy stored since it began as its end.
+    if ((outcome === 'dropped' || outcome === 'failed') && landed?.length && keepRead)
+      await keepRead(landed).catch(err => log.error(`Could not keep what the refresh of ${source.id} had read`, err))
     const { hold } = job
     if (hold) {
       job.hold = null
@@ -1934,7 +2032,7 @@ export async function openSearchView(source: SearchSource, options: Options, opt
         // normally overwrites it within seconds. Not for a source that prunes its
         // stored copy: that copy is no longer the listing (see `belongs`).
         if (!source.belongs && !pending)
-          void source.onPersist?.(stored).catch(err => log.error(`Failed to seed records for ${source.id}`, err))
+          void source.onPersist?.(stored, { caughtUp: false }).catch(err => log.error(`Failed to seed records for ${source.id}`, err))
         // Render instantly, then refresh in the background (unless the caller
         // knows the works are fresh, e.g. a reopen right after a re-run).
         const view = show(stored, cached.scrapedAt)
@@ -1959,7 +2057,7 @@ export async function openSearchView(source: SearchSource, options: Options, opt
         // Refresh button is right there when they want it sooner.
         const wanted = source.descriptor()
         const recent = isFresh(
-          { scrapedAt: cached.scrapedAt, missing: cached.missing, listUrl: cached.descriptor?.listUrl, dateFilter: cached.descriptor?.dateFilter },
+          { scrapedAt: cached.scrapedAt, caughtUpAt: cached.caughtUpAt, missing: cached.missing, listUrl: cached.descriptor?.listUrl, dateFilter: cached.descriptor?.dateFilter },
           { intervalMs: source.refreshInterval?.() ?? 0, listUrl: wanted.listUrl, dateFilter: wanted.dateFilter, now: Date.now() },
         )
         // `undefined` is a full reload, `null` is a top-up with nothing to find.
@@ -2043,7 +2141,7 @@ export async function openSearchView(source: SearchSource, options: Options, opt
         // load would otherwise overwrite a perfectly good stored list, and "AO3
         // said no" is not news about what is on the reader's list.
         if (!loaded.blocked || works.length)
-          await persist(source, works)
+          await persist(source, works, { caughtUp: !loaded.blocked })
         if (stale())
           return
         if (!works.length && !(source.keepsEmpty?.() && !loaded.blocked)) {
@@ -2064,7 +2162,7 @@ export async function openSearchView(source: SearchSource, options: Options, opt
       let works = applyLimit(renumber(completed.works), budget.limit)
       if (!result.blocked)
         works = await withDeleted(source, works, result.works, () => storedWorks(source.cacheKey))
-      await persistWalk(source, works, result, budget)
+      await persistWalk(source, works, result, budget, completed)
       if (stale() || closedEmpty(source, works, result))
         return
       fresh = true

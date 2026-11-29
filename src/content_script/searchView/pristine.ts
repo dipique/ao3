@@ -81,6 +81,11 @@ export function pristineBlurb<T extends Element>(blurb: T, { inPlace = false } =
 /** The block a readings page ends each blurb with: last visited, visit count, "Marked for Later". */
 const READING_MODULE_SELECTOR = ':scope > div.user.module.group'
 
+/** A blurb's readings block as a readings page served it, or undefined on a blurb with none. */
+export function readingBlockHtml(li: Element): string | undefined {
+  return li.querySelector(READING_MODULE_SELECTOR)?.outerHTML
+}
+
 /**
  * Take the list-specific block off a pristine blurb, in place, and return it —
  * forms removed — as the markup the list keeps for this work.

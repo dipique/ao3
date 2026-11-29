@@ -1,6 +1,6 @@
 import type { Cache, MarkedForLaterIndex } from '#common'
 
-import { cache, packIds, savedIndexChanges, unpackIds } from '#common'
+import { cache, packIds, savedIndexAnswers, savedIndexChanges, unpackIds } from '#common'
 
 /**
  * The set of works on your Marked for Later list, as of the last time we scraped
@@ -14,14 +14,16 @@ import { cache, packIds, savedIndexChanges, unpackIds } from '#common'
  * whatever the list has moved on from.
  *
  * It is therefore a cache, not a source of truth — a work in it is *probably*
- * still saved; a work missing from it is simply unknown, never "not saved". It's
+ * still saved; a work missing from it is simply unknown, never "not saved" —
+ * except while the list it was written from caught up recently
+ * ({@link savedIndexAnswers}), when it answers for both. It's
  * kept per user (someone else's ids would be nonsense) and packed with the same
  * delta encoding the read/favourite marks use, since it grows to the size of the
  * whole list.
  */
 
 /** The index for the current page run, once read. */
-let loaded: { userId: string, ids: Set<string> } | null = null
+let loaded: { userId: string, ids: Set<string>, caughtUpAt: number } | null = null
 
 /** Ids are stored against a case-folded user id: AO3 login names aren't case-sensitive. */
 function normalize(userId: string): string {
@@ -44,8 +46,8 @@ function echoOf(entry: MarkedForLaterIndex): string {
   return `${entry.updatedAt}:${entry.ids}`
 }
 
-function write(userId: string, ids: Set<string>): Promise<void> {
-  const entry = { userId, updatedAt: Date.now(), ids: packIds(ids) }
+function write(userId: string, ids: Set<string>, caughtUpAt: number): Promise<void> {
+  const entry = { userId, updatedAt: Date.now(), ids: packIds(ids), caughtUpAt }
   ownWrites.push(echoOf(entry))
   return cache.set({ markedForLater: entry })
 }
@@ -72,6 +74,7 @@ function onCacheChange(change: Partial<Cache>): void {
   }
   if (normalize(entry.userId) !== loaded.userId)
     return
+  loaded.caughtUpAt = entry.caughtUpAt ?? 0
   const changes = savedIndexChanges(loaded.ids, unpackIds(entry.ids))
   // In place: the set is handed out ({@link markedForLaterIds}) and read live.
   for (const [id, saved] of changes) {
@@ -109,9 +112,10 @@ export async function loadMarkedForLaterIndex(userId: string): Promise<Set<strin
   if (loaded?.userId === key)
     return loaded.ids
   const entry = await cache.get('markedForLater')
-  const ids = entry.userId === key ? unpackIds(entry.ids) : new Set<string>()
+  const ours = entry.userId === key
+  const ids = ours ? unpackIds(entry.ids) : new Set<string>()
   hear()
-  loaded = { userId: key, ids }
+  loaded = { userId: key, ids, caughtUpAt: ours ? entry.caughtUpAt ?? 0 : 0 }
   return ids
 }
 
@@ -126,15 +130,29 @@ export function markedForLaterIds(): ReadonlySet<string> | null {
   return loaded?.ids ?? null
 }
 
-/** Replace the index with a freshly scraped list. */
-export async function saveMarkedForLaterIndex(userId: string, ids: Iterable<string>): Promise<void> {
+/**
+ * Whether the index loaded this run says for certain whether `id` is saved
+ * ({@link savedIndexAnswers}), and if so, what it says; null when it only
+ * suggests, or nothing has loaded it.
+ */
+export function savedFromIndex(id: string, intervalMs: number, now = Date.now()): boolean | null {
+  if (!loaded || !savedIndexAnswers(loaded.caughtUpAt, intervalMs, now))
+    return null
+  return loaded.ids.has(id)
+}
+
+/**
+ * Replace the index with a freshly scraped list. `caughtUp`: the list was read
+ * with no gap just now, which stamps the index; any other write keeps the stamp.
+ */
+export async function saveMarkedForLaterIndex(userId: string, ids: Iterable<string>, opts: { caughtUp?: boolean } = {}): Promise<void> {
   const key = normalize(userId)
-  const before = loaded?.userId === key ? loaded.ids : null
+  const before = loaded?.userId === key ? loaded : null
   hear()
-  loaded = { userId: key, ids: new Set(ids) }
+  loaded = { userId: key, ids: new Set(ids), caughtUpAt: opts.caughtUp ? Date.now() : before?.caughtUpAt ?? 0 }
   if (before)
-    announce(savedIndexChanges(before, loaded.ids))
-  await write(key, loaded.ids)
+    announce(savedIndexChanges(before.ids, loaded.ids))
+  await write(key, loaded.ids, loaded.caughtUpAt)
 }
 
 /**
@@ -155,6 +173,6 @@ export function noteMarkedForLater(id: string, saved: boolean): void {
     loaded.ids.add(id)
   else
     loaded.ids.delete(id)
-  void write(loaded.userId, loaded.ids)
+  void write(loaded.userId, loaded.ids, loaded.caughtUpAt)
   announce(new Map([[id, saved]]))
 }

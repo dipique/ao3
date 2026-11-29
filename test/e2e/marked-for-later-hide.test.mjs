@@ -101,6 +101,24 @@ describe('Works already Marked for Later on a native listing', { skip }, () => {
     }
   })
 
+  test('an Always show rule at the highest priority doesn\'t bring it back', async () => {
+    const tab = await open({
+      'option.hideShowReason': false,
+      'option.rules': {
+        enabled: true,
+        colors: {},
+        filters: [{ target: 'tag', value: 'Bees', matcher: 'exact', behavior: 'invert', priority: 9 }],
+      },
+    })
+    try {
+      assert.equal(await fate(tab, SAVED_ID), 'hidden')
+      assert.equal(await fate(tab, OTHER_ID), 'shown')
+    }
+    finally {
+      await tab.close()
+    }
+  })
+
   test('nothing leaves the listing with the switch off', async () => {
     const tab = await open({ 'option.hideMarkedForLater': false })
     try {

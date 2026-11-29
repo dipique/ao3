@@ -27,8 +27,10 @@ import {
 import { parseWork } from '#content_script/blurb.js'
 
 import type { ParsedWork } from './blurbStore.ts'
+import type { CopyCatchUp } from './catchUp.ts'
 
 import { pruneBlurbs, readBlurbIndex, readParsed, readRecords, rewriteStale, storedContext, storeWorks, worksFromRecords } from './blurbStore.ts'
+import { caughtUpAtAfter } from './catchUp.ts'
 import { readDeletedWorks, stampDeleted } from './deletedWorks.ts'
 import { pristineBlurb } from './pristine.ts'
 
@@ -59,6 +61,8 @@ const LEGACY_VERSIONS = [1, 2] as const
 
 export interface CachedSnapshot {
   scrapedAt: number
+  /** See {@link StoredList.caughtUpAt}. */
+  caughtUpAt?: number
   works: Work[]
   /** Absent on a list first stored before descriptors existed. */
   descriptor?: SnapshotDescriptor
@@ -152,7 +156,22 @@ export async function readSnapshot(key: string): Promise<CachedSnapshot | null> 
   stampDeleted(works, deleted)
   if (stale.length)
     void rewriteStale(stale).catch(err => console.error('[searchView] could not rewrite stored blurbs', err))
-  return { scrapedAt: list.scrapedAt, works, descriptor: list.descriptor, missing: missing.length }
+  return { scrapedAt: list.scrapedAt, caughtUpAt: list.caughtUpAt, works, descriptor: list.descriptor, missing: missing.length }
+}
+
+/**
+ * When the stored list was read and last caught up ({@link StoredList.caughtUpAt}),
+ * without reading its works. Null when there is none this build can draw.
+ */
+export async function readCopyCatchUp(key: string): Promise<CopyCatchUp | null> {
+  const list = (await cache.get('searchLists'))[key]
+  if (list) {
+    if (!readable(list))
+      return null
+    return list.caughtUpAt === undefined ? { scrapedAt: list.scrapedAt } : { scrapedAt: list.scrapedAt, caughtUpAt: list.caughtUpAt }
+  }
+  const entry = (await readLegacy())[key]
+  return legacyReadable(entry) ? { scrapedAt: entry.scrapedAt } : null
 }
 
 /**
@@ -259,9 +278,11 @@ export async function snapshotSize(key: string): Promise<number> {
  * still holds works it never reached, is trusted no longer than the copy it
  * was read over. `whole` says the read took in every page of the listing, none
  * failed or cut short: for a tracked list's copy, that settles the days it read
- * ({@link mergeWalk}).
+ * ({@link mergeWalk}). `caughtUp` says the read left no gap down to where it
+ * meant to stop, which stamps the copy ({@link StoredList.caughtUpAt}); any
+ * other write keeps the stamp it was written over.
  */
-export async function writeSnapshot(key: string, works: Work[], descriptor: SnapshotDescriptor, opts: { scrapedAt?: number, whole?: boolean } = {}): Promise<void> {
+export async function writeSnapshot(key: string, works: Work[], descriptor: SnapshotDescriptor, opts: { scrapedAt?: number, whole?: boolean, caughtUp?: boolean } = {}): Promise<void> {
   // A tracked list's copy is read by date, and a whole read merges into it
   // rather than replacing what it has read. Asked first, so nothing waits
   // between reading the stored lists and writing them back.
@@ -288,6 +309,9 @@ export async function writeSnapshot(key: string, works: Work[], descriptor: Snap
   }
   if (Object.keys(ctx).length)
     list.ctx = ctx
+  const caughtUpAt = caughtUpAtAfter(previous && readable(previous) ? previous : undefined, !!opts.caughtUp, list.scrapedAt)
+  if (caughtUpAt !== undefined)
+    list.caughtUpAt = caughtUpAt
   if (tracked.length) {
     const base: StoredList = previous && readable(previous) ? { ...previous, descriptor } : { ...list, ids: '' }
     const rows = works.flatMap((work) => {
@@ -297,7 +321,8 @@ export async function writeSnapshot(key: string, works: Work[], descriptor: Snap
     // A read between dates is whole only from its first day on, and only with
     // no last day: works updated since would be missing.
     const span = dateFilterSpan(descriptor.dateFilter)
-    list = mergeWalk(base, rows, tracked, utcToday(), list.scrapedAt, { whole: !!opts.whole && span.to === null, from: span.from })
+    const merged = mergeWalk(base, rows, tracked, utcToday(), list.scrapedAt, { whole: !!opts.whole && span.to === null, from: span.from })
+    list = opts.caughtUp ? { ...merged, caughtUpAt: list.scrapedAt } : merged
   }
   lists[key] = list
   await cache.set({ searchLists: lists })

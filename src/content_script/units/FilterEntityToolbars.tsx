@@ -22,13 +22,14 @@ import {
 } from '#content_script/contextTrigger.js'
 import { linkedTo } from '#content_script/lists/openLink.ts'
 import { ownMarkedForLaterPage, putOnMarkedForLater } from '#content_script/markedForLaterCopy.ts'
-import { loadMarkedForLaterIndex, noteMarkedForLater, onSavedChange } from '#content_script/markedForLaterIndex.js'
+import { loadMarkedForLaterIndex, noteMarkedForLater, onSavedChange, savedFromIndex } from '#content_script/markedForLaterIndex.js'
 import { submitMark } from '#content_script/markForLater.js'
 import { buildMarkForLaterButton } from '#content_script/markForLaterButton.tsx'
 import { retireMarkGridHost, setMarkGridHost } from '#content_script/markGrid.tsx'
 import { markIcon } from '#content_script/markIcons.js'
 import { openProgressEditor } from '#content_script/progressEditor.js'
 import { ruleBehaviorItems } from '#content_script/ruleMenuItems.js'
+import { refreshIntervalMs } from '#content_script/searchView/freshness.ts'
 import { Unit } from '#content_script/Unit.js'
 import { pressToUnsaveOnly } from '#content_script/units/CaptureMarkButtons.ts'
 import { applyMark, applyMarkGroup, applyMarkMove, applyMarkProgress } from '#content_script/workMarks.js'
@@ -555,7 +556,7 @@ abstract class FilterEntityToolbar extends Unit {
     const state = savedState.get(id) ?? { saved: false, busy: false, known: false, acted: false, cached: false }
     if (state.busy || (state.known && state.saved))
       return
-    if (await this.checkMarked(id) === true)
+    if ((this.certainSaved(id) ?? await this.checkMarked(id)) === true)
       return
 
     state.busy = true
@@ -669,8 +670,9 @@ abstract class FilterEntityToolbar extends Unit {
    */
   private markItem(id: string): MenuItem {
     const state = savedState.get(id)
-    if (state?.known && !state.cached)
-      return this.markAction(id, state.saved, state.busy)
+    const certain = this.certainSaved(id)
+    if (certain !== null)
+      return this.markAction(id, certain, state?.busy ?? false)
 
     const resolve = async (): Promise<MenuItem> => {
       const saved = await this.checkMarked(id)
@@ -714,6 +716,19 @@ abstract class FilterEntityToolbar extends Unit {
       disabled: busy,
       onSelect: () => this.onMark(id),
     }
+  }
+
+  /**
+   * The work's saved state where it is known for certain without asking AO3:
+   * read first-hand this session, or from a saved-work index recent enough to
+   * answer for it ({@link savedFromIndex}). Null when only a fetch of the work's
+   * page would say.
+   */
+  private certainSaved(id: string): boolean | null {
+    const state = savedState.get(id)
+    if (state?.known && !state.cached)
+      return state.saved
+    return savedFromIndex(id, refreshIntervalMs(this.options.searchProfileListsRefreshHours))
   }
 
   /**
@@ -899,7 +914,11 @@ abstract class FilterEntityToolbar extends Unit {
     const state = savedState.get(id)
     if (state?.busy || laterChecks.has(id))
       return
-    if (!state?.known || state.cached) {
+    if (this.certainSaved(id) === true) {
+      toast('Already on your Marked for Later list.', { type: 'success' })
+      return
+    }
+    if (this.certainSaved(id) === null) {
       laterChecks.add(id)
       this.syncEntriesFor(id)
       let saved: boolean | null

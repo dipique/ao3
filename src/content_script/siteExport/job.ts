@@ -1,6 +1,5 @@
 import type { ListRead, SnapshotDescriptor } from '#common'
 import type { WaitReason } from '#content_script/archiveFetch.js'
-import type { Work } from '#content_script/blurb.js'
 import type { FollowState, ListRefresh, RefreshOutcome } from '#content_script/searchView/listRefresh.ts'
 import type { RefreshOptions, RefreshResult } from '#content_script/searchView/refresh.js'
 import type { Hold } from '#content_script/searchView/refreshClaim.ts'
@@ -643,9 +642,10 @@ async function fetchList(job: ExportJob, signal: AbortSignal, hold: Hold | null)
 
 /** What a refresh from here came to: the job stopped, or told what didn't stop it. */
 async function settleRefresh(job: ExportJob, result: RefreshResult): Promise<void> {
-  // Nothing was written, so the stored list and any queue planned against it are
-  // still good; the step stays in place and Continue picks it up where it left
-  // off, exactly as a rate-limited caching run does.
+  // The stored list wasn't replaced — what was read went in front of it, none
+  // taken off — so any queue planned against it is still good; the step stays
+  // in place and Continue picks it up where it left off, exactly as a
+  // rate-limited caching run does.
   if (result.notWritten === 'blocked') {
     job.blocked = 'rate-limited'
     await persist(job)
@@ -864,11 +864,11 @@ async function loadContext(cacheKey: string): Promise<Map<string, QueuedWork> | 
  * own `listUrl`, since the source's module is content-script-only and importing
  * it here would drag every Unit in with it.
  */
-function sideTableWriter(descriptor: SnapshotDescriptor): ((works: Work[]) => Promise<void>) | undefined {
+function sideTableWriter(descriptor: SnapshotDescriptor): RefreshOptions['onPersist'] {
   const userId = /\/users\/([^/?#]+)\/readings/.exec(descriptor.listUrl)?.[1]
   if (descriptor.sourceId !== 'marked-for-later' || !userId)
     return undefined
-  return works => saveMarkedForLaterIndex(decodeURIComponent(userId), works.map(work => work.workId))
+  return (works, { caughtUp }) => saveMarkedForLaterIndex(decodeURIComponent(userId), works.map(work => work.workId), { caughtUp })
 }
 
 /**

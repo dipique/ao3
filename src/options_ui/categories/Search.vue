@@ -38,7 +38,7 @@
       <OptionRow
         anchor="hide-marked-for-later"
         title="Works already Marked for Later"
-        subtitle="Collapses or hides, as Collapse or hide says, the works on your Marked for Later list in AO3's own listings. Goes by the list as your Marked for Later view last loaded it. Instant search views leave this to their Status filter, and your History and Marked for Later pages show every work."
+        subtitle="Collapses or hides, as Collapse or hide says, the works on your Marked for Later list in AO3's own listings. Goes by the list as your Marked for Later view last loaded it. No Always show rule brings one back: a work already on the list can't go on it again. Instant search views leave this to their Status filter, and your History and Marked for Later pages show every work."
         :badges="['needs-login']"
       >
         <OptionSwitch option-id="hideMarkedForLater" />
@@ -74,7 +74,7 @@
       <OptionRow
         anchor="search-profile-lists-refresh-hours"
         title="Reload your own lists"
-        subtitle="How long the Marked for Later and read-works views reuse what they already have. Both can run to thousands of works — dozens of requests to AO3 — so raise this if yours are long; the view's own Refresh button reloads regardless."
+        subtitle="How long the Marked for Later and read-works views reuse what they already have, and how long a work's Marked for Later state is taken from your list without asking AO3. After that, a view reads back only as far as its last reload; its Refresh button reads the whole list."
       >
         <OptionSearchRefreshHours option-id="searchProfileListsRefreshHours" />
       </OptionRow>
