@@ -161,7 +161,8 @@ describe('Marked for Later auto-refresh interval', { skip }, () => {
 
   test('a copy older than the interval is reloaded behind the view', async () => {
     const { tab, listRequests } = await open({ ageMs: 25 * HOUR })
-    assert.ok(listRequests.length >= PAGES, `fetched ${listRequests.length} pages, expected the whole list`)
+    // Every page but page 1, which is the page on screen.
+    assert.deepEqual(listRequests, [2], `fetched ${listRequests.length} pages, expected the whole list but the page on screen`)
     assert.deepEqual(await shownTitles(tab), ['Live work 1', 'Live work 2', 'Live work 3', 'Live work 4'])
     await tab.close()
   })
@@ -169,13 +170,13 @@ describe('Marked for Later auto-refresh interval', { skip }, () => {
   test('the interval is the reader’s to set', async () => {
     // Two hours old is fresh under the one-day default, and stale under one hour.
     const { tab, listRequests } = await open({ ageMs: 2 * HOUR, hours: 1 })
-    assert.ok(listRequests.length >= PAGES)
+    assert.deepEqual(listRequests, [2])
     await tab.close()
   })
 
   test('zero hours reloads on every open, as it did before there was an interval', async () => {
     const { tab, listRequests } = await open({ ageMs: 60_000, hours: 0 })
-    assert.ok(listRequests.length >= PAGES)
+    assert.deepEqual(listRequests, [2])
     await tab.close()
   })
 

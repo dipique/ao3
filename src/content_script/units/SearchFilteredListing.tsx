@@ -1,10 +1,11 @@
 import type { FilteredListing } from '#common'
 import type { OpenOptions, SearchSource } from '#content_script/searchView/host.tsx'
 
-import { ADDON_CLASS, FILTERED_LISTING_SOURCE_ID, filteredListing, getArchiveLink, withPage } from '#common'
+import { ADDON_CLASS, FILTERED_LISTING_SOURCE_ID, filteredListing, getArchiveLink, newestUpdatedFirst, withPage } from '#common'
 import { linkedTo, resumeView } from '#content_script/lists/openLink.ts'
 import { refreshIntervalMs } from '#content_script/searchView/freshness.ts'
 import { openSearchView, suspendSearchView } from '#content_script/searchView/host.tsx'
+import { BY_DATE_UPDATED } from '#content_script/searchView/listedDays.ts'
 import { detectPageCount, detectResultCount } from '#content_script/searchView/scrape.ts'
 import { applyStatus } from '#content_script/searchView/status.ts'
 import { Unit } from '#content_script/Unit.js'
@@ -122,7 +123,10 @@ export class SearchFilteredListing extends Unit {
       // the reader opened it from.
       pageUrl: page => withPage(pageAddress(), page),
       pageCount: () => detectPageCount(document),
-      resultCount: () => detectResultCount(document),
+      resultCount: doc => detectResultCount(doc ?? document),
+      // Sorted by date updated, newest first, as a listing is unless told
+      // otherwise: an automatic reload reads back only as far as the last one.
+      newestFirst: () => (newestUpdatedFirst(pageAddress(), true) ? BY_DATE_UPDATED : null),
       refreshInterval: () => refreshIntervalMs(this.options.searchListingsRefreshHours),
       // The works and their paging, the sidebar that sorts and filters them on
       // the archive, and the button that opened the view: the view has its own

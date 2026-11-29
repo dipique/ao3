@@ -62,6 +62,9 @@ const PARSED_FIELDS = [
 /** Everything `parseWork` reads that belongs to the work, not to a list or a page load. */
 export type ParsedWork = Pick<Work, typeof PARSED_FIELDS[number]>
 
+/** A stored work's parsed half, with when its blurb was last seen where the store knows. */
+export type SeenWork = ParsedWork & { seenAt?: number }
+
 /**
  * `getBlurb`'s reading, less the authors — which are `parseWork`'s without
  * their display text. Stored verbatim rather than derived from {@link ParsedWork}
@@ -371,7 +374,7 @@ function isPersisted(work: Work): boolean {
  * work that doesn't need one — the job runner's context, which wants titles and
  * three numbers. Works with no current parsed half are parsed from their markup.
  */
-export async function readParsed(ids: readonly string[]): Promise<ParsedWork[]> {
+export async function readParsed(ids: readonly string[]): Promise<SeenWork[]> {
   if (!ids.length)
     return []
   const raw = await localGet(ids.map(blurbDataKey))
@@ -380,17 +383,18 @@ export async function readParsed(ids: readonly string[]): Promise<ParsedWork[]> 
     return !(data?.pv === PARSE_VERSION && data.work)
   })
   const html = unparsed.length ? await localGet(unparsed.map(blurbKey)) : {}
-  const out: ParsedWork[] = []
+  const out: SeenWork[] = []
   for (const id of ids) {
     const data = raw[blurbDataKey(id)] as BlurbData | undefined
+    const seen = data?.seenAt ? { seenAt: data.seenAt } : {}
     if (data?.pv === PARSE_VERSION && data.work) {
-      out.push(data.work)
+      out.push({ ...data.work, ...seen })
       continue
     }
     const markup = (html[blurbKey(id)] as StoredBlurbHtml | undefined)?.html
     const li = markup ? fromMarkup(markup) : null
     if (li)
-      out.push(pickParsed(parseWork(pristineBlurb(li, { inPlace: true }), 0)))
+      out.push({ ...pickParsed(parseWork(pristineBlurb(li, { inPlace: true }), 0)), ...seen })
   }
   return out
 }

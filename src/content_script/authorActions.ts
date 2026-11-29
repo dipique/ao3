@@ -1,4 +1,6 @@
-import { archiveFetch, fetchAndParseDocument, getArchiveLink } from '#common'
+import { archiveFetch, getArchiveLink } from '#common'
+
+import { fetchArchiveDocument } from './archiveDoc.ts'
 
 /**
  * Network helpers for the author context menu's subscribe and mute rows.
@@ -138,7 +140,7 @@ export function parseMuteState(doc: Document): { confirmUrl: string, muted: bool
  * override for the unmute/destroy case).
  */
 export async function submitMuteForm(confirmUrl: string): Promise<void> {
-  const doc = await fetchAndParseDocument(confirmUrl)
+  const doc = await fetchArchiveDocument(confirmUrl)
   const form = doc.querySelector('form[action*="/muted/users"]')
   if (!(form instanceof HTMLFormElement))
     throw new Error('Could not find the mute confirmation form.')

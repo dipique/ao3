@@ -22,8 +22,8 @@ import type { ScrapeResult } from './scrape.ts'
 import type { DeferredUpdate, SearchView, SearchViewConfig, ViewState } from './view.tsx'
 import type { Recovered, RecoverOptions } from './workPageBlurb.tsx'
 
-import { pristineBlurb, readCopyCatchUp, readSnapshot, snapshotSize, takeFromSnapshot, writeSnapshot } from './cache.ts'
-import { catchUpDay, mergeCaughtUp, reachesBefore } from './catchUp.ts'
+import { copyTrustedButForAge, pristineBlurb, readCopyCatchUp, readSnapshot, snapshotSize, takeFromSnapshot, writeSnapshot } from './cache.ts'
+import { allBefore, catchUpDay, mergeCaughtUp, reachesBefore } from './catchUp.ts'
 import { cx, HOST, NATIVE_HIDDEN_CLASS } from './classes.ts'
 import { collapseWork, decorateBlurb, decorateContainer, makeFacetHider } from './decorate.ts'
 import { isDeletedEntry, keepDeletedWorks } from './deletedWorks.ts'
@@ -31,6 +31,7 @@ import { isFresh } from './freshness.ts'
 import { onClaim, onClose, onOpen, onRelease, onRunEnd, onSuspend } from './handover.ts'
 import { applyHidden } from './hidden.ts'
 import { followState, sharesRefresh, updatingNote } from './listRefresh.ts'
+import { livePageOne } from './livePage.ts'
 import { mergeRefresh } from './partials.ts'
 import { loadPrefs, savePrefs } from './prefs.ts'
 import { acquireRefresh, requestCancel, watchRefresh } from './refreshClaim.ts'
@@ -91,15 +92,18 @@ export interface SearchSource {
   /**
    * Page 1 of the listing, if {@link pageCount} had to fetch it. Consumed once
    * per count — a later scrape gets its own — so returning a stale document
-   * here would be a bug rather than a saving.
+   * here would be a bug rather than a saving. Without one, the page the reader
+   * is on stands in for page 1 when it is that page ({@link livePageOne}).
    */
   firstPageDoc?: () => Document | undefined
   /**
-   * How many works the listing says it holds, when it says so at all. Only used
-   * to explain a truncated load ({@link budgetFor}) — the cap itself is counted
-   * in pages, which every listing reports.
+   * How many works the listing says it holds, when it says so at all: on the
+   * page the reader is on, or on `doc`, a page of it fetched. Explains a
+   * truncated load ({@link budgetFor}) — the cap itself is counted in pages,
+   * which every listing reports — and checks a refresh that read back only so
+   * far ({@link NewestFirst.exact}).
    */
-  resultCount?: () => number | null
+  resultCount?: (doc?: Document) => number | null
   /** Where blurbs sit in a fetched page (see `DEFAULT_BLURB_SELECTOR`). */
   blurbSelector?: string
   /**
@@ -158,13 +162,12 @@ export interface SearchSource {
    */
   satisfied?: (ids: ReadonlySet<string>) => boolean
   /**
-   * The day each work is listed by, for a listing that runs newest first by it:
-   * a readings page runs from the work last visited. A source that has one is
-   * refreshed automatically only back to the day before its copy last caught up
-   * ({@link file://./catchUp.ts}), and that read merged into the stored works;
-   * the reader's Refresh still reads the whole listing.
+   * How the listing runs newest first, if it does as the page has it now. A
+   * source that does is refreshed automatically only back to the day before
+   * its copy last caught up ({@link file://./catchUp.ts}), and that read merged
+   * into the stored works; the reader's Refresh still reads the whole listing.
    */
-  listedDay?: (work: Work) => number | null
+  newestFirst?: () => NewestFirst | null
   /**
    * Produce this source's works some other way than by reading one listing page
    * by page. Set, it replaces the whole scrape — the budget, the pages, the
@@ -373,6 +376,23 @@ export interface SearchHeaderControl {
    * such a reload simply goes in.
    */
   onUpdateDeferred: (listener: ((update: DeferredUpdate) => void) | null) => void
+}
+
+/** How a listing runs newest first ({@link SearchSource.newestFirst}). */
+export interface NewestFirst {
+  /** The day each work is listed by. */
+  day: (work: Work) => number | null
+  /**
+   * The day is the listing's order itself, as a readings page runs from the
+   * work last visited: the read stops at the first page reaching before the
+   * day, and a stored work dated on it or since that the pages lack has left
+   * the list. Otherwise the day only roughly follows the order — a listing by
+   * date updated shows each work's latest chapter date, which its author sets
+   * — so the read stops at the first page wholly dated a day further back,
+   * takes nothing off, and reads on to the end when the page's count
+   * ({@link SearchSource.resultCount}) disagrees with the works it would hold.
+   */
+  exact: boolean
 }
 
 /** What a {@link SearchSource.topUp} goes looking for. */
@@ -968,12 +988,12 @@ function prepare(source: SearchSource, works: Work[], options: Options, fresh: b
  * Write the blurb snapshot of a read just made, plus whatever else the source
  * keeps in step with it. `readAt` dates the copy instead of now, for a read
  * that fell short of the whole list; `whole` says it took in all of it
- * ({@link wholeRead}); `caughtUp` that it left no gap down to where it meant to
+ * ({@link wholeRead}), or all of it from `readFrom` on; `caughtUp` that it left no gap down to where it meant to
  * stop ({@link caughtUp}). `partial` is a first read stopped part-way: it is
  * kept, never trusted, and the source's side records aren't rewritten from it.
  */
-async function persist(source: SearchSource, works: Work[], opts: { listing?: Work[], readAt?: number, whole?: boolean, caughtUp?: boolean, partial?: boolean } = {}): Promise<void> {
-  await writeSnapshot(source.cacheKey, works, source.descriptor(), { scrapedAt: opts.readAt, whole: opts.whole, caughtUp: opts.caughtUp })
+async function persist(source: SearchSource, works: Work[], opts: { listing?: Work[], readAt?: number, whole?: boolean, readFrom?: number, caughtUp?: boolean, distrust?: boolean, partial?: boolean } = {}): Promise<void> {
+  await writeSnapshot(source.cacheKey, works, source.descriptor(), { scrapedAt: opts.readAt, whole: opts.whole, readFrom: opts.readFrom, caughtUp: opts.caughtUp, distrust: opts.distrust })
   // A pruned list says nothing about what the listing holds; see `belongs`.
   if (!opts.partial && (!source.belongs || opts.listing))
     await source.onPersist?.(opts.listing ?? works, { caughtUp: !!opts.caughtUp })
@@ -1242,7 +1262,7 @@ async function walk(source: SearchSource, options: Options, container: HTMLEleme
       pageCount: budget.pages,
       pageUrl: source.pageUrl,
       blurbSelector: source.blurbSelector,
-      firstPageDoc: source.firstPageDoc?.(),
+      firstPageDoc: source.firstPageDoc?.() ?? livePageOne(source.pageUrl(1)),
       satisfied: source.satisfied,
       onProgress: progress.onProgress,
       onPartial: (works) => {
@@ -1574,7 +1594,7 @@ async function refresh(
         return
       const read = over(listing)
       // Dated as the copy it was read over, and no more caught up than it was.
-      await persist(job.source, read.works, { listing: topUp ? undefined : read.listing, readAt: storedAt })
+      await persist(job.source, read.works, { listing: topUp ? undefined : read.listing, readAt: storedAt, distrust: !await copyTrustedButForAge(source.cacheKey, source.descriptor()) })
       putBack = null
       if (current())
         land(job, read.works, { grow: true, at: storedAt })
@@ -1583,20 +1603,27 @@ async function refresh(
     // to the day before its copy last caught up, one page at a time, since the
     // first page is most often the last one wanted. The reader's Refresh reads
     // the whole listing.
-    const { listedDay } = source
-    const copy = !force && listedDay ? await readCopyCatchUp(source.cacheKey) : null
+    const order = force ? null : source.newestFirst?.() ?? null
+    const copy = order ? await readCopyCatchUp(source.cacheKey) : null
     const since = copy ? catchUpDay(copy) : null
+    const back = order && since !== null ? { order, since } : null
     if (own.signal.aborted)
       return
     let merged = null as { works: Work[], listing: Work[] } | null
-    const result = await scrapeListing({
+    const first = await scrapeListing({
       pageCount: budget.pages,
       pageUrl: source.pageUrl,
       blurbSelector: source.blurbSelector,
-      firstPageDoc: source.firstPageDoc?.(),
+      // Not for the reader's Refresh, which asks for the list as it is now.
+      firstPageDoc: source.firstPageDoc?.() ?? (force ? undefined : livePageOne(source.pageUrl(1))),
       satisfied: topUp ? topUp.plan.satisfied : source.satisfied,
-      caughtUp: since !== null && listedDay ? works => reachesBefore(works, since, listedDay) : undefined,
-      concurrency: since !== null ? 1 : undefined,
+      caughtUp: back
+        ? back.order.exact
+          ? works => reachesBefore(works, back.since, back.order.day)
+          : works => allBefore(works, back.since - 1, back.order.day)
+        : undefined,
+      concurrency: back ? 1 : undefined,
+      countOf: back && !back.order.exact && source.resultCount ? doc => source.resultCount!(doc) : undefined,
       signal: own.signal,
       onProgress: job.hold ? job.hold.progress : undefined,
       onPartial: (listing) => {
@@ -1610,6 +1637,41 @@ async function refresh(
         feed(job, merged.works)
       },
     })
+    landed = first.works
+    if (own.signal.aborted)
+      return
+    // Read back only so far over a listing whose dates only roughly follow its
+    // order, the pages read and the works stored should come to what page 1
+    // counts; when they don't, a work has come or gone out of date order, and
+    // the rest of the listing is read too.
+    const offset = first.loadedPages
+    const recount = !!back && !back.order.exact && !topUp && !!first.satisfied && !first.blocked && typeof first.count === 'number'
+      && first.count <= limitFor(job.options) && offset < budget.pages
+      && mergeRefresh(first.works, stored()).length !== first.count
+    const result: ScrapeResult = !recount
+      ? first
+      : await scrapeListing({
+          pageCount: budget.pages - offset,
+          pageUrl: page => source.pageUrl(page + offset),
+          blurbSelector: source.blurbSelector,
+          signal: own.signal,
+          onPartial: (listing) => {
+            landed = mergeRefresh(first.works, listing)
+            merged = over(landed)
+            feed(job, merged.works)
+          },
+        }).then(rest => ({
+          works: mergeRefresh(first.works, rest.works),
+          loadedPages: offset + rest.loadedPages,
+          totalPages: first.totalPages,
+          blocked: rest.blocked,
+        }), (err: unknown) => {
+          // What the first read landed comes first in what was landed.
+          const more = landedBeforeAbort(err)
+          if (more)
+            landed = mergeRefresh(first.works, more)
+          throw more ? new DOMException('Refresh stopped', 'AbortError') : err
+        })
     landed = result.works
     if (own.signal.aborted)
       return
@@ -1626,7 +1688,7 @@ async function refresh(
         toast(`AO3 asked us to slow down, so the list wasn't refreshed. It is still showing what was stored. Try again in a few minutes.`, { type: 'error' })
         return
       }
-      await persist(job.source, merged.works, { listing: topUp ? undefined : merged.listing, readAt: storedAt })
+      await persist(job.source, merged.works, { listing: topUp ? undefined : merged.listing, readAt: storedAt, distrust: !await copyTrustedButForAge(source.cacheKey, source.descriptor()) })
       putBack = null
       land(job, merged.works, { grow: true, at: storedAt })
       toast(`AO3 asked us to slow down, so only part of the list was refreshed. The rest is still what was stored. Try again in a few minutes.`, { type: 'error' })
@@ -1635,8 +1697,10 @@ async function refresh(
     // Read back to the day before the copy last caught up rather than to the
     // end: the stored works it didn't reach stay, after the pages it did read
     // and less those they say have left the list.
-    const behind = since !== null && listedDay && !topUp && result.satisfied
-      ? (read: Work[]): Work[] => mergeCaughtUp(read, stored(), since, listedDay)
+    const behind = back && !topUp && result.satisfied
+      ? back.order.exact
+        ? (read: Work[]): Work[] => mergeCaughtUp(read, stored(), back.since, back.order.day)
+        : (read: Work[]): Work[] => mergeRefresh(read, stored())
       : null
     const listing = behind ? behind(result.works) : result.works
     const kept = topUp
@@ -1666,7 +1730,14 @@ async function refresh(
       toast(`AO3 returned this list with no works in it, so it wasn't refreshed. It is still showing what was stored.`, { type: 'error' })
       return
     }
-    await persist(job.source, works, { listing: topUp ? undefined : listing, whole: !topUp && wholeRead(result, budget), caughtUp: caughtUp(result, budget, completed) })
+    // A read back to the day is whole from that day: with a tracked copy settled
+    // that far, it settles the copy as a read by date would.
+    await persist(job.source, works, {
+      listing: topUp ? undefined : listing,
+      whole: !topUp && (wholeRead(result, budget) || !!behind),
+      readFrom: behind ? back?.since : undefined,
+      caughtUp: caughtUp(result, budget, completed),
+    })
     outcome = 'written'
     putBack = null
     land(job, works, { grow: true })

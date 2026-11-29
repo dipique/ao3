@@ -1,7 +1,9 @@
 import type { FandomCache } from '#common'
 
-import { ADDON_CLASS, fandomCache, fetchAndParseDocument, loadFandomIndex } from '#common'
+import { ADDON_CLASS, fandomCache, loadFandomIndex } from '#common'
 import React from '#dom'
+
+import { fetchArchiveDocument } from './archiveDoc.ts'
 
 /**
  * Shared logic for reading and mutating AO3's "Sort and Filter" sidebar.
@@ -355,7 +357,7 @@ export async function resolveFandomIdWithFetch(name: string, href: string): Prom
 
   const promise = (async () => {
     try {
-      const doc = await fetchAndParseDocument(href)
+      const doc = await fetchArchiveDocument(href)
       const id = parseTagIdFromDoc(doc)
       if (id) {
         idLookup?.set(key, id)

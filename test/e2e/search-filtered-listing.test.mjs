@@ -124,7 +124,8 @@ describe('search a filtered listing\'s works', { skip }, () => {
       await tab.click(BUTTON)
       await tab.waitForFunction(selector => document.querySelectorAll(selector).length === 40, {}, RESULTS)
       assert.deepEqual(await shownIds(tab), IDS)
-      assert.deepEqual(walks(requests), [`${LISTING}?page=1`, `${LISTING}?page=2`])
+      // Page 1 is the page on screen.
+      assert.deepEqual(walks(requests), [`${LISTING}?page=2`])
 
       const lists = await stored(tab, 'cache.searchLists')
       assert.deepEqual(Object.keys(lists), [KEY])
@@ -150,11 +151,11 @@ describe('search a filtered listing\'s works', { skip }, () => {
       requests.length = 0
       held = Promise.withResolvers()
       await tab.click(BUTTON)
-      // The walk is held, so the works can only have come from the copy.
+      // Page 2 of the walk is held, so the works beyond the page on screen
+      // can only have come from the copy.
       await tab.waitForFunction(selector => document.querySelectorAll(selector).length === 40, {}, RESULTS)
-      assert.deepEqual(await shownIds(tab), IDS, 'in the order they were kept in')
-      await until('the walk to ask for both pages', () => walks(requests).length === 2)
-      assert.deepEqual(walks(requests), [`${BY_TITLE}&page=1`, `${BY_TITLE}&page=2`].map(url => url.replace('[sort_column]', '%5Bsort_column%5D')))
+      await until('the walk to ask for page 2', () => walks(requests).length === 1)
+      assert.deepEqual(walks(requests), [`${BY_TITLE}&page=2`].map(url => url.replace('[sort_column]', '%5Bsort_column%5D')))
 
       held.resolve()
       held = null
@@ -186,7 +187,7 @@ describe('search a filtered listing\'s works', { skip }, () => {
       await tab.waitForSelector('.AO3E--search-host--gate-load')
       await tab.click('.AO3E--search-host--gate-load')
       await tab.waitForFunction(selector => document.querySelectorAll(selector).length === 20, {}, RESULTS)
-      assert.deepEqual(walks(requests), [`${LISTING}?page=1`], 'the first page alone')
+      assert.deepEqual(walks(requests), [], 'the first page alone, which is the page on screen')
       assert.deepEqual(storedListIds((await stored(tab, 'cache.searchLists'))[KEY]), IDS.slice(0, PER_PAGE))
     }
     finally {
@@ -224,7 +225,7 @@ describe('search a filtered listing\'s works', { skip }, () => {
 
     test('a submit that sets no filter is the link\'s list: its view opens on that list\'s copy, and keeps no second copy or list', async () => {
       /** While set, the walk of the listing waits for it to settle. */
-      let held = Promise.withResolvers()
+      const held = Promise.withResolvers()
       const tab = await openTab(browser, {
         seed: SEED,
         route: async (url) => {
@@ -243,10 +244,8 @@ describe('search a filtered listing\'s works', { skip }, () => {
         assert.equal(submitted.searchParams.get('collection_id'), COLLECTION.number, 'with its number added')
 
         await tab.click(BUTTON)
-        // The walk is held, so the works can only have come from the copy.
-        await until('the view to draw the link\'s copy', async () => (await shownIds(tab)).join() === KEPT.join())
-        held.resolve()
-        held = null
+        // The listing is one page, the page on screen: the copy is read again
+        // from it, with nothing asked of AO3.
         await until('the copy to be read again', async () => storedListIds((await stored(tab, 'cache.searchLists'))?.[ADDRESS]).join() === LIVE.join())
 
         const kept = await keptStore(tab)
@@ -319,7 +318,7 @@ describe('a listing between dates', { skip }, () => {
       await visit(tab, BETWEEN)
       await tab.click(BUTTON)
       await until('the view to show the works updated between the dates', async () => (await shownIds(tab)).join() === RECENT.join())
-      assert.ok(walks(requests).length > 0 && walks(requests).every(between), 'the page as shown')
+      assert.ok(walks(requests).every(between), 'the page as shown, which is the page on screen')
       kept = await keptStore(tab)
       assert.deepEqual(kept['cache.searchLists'][KEY].descriptor, { sourceId: 'works-filter', label: 'Tag: Bees', listUrl: WHOLE, dateFilter: DATES })
     }
@@ -377,7 +376,7 @@ describe('a listing between dates', { skip }, () => {
       await visit(tab, BETWEEN)
       await tab.click(BUTTON)
       await until('the page between the dates to be read again', async () => (await shownIds(tab)).join() === RECENT.join())
-      assert.ok(walks(requests).length > 0 && walks(requests).every(between))
+      assert.ok(walks(requests).every(between))
     }
     finally {
       await tab.close()

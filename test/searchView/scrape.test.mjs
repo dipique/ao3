@@ -283,6 +283,13 @@ describe('scrapeListing under a rate limit', { skip: skipWithoutChrome }, () => 
     assert.deepEqual(result.reports[0].titles, ['Work 1', 'Work 2'])
   })
 
+  test('a listing being searched asks for nothing when the page 1 in hand holds what it came for', async () => {
+    const result = await scrape({ pageCount: 50, waitBudget: 60_000, want: ['1', '2'], firstPage: true })
+
+    assert.equal(result.satisfied, true)
+    assert.deepEqual(result.asked, [])
+  })
+
   test('a page that is broken on its own account is given up on, and only it', async () => {
     // A 404 says something about *this* page, so it earns its own strikes and
     // costs the rest of the listing nothing.

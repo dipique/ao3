@@ -102,6 +102,27 @@ describe('needsFetch', () => {
       assert.equal(needsFetch(meta({ fetchedAt: NOW - WORK_TEXT_TTL_MS }), blurb(), NOW), 'ttl')
     })
 
+    describe('a blurb seen since the copy was fetched, both stamped by AO3, vouches for it', () => {
+      const old = () => meta({ fetchedAt: NOW - WORK_TEXT_TTL_MS - DAY })
+
+      test('and the floor doesn\'t apply', () => {
+        assert.equal(needsFetch(old(), blurb({ seenAt: NOW - DAY }), NOW), null)
+      })
+
+      test('but a blurb seen before the copy was fetched says nothing about it', () => {
+        assert.equal(needsFetch(old(), blurb({ seenAt: NOW - WORK_TEXT_TTL_MS - 2 * DAY }), NOW), 'ttl')
+      })
+
+      test('nor does one without AO3\'s stamp, or a copy stored without one', () => {
+        assert.equal(needsFetch(old(), blurb({ seenAt: NOW - DAY, dateUpdated: 0 }), NOW), 'ttl')
+        assert.equal(needsFetch(meta({ fetchedAt: NOW - WORK_TEXT_TTL_MS - DAY, updatedAt: 0 }), blurb({ seenAt: NOW - DAY }), NOW), 'ttl')
+      })
+
+      test('and with comments saved, the floor still brings in new ones, which move no stamp', () => {
+        assert.equal(needsFetch(meta({ fetchedAt: NOW - WORK_TEXT_TTL_MS - DAY, comments: true }), blurb({ seenAt: NOW - DAY }), NOW, { comments: true }), 'ttl')
+      })
+    })
+
     test('one day short of it is not', () => {
       assert.equal(needsFetch(meta({ fetchedAt: NOW - WORK_TEXT_TTL_MS + DAY }), blurb(), NOW), null)
     })

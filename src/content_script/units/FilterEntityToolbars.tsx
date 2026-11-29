@@ -7,7 +7,8 @@ import MdiFastForward from '~icons/mdi/fast-forward.jsx'
 import type { MarkGridChange, MarkId, WorkMarks, WorkProgress } from '#common'
 import type { MenuItem } from '#content_script/contextMenu.js'
 
-import { describeProgress, entityIdFromURL, entityKey, fetchAndParseDocument, findExactRule, getArchiveLink, localMarkIds, markChangesMessage, markClears, markDescription, markGroup, markItems, markLabel, markRoot, markTracksProgress, offeredMarkIds, offersMarkForLater, options, parseUser, progressFor, progressMarkIds, READ_MARK, readiness, readinessColor, ruleBehavior, ruleIndicatorBehavior, ruleTargetColor, SAVED_MARK, toast, todayEpochDays } from '#common'
+import { describeProgress, entityIdFromURL, entityKey, findExactRule, getArchiveLink, localMarkIds, markChangesMessage, markClears, markDescription, markGroup, markItems, markLabel, markRoot, markTracksProgress, offeredMarkIds, offersMarkForLater, options, parseUser, progressFor, progressMarkIds, READ_MARK, readiness, readinessColor, ruleBehavior, ruleIndicatorBehavior, ruleTargetColor, SAVED_MARK, toast, todayEpochDays } from '#common'
+import { fetchArchiveDocument } from '#content_script/archiveDoc.ts'
 import { readChapterCounts } from '#content_script/blurb.js'
 import { lastFloatingPoint } from '#content_script/contextMenu.js'
 import {
@@ -175,7 +176,7 @@ export function parseMarkedForLater(doc: Document): boolean | null {
 /** Fetch a work page and read its current Marked-for-Later state. */
 async function fetchWorkMarkState(workId: string): Promise<boolean | null> {
   // view_adult skips the adult-content interstitial, which omits the mark button.
-  const doc = await fetchAndParseDocument(getArchiveLink(`/works/${workId}?view_adult=true`))
+  const doc = await fetchArchiveDocument(getArchiveLink(`/works/${workId}?view_adult=true`))
   return parseMarkedForLater(doc)
 }
 

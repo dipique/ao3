@@ -461,8 +461,8 @@ function copyIds(rows: string, ids: string): string {
  * the copy goes on saying when it was last read by date, and why that failed.
  *
  * A **whole** read — every page of the listing, none failed or cut short — of
- * the list's dates from no later than the copy's stretch starts is as good
- * as a read by date: it settles the copy through yesterday, says when it was
+ * the list's dates from no later than the copy's stretch starts, or than the
+ * day after it is settled through, is as good as a read by date: it settles the copy through yesterday, says when it was
  * read, and clears any failure. A
  * copy not yet read by date is given a stretch from its lists' tracking day
  * ({@link datedFor}) first.
@@ -470,7 +470,9 @@ function copyIds(rows: string, ids: string): string {
 export function mergeWalk(copy: StoredList, rows: PageRead['rows'], lists: readonly (QueriedList & Pick<TrackedList, 'since'>)[], today: Day, at: number, read: WalkRead = { whole: false, from: null }): StoredList {
   const ready = datedFor(copy, lists, today)
   const merged = mergeDatedPage(ready, { from: ready.dated!.from, page: 1, rows, reachedEnd: false }, { readDay: today, scanned: true, at })
-  if (read.whole && (read.from === null || read.from <= ready.dated!.from))
+  // From where the copy starts, or no later than the day after it is settled
+  // through: the two meet, and the copy is whole from its start.
+  if (read.whole && (read.from === null || read.from <= Math.max(ready.dated!.from, ready.dated!.through + 1)))
     return settledTo(merged, today - 1, at)
   // When the copy was last read by date, and why that read gave up, are the
   // reads by date's to say: a walk of the page is neither.

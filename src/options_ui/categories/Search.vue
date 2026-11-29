@@ -81,7 +81,7 @@
       <OptionRow
         anchor="search-listings-refresh-hours"
         title="Reload listings"
-        subtitle="How long the views of an uncommon tag, a series, a works search and a filtered listing reuse the copy they kept before reading the listing again. Every time reads it again on each open, up to the works ceiling; the view's own Refresh button reloads regardless."
+        subtitle="How long the views of an uncommon tag, a series, a works search and a filtered listing reuse the copy they kept before reading the listing again. Every time reads it again on each open, up to the works ceiling; one sorted by date updated reads back only as far as its last reload. The view's own Refresh button reads the whole list regardless."
       >
         <OptionSearchRefreshHours option-id="searchListingsRefreshHours" />
       </OptionRow>

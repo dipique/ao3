@@ -108,6 +108,29 @@ describe('blurbs from work pages', { skip: skipWithoutChrome }, () => {
     }
   }, { ids, pages })
 
+  test('a caller can ask for another page of the work, and hear each page with the work it built', async () => {
+    const result = await page.evaluate(async (html) => {
+      const asked = []
+      globalThis.fetch = async (url) => {
+        asked.push(url)
+        return new Response(html, { status: 200 })
+      }
+      const heard = []
+      const { works } = await globalThis.WorkPage.fetchWorkBlurbs(['42'], {
+        patience: 0,
+        concurrency: 1,
+        pageUrl: id => `https://archiveofourown.org/works/${id}?view_full_work=true`,
+        withPage: async (doc, work) => {
+          heard.push({ workId: work.workId, hasWork: !!doc.querySelector('#workskin') })
+        },
+      })
+      return { asked, heard, built: works.map(work => work.workId) }
+    }, workPage())
+    assert.deepEqual(result.asked, ['https://archiveofourown.org/works/42?view_full_work=true'])
+    assert.deepEqual(result.heard, [{ workId: '42', hasWork: true }])
+    assert.deepEqual(result.built, ['42'])
+  })
+
   test('everything a blurb says comes out of the work page', async () => {
     const { works, failed, blocked } = await fetchBlurbs(['42'], { 42: { html: workPage() } })
     assert.deepEqual(failed, [])

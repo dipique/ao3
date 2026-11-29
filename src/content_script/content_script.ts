@@ -11,6 +11,7 @@ import { serveMarkRequests } from './markForLater.ts'
 import { captureSearchBaseline, installPendingSearch } from './pendingSearch.ts'
 import { NO_RUNS, runAsked, runFinished, runProgressMarks, runStarted } from './runProgress.ts'
 import { settleSearchView } from './searchView/host.tsx'
+import { captureLivePage } from './searchView/livePage.ts'
 import { applySurfaceTheme } from './theme.ts'
 import { UNITS } from './units/index.ts'
 import { getTag } from './utils.tsx'
@@ -124,6 +125,9 @@ async function run() {
   // Before any unit fills the filter form in: what it says now is the search the
   // listing on screen came from. A no-op on every run after the first.
   captureSearchBaseline()
+  // Likewise the page as AO3 served it, for a view reading the listing it is
+  // a page of.
+  captureLivePage()
 
   try {
     await Promise.all(enabled.map(u => u.ready()))

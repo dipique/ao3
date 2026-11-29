@@ -10,9 +10,9 @@ import { recoverReadWorks } from '#content_script/readWorks.ts'
 import { readMisses } from '#content_script/searchView/cache.ts'
 import { refreshIntervalMs } from '#content_script/searchView/freshness.ts'
 import { limitFor, openSearchView, suspendSearchView } from '#content_script/searchView/host.tsx'
+import { BY_LAST_VISIT } from '#content_script/searchView/listedDays.ts'
 import { detectPageCount, fetchPageDoc } from '#content_script/searchView/scrape.ts'
 import { applyStatus } from '#content_script/searchView/status.ts'
-import { visitedDay } from '#content_script/searchView/visitedDay.ts'
 import { Unit } from '#content_script/Unit.js'
 import React from '#dom'
 
@@ -191,7 +191,7 @@ export class SearchReadWorks extends Unit {
       // History runs from the work last visited, so an automatic top-up stops
       // looking once it reaches back past the last read; a work marked since
       // and visited before then is fetched from its own page (`recover`).
-      listedDay: visitedDay,
+      newestFirst: () => BY_LAST_VISIT,
       // The list is the marks; the history is only where their blurbs live.
       select: works => works.filter(work => wanted.has(work.workId)),
       // Stateless on purpose. The source outlives a single scrape — a background

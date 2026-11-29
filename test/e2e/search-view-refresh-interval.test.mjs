@@ -35,7 +35,10 @@ const BOUNDED = `${LISTING}?work_search[date_from]=2026-01-01`
 /** The date filter a read of {@link BOUNDED} keeps apart from the listing's address. */
 const DATES = 'work_search[date_from]=2026-01-01'
 
-/** Two pages of two works: a walk of the listing is two requests. */
+/**
+ * Two pages of two works: a walk of the listing is two requests, less the page
+ * on screen when it is page 1 and the read isn't the reader's Refresh.
+ */
 const PER_PAGE = 2
 const PAGES = LIVE.length / PER_PAGE
 
@@ -57,19 +60,31 @@ function seriesPage(works) {
 </body></html>`
 }
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const NOW = new Date()
+/** Today, as a blurb prints it. */
+const TODAY = `${String(NOW.getUTCDate()).padStart(2, '0')} ${MONTHS[NOW.getUTCMonth()]} ${NOW.getUTCFullYear()}`
+
+/**
+ * A live work, updated today: a listing by date updated reads past every
+ * page of these, so these tests are of how long a copy is trusted, not of how
+ * far a read reaches back.
+ */
+const live = id => blurb(id).replace('14 Sep 2026', TODAY)
+
 /** The stand-in archive, answering with {@link LIVE}'s works wherever a view reads. */
 function route(url) {
   const page = Number(url.searchParams.get('page') ?? 1)
   if (url.pathname === '/tags/Bees/works' || (url.pathname === '/works' && url.searchParams.get('tag_id') === 'Bees')) {
-    const blurbs = LIVE.slice((page - 1) * PER_PAGE, page * PER_PAGE).map(id => blurb(id))
+    const blurbs = LIVE.slice((page - 1) * PER_PAGE, page * PER_PAGE).map(live)
     return listingPage(url, { tagId: 'Bees', blurbs, subnav: true, pages: PAGES, total: LIVE.length })
   }
   if (url.pathname === '/series/77')
-    return seriesPage(LIVE.map(id => blurb(id)))
+    return seriesPage(LIVE.map(live))
   if (url.pathname === '/tags/Rare%20Thing')
-    return tagPage('Rare Thing', 'Additional Tags', LIVE.map(id => blurb(id)))
+    return tagPage('Rare Thing', 'Additional Tags', LIVE.map(live))
   if (url.pathname === '/works/search')
-    return searchPage(url, LIVE.map(id => blurb(id)), { subnav: true })
+    return searchPage(url, LIVE.map(live), { subnav: true })
   return null
 }
 
@@ -132,7 +147,7 @@ describe('search views of listings, and how long they trust their copy', { skip 
       const { tab, requests } = await openView(LISTING, BUTTON, { ...ON, ...kept(LISTING, WITHIN) })
       try {
         await until('the listing to be read again', async () => (await shownIds(tab)).join() === LIVE.join())
-        assert.equal(walks(requests).length, PAGES)
+        assert.equal(walks(requests).length, PAGES - 1)
       }
       finally {
         await tab.close()
@@ -172,7 +187,7 @@ describe('search views of listings, and how long they trust their copy', { skip 
         await until('the listing to be read again', async () => (await shownIds(tab)).join() === LIVE.join())
         const copy = await readStored(tab, seed)
         assert.deepEqual(storedListIds(copy).sort(), [...LIVE, ...KEPT].sort(), 'the page\'s works join the copy\'s')
-        assert.deepEqual(unpackRows(copy.dated.rows).find(row => row.sid === toShortId('101')), { sid: toShortId('101'), day: dayOf('14 Sep 2026') })
+        assert.deepEqual(unpackRows(copy.dated.rows).find(row => row.sid === toShortId('101')), { sid: toShortId('101'), day: dayOf(TODAY) })
         assert.equal(copy.dated.through, utcToday() - 1, 'every page was read')
         assert.equal('failed' in copy.dated, false, 'and the copy no longer says it couldn’t be loaded')
       }
@@ -199,7 +214,7 @@ describe('search views of listings, and how long they trust their copy', { skip 
       const { tab, requests } = await openView(LISTING, BUTTON, seed)
       try {
         await until('the listing to be read again', async () => (await shownIds(tab)).join() === LIVE.join())
-        assert.equal(walks(requests).length, PAGES)
+        assert.equal(walks(requests).length, PAGES - 1)
         const copy = (await stored(tab, 'cache.searchLists'))[KEY]
         assert.deepEqual(storedListIds(copy), LIVE)
         assert.ok(copy.scrapedAt > seed['cache.searchLists'][KEY].scrapedAt, 'the copy is stamped with the read, so the interval starts again')
@@ -225,7 +240,7 @@ describe('search views of listings, and how long they trust their copy', { skip 
       const { tab, requests } = await openView(BY_TITLE, BUTTON, { ...ON, ...interval, ...kept(LISTING, WITHIN) })
       try {
         await until('the listing to be read again', async () => (await shownIds(tab)).join() === LIVE.join())
-        assert.equal(walks(requests).length, PAGES)
+        assert.equal(walks(requests).length, PAGES - 1)
         assert.equal((await stored(tab, 'cache.searchLists'))[KEY].descriptor.listUrl, BY_TITLE, 'the copy is now this sort\'s')
       }
       finally {
@@ -237,7 +252,7 @@ describe('search views of listings, and how long they trust their copy', { skip 
       const { tab, requests } = await openView(LISTING, BUTTON, { ...ON, ...interval, ...kept(LISTING, WITHIN, DATES) })
       try {
         await until('the listing to be read again', async () => (await shownIds(tab)).join() === LIVE.join())
-        assert.equal(walks(requests).length, PAGES)
+        assert.equal(walks(requests).length, PAGES - 1)
       }
       finally {
         await tab.close()
@@ -248,7 +263,7 @@ describe('search views of listings, and how long they trust their copy', { skip 
       const { tab, requests } = await openView(BOUNDED, BUTTON, { ...ON, ...interval, ...kept(LISTING, WITHIN) })
       try {
         await until('the listing to be read again', async () => (await shownIds(tab)).join() === LIVE.join())
-        assert.equal(walks(requests).length, PAGES)
+        assert.equal(walks(requests).length, PAGES - 1)
         assert.ok(walks(requests).every(url => new URL(url).searchParams.get('work_search[date_from]') === '2026-01-01'), 'the page as shown, between its dates')
       }
       finally {
@@ -320,7 +335,8 @@ describe('search views of listings, and how long they trust their copy', { skip 
         const { tab, requests } = await openView(kind.url, kind.button, seed(PAST))
         try {
           await until('the listing to be read again', async () => (await shownIds(tab)).join() === LIVE.join())
-          assert.equal(walks(requests).length, 1)
+          // One page, the page on screen.
+          assert.equal(walks(requests).length, 0)
           assert.deepEqual(storedListIds((await stored(tab, 'cache.searchLists'))[kind.key]), LIVE)
         }
         finally {

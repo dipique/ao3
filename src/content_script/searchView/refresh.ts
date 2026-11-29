@@ -8,6 +8,7 @@ import type { Recovered } from './workPageBlurb.tsx'
 
 import { readCopyCatchUp, readSnapshot, snapshotSize, writeSnapshot } from './cache.ts'
 import { isDeletedEntry, keepDeletedWorks } from './deletedWorks.ts'
+import { trustedButForAge } from './freshness.ts'
 import { mergeRefresh } from './partials.ts'
 import { detectPageCount, detectResultCount, fetchPageDoc, landedBeforeAbort, MAX_SCANNED_PAGES, scrapeListing } from './scrape.ts'
 
@@ -20,7 +21,7 @@ import { detectPageCount, detectResultCount, fetchPageDoc, landedBeforeAbort, MA
  * from a fetched page 1 rather than the pagination on screen.
  *
  * **Import discipline.** This module deliberately imports only `scrape.ts`,
- * `cache.ts`, `deletedWorks.ts`, `partials.ts` and `blurb.ts`, never `host.tsx` — the host pulls in `decorate.ts`,
+ * `cache.ts`, `deletedWorks.ts`, `partials.ts`, `freshness.ts` and `blurb.ts`, never `host.tsx` — the host pulls in `decorate.ts`,
  * and with it very nearly every Unit, which is a great deal of content script to
  * drag into the options bundle for a function that only fetches and stores.
  *
@@ -200,7 +201,9 @@ async function keepLanded(opts: {
   works.forEach((work, index) => {
     work.markedOrder = index
   })
-  await writeSnapshot(cacheKey, works, descriptor, { scrapedAt: previous?.scrapedAt })
+  // A copy distrusted for more than its age is no more trusted for this.
+  const distrust = !previous || !trustedButForAge({ missing: previous.missing, listUrl: previous.descriptor?.listUrl, dateFilter: previous.descriptor?.dateFilter }, descriptor)
+  await writeSnapshot(cacheKey, works, descriptor, { scrapedAt: previous?.scrapedAt, distrust })
   await onPersist?.(mergeRefresh(landed, carried), { caughtUp: false })
 }
 

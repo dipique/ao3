@@ -123,7 +123,18 @@ export async function cacheWorkText(work: WorkFreshness, signal?: AbortSignal, o
   if (/\/users\/login/.test(res.url))
     return fail(workId, 'restricted', 'AO3 asked us to sign in — you are signed out, or the work is locked')
 
-  const doc = parsePage(await res.text())
+  return keepWorkPage(work, parsePage(await res.text()), signal, opts)
+}
+
+/**
+ * Cache one work's text from its page, fetched already as {@link workPageUrl}
+ * names it — by {@link cacheWorkText}, or by a read that wanted the page for
+ * its blurb and asked for the whole work while it was at it. `work`: as for
+ * {@link cacheWorkText}.
+ */
+export async function keepWorkPage(work: WorkFreshness, doc: Document, signal?: AbortSignal, opts: CacheWorkTextOptions = {}): Promise<CacheWorkTextResult> {
+  const { workId } = work
+  const comments = opts.comments === true
   if (!doc.querySelector('#workskin')) {
     // The adult-content gate should be impossible (we ask for `view_adult=true`),
     // but if AO3 shows it anyway, say so plainly rather than storing an

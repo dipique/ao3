@@ -62,7 +62,9 @@ describe('Marked for Later refused at once', { skip }, () => {
       void req.respond({ status: 200, contentType: 'text/html; charset=utf-8', body: TO_READ_PAGE })
     })
     await tab.evaluateOnNewDocument(installMock, { 'option.searchMarkedForLater': true, ...seed })
-    await tab.goto(URL_TO_READ, { waitUntil: 'domcontentloaded' })
+    // Opened at a later page, so the page on screen isn't page 1 of the read,
+    // and the read's first request is one AO3 refuses.
+    await tab.goto(`${URL_TO_READ}&page=2`, { waitUntil: 'domcontentloaded' })
     armed = true
     await inject(tab)
     return tab

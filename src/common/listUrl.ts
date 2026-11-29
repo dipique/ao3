@@ -24,3 +24,33 @@ export function withPage(listUrl: string, page: number): string {
   url.searchParams.set('page', String(page))
   return url.href
 }
+
+/**
+ * Whether `address` is page `page` of the listing `listUrl` names: the same
+ * listing, its query the same in any order, and its own page — none counts as
+ * the first — the one asked about. A fragment is no part of it.
+ */
+export function isPageOf(address: string, listUrl: string, page: number): boolean {
+  const at = new URL(address)
+  const list = new URL(listUrl)
+  if (at.origin !== list.origin || at.pathname !== list.pathname)
+    return false
+  if (Number(at.searchParams.get('page') ?? 1) !== page)
+    return false
+  const rest = (url: URL): string => [...url.searchParams].filter(([name]) => name !== 'page').map(pair => pair.join('=')).sort().join('&')
+  return rest(at) === rest(list)
+}
+
+/**
+ * Whether the listing at `listUrl` runs from the work updated last: sorted by
+ * date updated (`revised_at`) and not oldest first. `byDefault` says whether a
+ * listing that names no sort is sorted that way, as a filtered listing is and
+ * a works search isn't.
+ */
+export function newestUpdatedFirst(listUrl: string, byDefault: boolean): boolean {
+  const params = new URL(listUrl).searchParams
+  const column = params.get('work_search[sort_column]')
+  if (params.get('work_search[sort_direction]') === 'asc')
+    return false
+  return column === null ? byDefault : column === 'revised_at'
+}

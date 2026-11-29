@@ -12,12 +12,6 @@ const chromePath = findChrome()
 const skip = chromePath ? false : 'Chrome not found (set CHROME_PATH to a Chrome/Chromium binary)'
 
 const PROGRESS = '.AO3E--search-host--progress-label'
-/** The pages the progress panel says are loaded, and in all, as `done/total`; null with no panel. */
-const progress = async (tab) => {
-  const text = await tab.$eval(PROGRESS, el => el.textContent).catch(() => null)
-  return text === null ? null : figures(text).join('/')
-}
-
 /** A stored list the page holds now, by its key, or undefined. */
 const storedList = (tab, key) => tab.evaluate(async k => (await window.browser.storage.local.get('cache.searchLists'))['cache.searchLists']?.[k], key)
 
@@ -44,13 +38,10 @@ describe('a first load shows its works as they come', { skip }, () => {
     await browser?.close()
   })
 
-  test('Marked for Later: pages 1–2 are on screen while page 3 is held, and stored only once it lands', async () => {
-    const page1 = gate()
+  test('Marked for Later: the page on screen is up at once while page 3 is held, and stored only once it lands', async () => {
     const page3 = gate()
     const tab = await archiveTab(browser, { 'option.searchMarkedForLater': true }, async (url) => {
       const page = Number(url.searchParams.get('page') ?? 1)
-      if (url.searchParams.has('page') && page === 1)
-        await page1.held
       if (page === 3)
         await page3.held
       return toReadPage(page)
@@ -58,13 +49,10 @@ describe('a first load shows its works as they come', { skip }, () => {
     try {
       await loadToRead(tab)
       await inject(tab)
-      // Page 2 lands first: the listing from page 1 on is still empty.
-      await until('page 2 to land', async () => await progress(tab) === '1/3')
-      page1.release()
-
-      await until('the view to show pages 1–2', async () => JSON.stringify(await shownTitles(tab)) === JSON.stringify(liveTitles().slice(0, 4)))
+      // Page 1 is the page on screen, so the view comes up on it at once.
+      await until('the view to show page 1', async () => JSON.stringify(await shownTitles(tab)) === JSON.stringify(liveTitles().slice(0, 2)))
       assert.equal(await tab.$(PROGRESS), null, 'the progress panel has made way for the view')
-      assert.deepEqual(figures(await updatingNote(tab)), [2, 3], 'and its progress is the view’s note')
+      await until('page 2 to land', async () => JSON.stringify(figures(await updatingNote(tab))) === JSON.stringify([2, 3]))
       assert.equal(await storedList(tab, KEY), undefined, 'nothing is stored yet')
 
       page3.release()
@@ -73,7 +61,6 @@ describe('a first load shows its works as they come', { skip }, () => {
       assert.deepEqual(storedListIds(await storedList(tab, KEY)), ['1', '2', '3', '4', '5', '6'])
     }
     finally {
-      page1.release()
       page3.release()
       await tab.close()
     }
@@ -213,8 +200,10 @@ describe('a refresh shows its works as they come', { skip }, () => {
     }
     const tab = await archiveTab(browser, seed, async (url) => {
       const page = Number(url.searchParams.get('page') ?? 1)
+      // The page the tab opens on is page 1 as AO3 has it now, and is page 1
+      // of the read.
       if (!url.searchParams.has('page'))
-        return toReadPage(1)
+        return pageOne()
       if (page === 1)
         return pageOne()
       // Refused once page 1 is in: a refusal calls off the pages still on their way.

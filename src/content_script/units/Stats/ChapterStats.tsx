@@ -1,7 +1,9 @@
-import { ADDON_CLASS, cache, fetchAndParseDocument } from '#common'
+import { ADDON_CLASS, cache } from '#common'
+import { fetchArchiveDocument } from '#content_script/archiveDoc.ts'
 import { Unit } from '#content_script/Unit.js'
 import React from '#dom'
 
+import { lacksChapter } from './chapterDates.ts'
 import { finishAtValueElement, formatDuration } from './utils.tsx'
 
 type StatElements = {
@@ -144,12 +146,12 @@ export class ChapterStats extends Unit {
     const chapterDatesCache = await cache.get('chapterDates')
     let chapterDates = chapterDatesCache[workId]
 
-    if (chapterDates === undefined || chapterDates.length < lastChapterNum) {
+    if (chapterDates === undefined || lacksChapter(chapterDates, lastChapterNum)) {
       chapterDates = []
       this.logger.debug('Cached chapterDates was', JSON.stringify(chapterDates), 'Fetching...')
       try {
         const navigateUrl = `https://archiveofourown.org/works/${workId}/navigate`
-        const doc = await fetchAndParseDocument(navigateUrl)
+        const doc = await fetchArchiveDocument(navigateUrl)
         const chapterDatetimes = doc.querySelectorAll(
           '.chapter.index li .datetime',
         )

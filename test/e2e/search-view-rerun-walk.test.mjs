@@ -68,7 +68,8 @@ function toRead(url) {
 
 /** The requests that walk a list: every one that names a page. */
 const walks = requests => requests.filter(url => new URL(url).searchParams.has('page'))
-const EVERY_PAGE_ONCE = [`${LISTING}?page=1`, `${LISTING}?page=2`]
+/** Every page the walk asks for, once: page 2, page 1 being the page on screen. */
+const EVERY_PAGE_ONCE = [`${LISTING}?page=2`]
 
 /** The works the view is showing, by id, in the order shown. */
 const shownIds = tab => tab.$$eval(`${RESULTS}:not(.AO3E--search-view--hidden)`, els => els.map(li => li.id.replace('work_', '')))
@@ -117,21 +118,23 @@ describe('a search view\'s first walk across a re-run', { skip }, () => {
   /**
    * A tab on the stand-in archive, its pages drawn by `pages`, with the second
    * page of any list held back until `release()`: a walk of it stands half
-   * done, its first page in hand.
+   * done, its first page in hand. `openedAtTwo`: the first answer for page 2 is
+   * the page the tab opens on, and isn't held.
    */
-  async function heldListing(seed, pages = listing, { holdFirst = false } = {}) {
+  async function heldListing(seed, pages = listing, { holdFirst = false, openedAtTwo = false } = {}) {
     const requests = []
     const held = Promise.withResolvers()
     const first = Promise.withResolvers()
     if (!holdFirst)
       first.resolve()
     const failed = []
+    let pageTwo = 0
     const tab = await openTab(browser, {
       seed,
       route: async (url) => {
         if (url.searchParams.get('page') === '1')
           await first.promise
-        if (url.searchParams.get('page') === '2')
+        if (url.searchParams.get('page') === '2' && ++pageTwo > (openedAtTwo ? 1 : 0))
           await held.promise
         return pages(url)
       },
@@ -142,11 +145,12 @@ describe('a search view\'s first walk across a re-run', { skip }, () => {
   }
 
   /**
-   * Wait for a walk to be half done: page 1 in, page 2 asked for and held. The
-   * view is up by then, showing page 1, with the walk's progress on its note.
+   * Wait for a walk to be half done: page 1 in — the page on screen — and page
+   * 2 asked for and held. The view is up by then, showing page 1, with the
+   * walk's progress on its note.
    */
   const halfWalked = async ({ tab, requests }) => {
-    await until('the walk to ask for both pages', () => walks(requests).length === 2)
+    await until('the walk to ask for page 2', () => walks(requests).length === 1)
     await until('the first page to be on screen', async () => await walkNote(tab) === '1/2')
   }
 
@@ -180,12 +184,17 @@ describe('a search view\'s first walk across a re-run', { skip }, () => {
   })
 
   test('a re-run before its first page is in carries the walk on, and the view goes up on that page all the same', async () => {
-    const page = await heldListing(ON, listing, { holdFirst: true })
+    // Opened at page 2, so page 1 of the walk isn't the page on screen, and is
+    // asked for and held.
+    const page = await heldListing(ON, listing, { holdFirst: true, openedAtTwo: true })
     const { tab, requests } = page
     try {
-      await visit(tab, LISTING)
+      await visit(tab, `${LISTING}?page=2`)
+      // What the walk asks for, after the page it opened on.
+      const opened = requests.length
+      const asked = () => walks(requests.slice(opened))
       await tab.click(BUTTON)
-      await until('the walk to ask for both pages', () => walks(requests).length === 2)
+      await until('the walk to ask for both pages', () => asked().length === 2)
       await until('the progress to be up', async () => await progressText(tab) === '0/2')
 
       await writeOption(tab, 'searchPerPage', 25)
@@ -199,7 +208,7 @@ describe('a search view\'s first walk across a re-run', { skip }, () => {
       page.release()
       await until('the walk to end', async () => await walkNote(tab) === null)
       assert.deepEqual(await shownIds(tab), IDS.slice(0, 25))
-      assert.deepEqual(walks(requests), EVERY_PAGE_ONCE)
+      assert.deepEqual(asked(), [`${LISTING}?page=1`, `${LISTING}?page=2`])
       assert.deepEqual(storedListIds((await stored(tab, 'cache.searchLists'))?.[KEY]), IDS)
     }
     finally {
@@ -249,7 +258,7 @@ describe('a search view\'s first walk across a re-run', { skip }, () => {
       await tab.click(GATE_LOAD)
       await until('the view to be up', async () => (await shownIds(tab)).length > 0)
       assert.deepEqual(await shownIds(tab), IDS.slice(0, PER_PAGE))
-      assert.deepEqual(walks(requests), [`${LISTING}?page=1`], 'the first page alone')
+      assert.deepEqual(walks(requests), [], 'the first page alone, which is the page on screen')
     }
     finally {
       page.release()
@@ -311,7 +320,7 @@ describe('a search view\'s first walk across a re-run', { skip }, () => {
       page.release()
       await until('the walk to end', async () => await walkNote(tab) === null)
       assert.deepEqual(await shownIds(tab), IDS)
-      assert.deepEqual(walks(requests), [`${TO_READ}&page=1`, `${TO_READ}&page=2`])
+      assert.deepEqual(walks(requests), [`${TO_READ}&page=2`])
     }
     finally {
       page.release()

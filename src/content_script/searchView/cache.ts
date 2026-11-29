@@ -32,6 +32,7 @@ import type { CopyCatchUp } from './catchUp.ts'
 import { pruneBlurbs, readBlurbIndex, readParsed, readRecords, rewriteStale, storedContext, storeWorks, worksFromRecords } from './blurbStore.ts'
 import { caughtUpAtAfter } from './catchUp.ts'
 import { readDeletedWorks, stampDeleted } from './deletedWorks.ts'
+import { trustedButForAge } from './freshness.ts'
 import { pristineBlurb } from './pristine.ts'
 
 export { normalizeBlurb, pristineBlurb } from './pristine.ts'
@@ -168,10 +169,27 @@ export async function readCopyCatchUp(key: string): Promise<CopyCatchUp | null> 
   if (list) {
     if (!readable(list))
       return null
-    return list.caughtUpAt === undefined ? { scrapedAt: list.scrapedAt } : { scrapedAt: list.scrapedAt, caughtUpAt: list.caughtUpAt }
+    return {
+      scrapedAt: list.scrapedAt,
+      ...(list.caughtUpAt === undefined ? {} : { caughtUpAt: list.caughtUpAt }),
+      ...(list.dated ? { settledThrough: list.dated.through } : {}),
+    }
   }
   const entry = (await readLegacy())[key]
   return legacyReadable(entry) ? { scrapedAt: entry.scrapedAt } : null
+}
+
+/**
+ * Whether the stored list would be trusted were it new ({@link trustedButForAge}):
+ * every blurb it names stored, and a read of `wanted`'s listing.
+ */
+export async function copyTrustedButForAge(key: string, wanted: SnapshotDescriptor): Promise<boolean> {
+  const list = (await cache.get('searchLists'))[key]
+  if (!list || !readable(list))
+    return false
+  const index = await readBlurbIndex()
+  const missing = unpackOrderedIds(list.ids).filter(id => !index.has(id)).length
+  return trustedButForAge({ missing, listUrl: list.descriptor?.listUrl, dateFilter: list.descriptor?.dateFilter }, wanted)
 }
 
 /**
@@ -280,9 +298,12 @@ export async function snapshotSize(key: string): Promise<number> {
  * failed or cut short: for a tracked list's copy, that settles the days it read
  * ({@link mergeWalk}). `caughtUp` says the read left no gap down to where it
  * meant to stop, which stamps the copy ({@link StoredList.caughtUpAt}); any
- * other write keeps the stamp it was written over.
+ * other write keeps the stamp it was written over, unless `distrust`: a read
+ * cut short over a copy that wasn't trusted for more than its age, which then
+ * never caught up. `readFrom` is the first day a whole read covered, for one
+ * that read back only that far.
  */
-export async function writeSnapshot(key: string, works: Work[], descriptor: SnapshotDescriptor, opts: { scrapedAt?: number, whole?: boolean, caughtUp?: boolean } = {}): Promise<void> {
+export async function writeSnapshot(key: string, works: Work[], descriptor: SnapshotDescriptor, opts: { scrapedAt?: number, whole?: boolean, caughtUp?: boolean, distrust?: boolean, readFrom?: number } = {}): Promise<void> {
   // A tracked list's copy is read by date, and a whole read merges into it
   // rather than replacing what it has read. Asked first, so nothing waits
   // between reading the stored lists and writing them back.
@@ -309,7 +330,7 @@ export async function writeSnapshot(key: string, works: Work[], descriptor: Snap
   }
   if (Object.keys(ctx).length)
     list.ctx = ctx
-  const caughtUpAt = caughtUpAtAfter(previous && readable(previous) ? previous : undefined, !!opts.caughtUp, list.scrapedAt)
+  const caughtUpAt = opts.distrust && !opts.caughtUp ? 0 : caughtUpAtAfter(previous && readable(previous) ? previous : undefined, !!opts.caughtUp, list.scrapedAt)
   if (caughtUpAt !== undefined)
     list.caughtUpAt = caughtUpAt
   if (tracked.length) {
@@ -321,7 +342,8 @@ export async function writeSnapshot(key: string, works: Work[], descriptor: Snap
     // A read between dates is whole only from its first day on, and only with
     // no last day: works updated since would be missing.
     const span = dateFilterSpan(descriptor.dateFilter)
-    const merged = mergeWalk(base, rows, tracked, utcToday(), list.scrapedAt, { whole: !!opts.whole && span.to === null, from: span.from })
+    const from = opts.readFrom === undefined ? span.from : Math.max(span.from ?? opts.readFrom, opts.readFrom)
+    const merged = mergeWalk(base, rows, tracked, utcToday(), list.scrapedAt, { whole: !!opts.whole && span.to === null, from })
     list = opts.caughtUp ? { ...merged, caughtUpAt: list.scrapedAt } : merged
   }
   lists[key] = list

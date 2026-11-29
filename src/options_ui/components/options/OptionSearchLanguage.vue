@@ -3,7 +3,8 @@ import { ref } from 'vue'
 
 import type { Language } from '#common'
 
-import { fetchAndParseDocument, getArchiveLink } from '#common'
+import { getArchiveLink } from '#common'
+import { fetchArchiveDocument } from '#content_script/archiveDoc.ts'
 
 const { language } = useRowOption('searchLanguage')
 const options = shallowRef<Language[]>([])
@@ -13,7 +14,7 @@ const open = ref(false)
 // opened, from the advanced search page's own dropdown, so it stays in step with
 // the archive.
 whenever(open, async () => {
-  const doc = await fetchAndParseDocument(getArchiveLink('/works/search'))
+  const doc = await fetchArchiveDocument(getArchiveLink('/works/search'))
   const langSelect = doc.getElementById('work_search_language_id') as HTMLSelectElement | null
   if (!langSelect)
     return

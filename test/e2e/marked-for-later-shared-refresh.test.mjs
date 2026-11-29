@@ -153,7 +153,7 @@ describe('Marked for Later: two tabs share one refresh', { skip }, () => {
 
       await until('tab B to refresh the list itself', async () =>
         JSON.stringify(await shownTitles(b)) === JSON.stringify(liveTitles()))
-      assert.ok(archive.asked.b.length >= 3, 'reading every page of it')
+      assert.deepEqual([...new Set(archive.asked.b)].sort(), [2, 3], 'reading every page of it but page 1, the page on screen')
       release()
     }
     finally {
@@ -171,7 +171,7 @@ describe('Marked for Later: two tabs share one refresh', { skip }, () => {
       await openToRead(tab)
       await until('the list to be refreshed here', async () =>
         JSON.stringify(await shownTitles(tab)) === JSON.stringify(liveTitles()))
-      assert.ok(asked.length >= 3)
+      assert.deepEqual([...new Set(asked)].sort(), [2, 3], 'every page but page 1, the page on screen')
     }
     finally {
       await tab.close()

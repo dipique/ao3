@@ -98,7 +98,11 @@ describe('tracked lists: a custom search view’s own filters', { skip }, () => 
       if (url.origin !== ARCHIVE || url.pathname !== TAG_PATH)
         return archive(req)
       fetched.push(url.pathname + url.search)
-      const body = tagPage(TAG, 'Additional Tags', TAG_WORKS.map(work => blurbHtml(work)))
+      const page = tagPage(TAG, 'Additional Tags', TAG_WORKS.map(work => blurbHtml(work)))
+      // While the scrape is held, a second page, so the page on screen isn't
+      // the whole listing and there is a scrape to hold.
+      const heading = '<h3 class="heading">Works which have used it as a tag:</h3>'
+      const body = holdScrape ? page.replace(heading, `${heading}<ol class="pagination actions"><li><span class="current">1</span></li><li><a href="?page=2">2</a></li></ol>`) : page
       const respond = () => req.respond({ status: 200, contentType: 'text/html; charset=utf-8', body }).catch(() => {})
       // The scrape is the view's own request; the page load is the reader's.
       if (url.searchParams.has('page') && holdScrape)
@@ -241,7 +245,10 @@ describe('tracked lists: a custom search view’s own filters', { skip }, () => 
       await until('the view to start loading', () => scrapes().length > 0)
       await until('the first visit to fill the category back in', async () => (await lists())[0]?.type === 'freeform')
       await settled(tab, 1)
-      assert.equal(await viewOpen(), false, 'the re-run it caused landed while the view was still loading')
+      // Page 1 is the page on screen, so the view may be up on it; the walk of
+      // the rest is still held, and has stored nothing yet.
+      const copies = await tab.evaluate(async () => (await browser.storage.local.get('cache.searchLists'))['cache.searchLists'])
+      assert.deepEqual(copies, {}, 'the re-run it caused landed while the view was still loading')
       holdScrape.resolve()
       await until('the view to be back with the list’s filter', async () => await excluded('Draco Malfoy')
         && (await refiningMark(tab))?.restore === false)

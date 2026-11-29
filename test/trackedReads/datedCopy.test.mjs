@@ -335,9 +335,11 @@ describe('mergeWalk of a whole read', () => {
     assert.equal('failed' in next.dated, false)
   })
 
-  test('a whole read from no later than the copy\'s stretch counts; one starting later doesn\'t', () => {
+  test('a whole read from no later than the day after the copy is settled through counts; one starting later doesn\'t', () => {
     assert.equal(mergeWalk(stored(), [], lists, TODAY, AT, { whole: true, from: SINCE }).dated.through, TODAY - 1)
-    assert.equal(mergeWalk(stored(), [], lists, TODAY, AT, { whole: true, from: SINCE + 1 }).dated.through, SINCE + 3)
+    assert.equal(mergeWalk(stored(), [], lists, TODAY, AT, { whole: true, from: SINCE + 2 }).dated.through, TODAY - 1)
+    assert.equal(mergeWalk(stored(), [], lists, TODAY, AT, { whole: true, from: SINCE + 4 }).dated.through, TODAY - 1)
+    assert.equal(mergeWalk(stored(), [], lists, TODAY, AT, { whole: true, from: SINCE + 5 }).dated.through, SINCE + 3)
   })
 
   test('a read that isn\'t whole settles nothing', () => {

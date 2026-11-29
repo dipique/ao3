@@ -27,13 +27,6 @@ export function isPrimitive(test: unknown): boolean {
 
 let cachedToken: string | undefined
 
-export async function fetchAndParseDocument(
-  ...args: Parameters<typeof globalThis.fetch>
-): Promise<Document> {
-  const res = await safeFetch(...args)
-  return parseDocument(res)
-}
-
 /** A response {@link safeFetch} turned down, with the status it came back with. */
 export class ResponseStatusError extends Error {
   readonly status: number

@@ -23,7 +23,8 @@ export const WORK_TEXT_VERSION = 1
  * every blurb proxy says nothing changed. Not a fallback but a floor — the
  * proxies catch changes early, and this catches whatever they missed (a blurb
  * that reports `updated_at=0`, an edit that moved neither counter, an AO3
- * change we never anticipated).
+ * change we never anticipated). A blurb seen since the copy was fetched, both
+ * carrying AO3's `updated_at`, is evidence enough that nothing did, and lifts it.
  */
 export const WORK_TEXT_TTL_MS = 90 * 24 * 60 * 60 * 1000
 
@@ -122,6 +123,8 @@ export interface WorkFreshness {
   /** Chapters written (the left number of the blurb's `dd.chapters`). */
   chapters: number
   words: number
+  /** When the blurb was seen, if known: a blurb seen since a copy was fetched vouches for it. */
+  seenAt?: number
 }
 
 /** Why a work is being fetched. `null` from {@link needsFetch} means "leave it alone". */
@@ -204,7 +207,11 @@ export function needsFetch(
   if (comments && !entry.comments)
     return 'comments'
 
-  if (now - entry.fetchedAt >= ttlMs)
+  // A blurb seen since the copy was fetched, and stamped as the copy is, has
+  // just said nothing moved: the stamp moves with any edit. Not when comments
+  // are kept, since a new comment moves nothing.
+  const vouched = !comments && blurb.dateUpdated > 0 && entry.updatedAt > 0 && (blurb.seenAt ?? 0) > entry.fetchedAt
+  if (!vouched && now - entry.fetchedAt >= ttlMs)
     return 'ttl'
 
   return null
@@ -220,12 +227,14 @@ export function freshnessFromWork(work: {
   dateUpdated: number
   chapters: { written: number }
   words: number
+  seenAt?: number
 }): WorkFreshness {
   return {
     workId: work.workId,
     dateUpdated: work.dateUpdated,
     chapters: work.chapters.written,
     words: work.words,
+    ...(work.seenAt ? { seenAt: work.seenAt } : {}),
   }
 }
 

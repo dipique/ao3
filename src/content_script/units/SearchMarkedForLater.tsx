@@ -7,9 +7,9 @@ import { loadMarkedForLaterIndex, saveMarkedForLaterIndex } from '#content_scrip
 import { hideClearHistory, showClearHistory } from '#content_script/readingsNav.tsx'
 import { refreshIntervalMs } from '#content_script/searchView/freshness.ts'
 import { openSearchView, resumeSearchView, suspendSearchView } from '#content_script/searchView/host.tsx'
+import { BY_LAST_VISIT } from '#content_script/searchView/listedDays.ts'
 import { detectPageCount } from '#content_script/searchView/scrape.ts'
 import { applyStatus } from '#content_script/searchView/status.ts'
-import { visitedDay } from '#content_script/searchView/visitedDay.ts'
 import { Unit } from '#content_script/Unit.js'
 import { onTakenOffMarkedForLater, seedMarkedForLater } from '#content_script/units/FilterEntityToolbars.tsx'
 
@@ -92,7 +92,7 @@ export class SearchMarkedForLater extends Unit {
       refreshInterval: () => refreshIntervalMs(this.options.searchProfileListsRefreshHours),
       // The list runs from the work last visited, and saving one counts as a
       // visit: an automatic reload reads only as far back as the last one went.
-      listedDay: visitedDay,
+      newestFirst: () => BY_LAST_VISIT,
       // A to-read list is the reader's own: they put every work on it by hand,
       // and a rule taking one back off would only make the list they built lie
       // about what is on it.

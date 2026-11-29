@@ -1,4 +1,4 @@
-import { fetchAndParseDocument } from '#common'
+import { fetchArchiveDocument } from './archiveDoc.ts'
 
 /**
  * AO3's catch-all account that owns orphaned works. It isn't a real user, so its
@@ -25,7 +25,7 @@ export function getAuthorPage(url: string): Promise<Document> {
   if (!page) {
     // Drop failures from the cache so a later hover can retry rather than being
     // stuck with a rejected promise for the rest of the run.
-    page = fetchAndParseDocument(url).catch((err) => {
+    page = fetchArchiveDocument(url).catch((err) => {
       cache.delete(url)
       throw err
     })

@@ -1,5 +1,6 @@
 import type { ListRead, SnapshotDescriptor } from '#common'
 import type { WaitReason } from '#content_script/archiveFetch.js'
+import type { Work } from '#content_script/blurb.js'
 import type { FollowState, ListRefresh, RefreshOutcome } from '#content_script/searchView/listRefresh.ts'
 import type { RefreshOptions, RefreshResult } from '#content_script/searchView/refresh.js'
 import type { Hold } from '#content_script/searchView/refreshClaim.ts'
@@ -19,7 +20,7 @@ import { updateTrackedCopies } from '#content_script/tracked/updateCopies.ts'
 import type { WorkFreshness } from './workText.ts'
 
 import { buildSiteExport } from './exportSite.ts'
-import { cacheWorkText } from './fetchWorkText.ts'
+import { cacheWorkText, keepWorkPage, workPageUrl } from './fetchWorkText.ts'
 import { REFRESH_REFUSED } from './refreshRefusals.ts'
 import { freshnessFromWork, planWorkCache } from './workText.ts'
 import { readWorkTextIndex } from './workTextCache.ts'
@@ -629,7 +630,7 @@ async function fetchList(job: ExportJob, signal: AbortSignal, hold: Hold | null)
     limit,
     signal,
     onPersist: sideTableWriter(job.descriptor),
-    ...await selectionFor(job.descriptor, job.cacheKey),
+    ...await selectionFor(job.descriptor, job.cacheKey, job.steps.includes('caching')),
     onProgress: (done, total) => {
       job.done = done
       job.total = total
@@ -900,6 +901,7 @@ const PRIVATE_SOURCES = new Set(['read-works', 'marked-for-later'])
 async function selectionFor(
   descriptor: SnapshotDescriptor,
   cacheKey: string,
+  caching: boolean,
 ): Promise<Pick<RefreshOptions, 'select' | 'satisfied' | 'recover' | 'requireLogin'>> {
   if (descriptor.sourceId !== 'read-works')
     return { requireLogin: PRIVATE_SOURCES.has(descriptor.sourceId) }
@@ -907,6 +909,18 @@ async function selectionFor(
   if (!workMarks.enabled)
     throw new Error(REFRESH_REFUSED.marksOff)
   const wanted = readWorkIds(workMarks)
+  // A job that goes on to cache the works' text asks for each whole work, and
+  // keeps its text, while it is fetching the page for the blurb anyway: the
+  // caching step then finds it stored rather than asking for it again.
+  const comments = caching && await options.get('cacheComments')
+  const keepText = caching
+    ? {
+        pageUrl: (workId: string) => workPageUrl(workId, { comments }),
+        withPage: async (page: Document, work: Work) => {
+          await keepWorkPage(freshnessFromWork(work), page, undefined, { comments })
+        },
+      }
+    : {}
   return {
     requireLogin: true,
     select: works => works.filter(work => wanted.has(work.workId)),
@@ -914,7 +928,7 @@ async function selectionFor(
     // Works in no history come from their own pages, as on the live path. A
     // refresh from here was asked for, so it retries the ones that failed before,
     // and nobody is watching it, so it is as patient as the caching run.
-    recover: (works, signal) => recoverReadWorks(cacheKey, wanted, works, { full: true, signal, patience: PATIENCE.bulk }),
+    recover: (works, signal) => recoverReadWorks(cacheKey, wanted, works, { full: true, signal, patience: PATIENCE.bulk, ...keepText }),
   }
 }
 

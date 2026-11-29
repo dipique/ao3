@@ -59,10 +59,20 @@ export interface Wanted {
  *   holds other works, in another order.
  */
 export function isFresh(copy: KeptCopy, wanted: Wanted): boolean {
-  if (copy.missing || copy.listUrl === undefined)
-    return false
-  if (!sameReading(withDateFilter(copy.listUrl, copy.dateFilter), withDateFilter(wanted.listUrl, wanted.dateFilter)))
+  if (!trustedButForAge(copy, wanted))
     return false
   const age = wanted.now - caughtUpTime(copy)
   return age >= 0 && age < wanted.intervalMs
+}
+
+/**
+ * Whether `copy` would be fresh were it new ({@link isFresh} less its age):
+ * it names no work whose blurb has gone, and is a read of the listing asked
+ * for. A refresh stopped part-way over a copy that isn't keeps what it read
+ * without making the copy trusted.
+ */
+export function trustedButForAge(copy: Omit<KeptCopy, 'scrapedAt'>, wanted: Pick<Wanted, 'listUrl' | 'dateFilter'>): boolean {
+  if (copy.missing || copy.listUrl === undefined)
+    return false
+  return sameReading(withDateFilter(copy.listUrl, copy.dateFilter), withDateFilter(wanted.listUrl, wanted.dateFilter))
 }

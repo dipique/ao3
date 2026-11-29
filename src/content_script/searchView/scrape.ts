@@ -238,6 +238,8 @@ export interface ScrapeOptions {
    * Like {@link satisfied}, stopping here is not a shortfall.
    */
   caughtUp?: (works: Work[]) => boolean
+  /** How many works page 1 says the listing holds, reported as {@link ScrapeResult.count}. */
+  countOf?: (doc: Document) => number | null
   /**
    * The works of pages 1..`loadedPages`, all landed; called only when that run
    * grows. A listing takes minutes to read, and its first pages are worth
@@ -271,6 +273,8 @@ export interface ScrapeResult {
    * this as the listing.
    */
   blocked?: boolean
+  /** What {@link ScrapeOptions.countOf} read off page 1; undefined when it wasn't asked or page 1 never landed. */
+  count?: number | null
 }
 
 /**
@@ -350,6 +354,7 @@ export async function scrapeListing(opts: ScrapeOptions): Promise<ScrapeResult> 
     waitBudget = WAIT_BUDGET.interactive,
     satisfied,
     caughtUp,
+    countOf,
     onPartial,
   } = opts
   const selector = blurbSelector ?? DEFAULT_BLURB_SELECTOR
@@ -408,8 +413,13 @@ export async function scrapeListing(opts: ScrapeOptions): Promise<ScrapeResult> 
     onPartial(joinPages(Array.from({ length: run }, (_, i) => worksOf(i))), run)
   }
   onProgress?.(settled, pageCount)
+  // A page 1 in hand counts toward `satisfied` as a page fetched would.
+  if (satisfied && docs[0]) {
+    for (const el of docs[0].querySelectorAll(selector))
+      seenIds.add(el.id.replace(/^work_/, ''))
+  }
   report()
-  if (reachedBack()) {
+  if ((satisfied && docs[0] && satisfied(seenIds)) || reachedBack()) {
     enough = true
     wanted = []
   }
@@ -529,5 +539,6 @@ export async function scrapeListing(opts: ScrapeOptions): Promise<ScrapeResult> 
     totalPages: pageCount,
     satisfied: enough,
     blocked,
+    ...(countOf && docs[0] ? { count: countOf(docs[0]) } : {}),
   }
 }

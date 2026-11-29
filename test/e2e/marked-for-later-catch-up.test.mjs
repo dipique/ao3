@@ -123,7 +123,7 @@ describe('Marked for Later: refreshing only what changed', { skip }, () => {
     ]))
     try {
       await until('the refresh to be stored', async () => ((await storedList(tab))?.caughtUpAt ?? 0) > storedAt)
-      assert.deepEqual(asked, [1, 2], 'read pages 1 and 2, the second reaching back past the day')
+      assert.deepEqual(asked, [2], 'page 1 is the page on screen, and page 2 reaches back past the day')
       const list = await storedList(tab)
       assert.deepEqual(storedListIds(list), ['1', '2', '3', '4', '50'])
       assert.ok(now - 60_000 < list.caughtUpAt, 'caught up now')

@@ -232,6 +232,13 @@ export interface WorkBlurbOptions {
   patience?: number
   /** Max simultaneous requests. Default 3 — polite for AO3. */
   concurrency?: number
+  /** The page to ask for in place of the work's first: the whole work, say. */
+  pageUrl?: (workId: string) => string
+  /**
+   * Hear each page that built a blurb, with the work it built, to keep more of
+   * it than the blurb. Awaited; what it throws is the hearer's to report.
+   */
+  withPage?: (page: Document, work: Work) => Promise<void>
 }
 
 /**
@@ -243,9 +250,9 @@ export interface WorkBlurbOptions {
  * rather than written off — neither is a fact about the work.
  */
 export async function fetchWorkBlurbs(ids: readonly string[], opts: WorkBlurbOptions = {}): Promise<WorkBlurbs> {
-  const { signal, onProgress, patience = PATIENCE.interactive, concurrency = 3 } = opts
+  const { signal, onProgress, patience = PATIENCE.interactive, concurrency = 3, pageUrl, withPage } = opts
   const startedAt = Date.now()
-  const built = new Map<string, HTMLLIElement>()
+  const built = new Map<string, Work>()
   const failed: string[] = []
   const gone: string[] = []
   let next = 0
@@ -266,7 +273,7 @@ export async function fetchWorkBlurbs(ids: readonly string[], opts: WorkBlurbOpt
       try {
         // `view_adult` so a Mature or Explicit work shows its page rather than
         // the content warning in front of it.
-        res = await fetchWithRetry(`https://archiveofourown.org/works/${id}?view_adult=true`, signal, patience)
+        res = await fetchWithRetry(pageUrl?.(id) ?? `https://archiveofourown.org/works/${id}?view_adult=true`, signal, patience)
       }
       catch {
         if (signal?.aborted)
@@ -288,10 +295,17 @@ export async function fetchWorkBlurbs(ids: readonly string[], opts: WorkBlurbOpt
         ? new DOMParser().parseFromString(await res.text(), 'text/html')
         : null
       const blurb = page ? blurbFromWorkPage(page, id) : null
-      if (blurb)
-        built.set(id, blurb)
-      else
+      if (blurb) {
+        const work = parseWork(blurb, 0)
+        // Second-best to a listing's blurb: see `decideBlurbWrite`.
+        work.src = 'workPage'
+        work.seenAt = startedAt
+        built.set(id, work)
+        await withPage?.(page!, work).catch(() => {})
+      }
+      else {
         failed.push(id)
+      }
       if (res.status === 404)
         gone.push(id)
       settle()
@@ -305,10 +319,8 @@ export async function fetchWorkBlurbs(ids: readonly string[], opts: WorkBlurbOpt
   const works = ids
     .filter(id => built.has(id))
     .map((id, index) => {
-      const work = parseWork(built.get(id)!, index)
-      // Second-best to a listing's blurb: see `decideBlurbWrite`.
-      work.src = 'workPage'
-      work.seenAt = startedAt
+      const work = built.get(id)!
+      work.markedOrder = index
       return work
     })
   return { works, failed, gone, blocked }
@@ -324,6 +336,10 @@ export interface RecoverOptions {
   full: boolean
   onProgress?: (done: number, total: number) => void
   patience?: number
+  /** Passed to {@link fetchWorkBlurbs}. */
+  pageUrl?: WorkBlurbOptions['pageUrl']
+  /** Passed to {@link fetchWorkBlurbs}. */
+  withPage?: WorkBlurbOptions['withPage']
 }
 
 /** What a recovery brought back. */

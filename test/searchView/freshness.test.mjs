@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
 import { OPTION_DEFAULTS } from '../../src/common/optionDefaults.ts'
-import { HOUR_MS, isFresh, refreshIntervalMs } from '../../src/content_script/searchView/freshness.ts'
+import { HOUR_MS, isFresh, refreshIntervalMs, trustedButForAge } from '../../src/content_script/searchView/freshness.ts'
 
 const AO3 = 'https://archiveofourown.org'
 const NOW = 1_800_000_000_000
@@ -105,5 +105,16 @@ describe('isFresh', () => {
     const toRead = `${AO3}/users/me/readings?show=to-read`
     assert.equal(isFresh(copy(HOUR_MS, { listUrl: toRead }), wanted(DAY, toRead)), true)
     assert.equal(isFresh(copy(HOUR_MS, { listUrl: toRead }), wanted(DAY, `${AO3}/users/someone-else/readings?show=to-read`)), false)
+  })
+})
+
+describe('trustedButForAge', () => {
+  test('a copy of the listing asked for, every blurb stored, however old', () => {
+    assert.equal(trustedButForAge(copy(10 * DAY), wanted(DAY)), true)
+  })
+
+  test('not one naming a work whose blurb has gone, nor one of another reading', () => {
+    assert.equal(trustedButForAge(copy(0, { missing: 1 }), wanted(DAY)), false)
+    assert.equal(trustedButForAge(copy(0), wanted(DAY, `${AO3}/tags/Bees/works?work_search[sort_column]=kudos_count`)), false)
   })
 })

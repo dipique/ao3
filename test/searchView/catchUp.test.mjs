@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
 import { dayOf } from '../../src/common/trackedLists.ts'
-import { catchUpDay, caughtUpAtAfter, caughtUpTime, mergeCaughtUp, reachesBefore } from '../../src/content_script/searchView/catchUp.ts'
+import { allBefore, catchUpDay, caughtUpAtAfter, caughtUpTime, mergeCaughtUp, reachesBefore } from '../../src/content_script/searchView/catchUp.ts'
 
 /** 29 Nov 2026, 01:00 UTC. */
 const AT = Date.UTC(2026, 10, 29, 1)
@@ -90,5 +90,28 @@ describe('mergeCaughtUp', () => {
 
   test('a stored work on no known day is kept', () => {
     assert.deepEqual(ids(mergeCaughtUp([work('3', '29 Nov 2026', 'fresh')], [work('7')], day, visitedDay)), ['3', '7'])
+  })
+})
+
+describe('allBefore', () => {
+  const day = dayOf('28 Nov 2026')
+
+  test('a page whose every work is dated before the day', () => {
+    assert.equal(allBefore([work('1', '27 Nov 2026'), work('2', '20 Nov 2026')], day, visitedDay), true)
+  })
+
+  test('not one with a single work dated on the day or since, wherever it is', () => {
+    assert.equal(allBefore([work('1', '20 Nov 2026'), work('2', '28 Nov 2026')], day, visitedDay), false)
+  })
+
+  test('nor one holding a work on no known day, nor an empty page', () => {
+    assert.equal(allBefore([work('1', '20 Nov 2026'), work('2')], day, visitedDay), false)
+    assert.equal(allBefore([], day, visitedDay), false)
+  })
+})
+
+describe('catchUpDay of a tracked copy', () => {
+  test('is the last day it is settled through by date, however recently it was written', () => {
+    assert.equal(catchUpDay({ scrapedAt: AT, settledThrough: dayOf('20 Nov 2026') }), dayOf('20 Nov 2026'))
   })
 })

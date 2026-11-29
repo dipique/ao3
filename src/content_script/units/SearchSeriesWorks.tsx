@@ -40,8 +40,8 @@ function paginations(): NodeListOf<HTMLElement> {
  * How many works the series meta says it holds. Only used to explain a
  * truncated load; the load itself is bounded by the page count.
  */
-function seriesWorkCount(): number | null {
-  const text = document.querySelector('#main dl.series.meta dl.stats dd.works')?.textContent
+function seriesWorkCount(doc: Document = document): number | null {
+  const text = doc.querySelector('#main dl.series.meta dl.stats dd.works')?.textContent
   const count = Number((text ?? '').replace(/\D/g, ''))
   return Number.isFinite(count) && count > 0 ? count : null
 }

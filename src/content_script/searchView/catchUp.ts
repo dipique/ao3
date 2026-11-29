@@ -20,6 +20,8 @@ export interface CopyCatchUp {
   scrapedAt: number
   /** When it last caught up; 0 for never, absent on a copy stored before this was kept. */
   caughtUpAt?: number
+  /** A tracked copy's: the last day it is settled through by date. */
+  settledThrough?: number
 }
 
 /**
@@ -35,8 +37,12 @@ export function caughtUpTime(copy: CopyCatchUp): number {
  * The day an automatic refresh reads back to: the day before the copy last
  * caught up, so a work visited across the archive's day boundary from ours
  * isn't missed. Null when it never has, and the whole listing is to be read.
+ * A tracked copy reads back to the last day it is settled through by date,
+ * which says how far it is complete better than when it was written.
  */
 export function catchUpDay(copy: CopyCatchUp): number | null {
+  if (copy.settledThrough !== undefined)
+    return copy.settledThrough
   const at = caughtUpTime(copy)
   return at > 0 ? utcToday(at) - 1 : null
 }
@@ -55,6 +61,19 @@ export function caughtUpAtAfter(previous: { caughtUpAt?: number } | undefined, c
 /** Whether a page holds a work dated before `day`: the last page an automatic refresh wants. */
 export function reachesBefore<W>(works: readonly W[], day: number, dayOf: (work: W) => number | null): boolean {
   return works.some((work) => {
+    const at = dayOf(work)
+    return at !== null && at < day
+  })
+}
+
+/**
+ * Whether every work on a page is dated before `day`: the last page wanted of
+ * a listing whose dates only roughly follow its order. A listing sorted by date
+ * updated shows each work's latest chapter date, which its author can set, so
+ * one work dated before the day says nothing about the works after it.
+ */
+export function allBefore<W>(works: readonly W[], day: number, dayOf: (work: W) => number | null): boolean {
+  return works.length > 0 && works.every((work) => {
     const at = dayOf(work)
     return at !== null && at < day
   })

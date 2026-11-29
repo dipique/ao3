@@ -75,7 +75,7 @@ async function storedClaim(tab) {
   const missing = copy.ids.split(',').filter(sid => !store[`blurb.${sid}`]).length
   return {
     ids: storedListIds(copy),
-    claim: { scrapedAt: copy.scrapedAt, missing, listUrl: copy.descriptor?.listUrl, dateFilter: copy.descriptor?.dateFilter },
+    claim: { scrapedAt: copy.scrapedAt, caughtUpAt: copy.caughtUpAt, missing, listUrl: copy.descriptor?.listUrl, dateFilter: copy.descriptor?.dateFilter },
   }
 }
 
@@ -155,7 +155,9 @@ describe('a kept copy written back while the read behind it is unfinished', { sk
         try {
           await visit(tab, TO_READ)
           await tab.waitForSelector(RESULTS)
-          assert.deepEqual(await shownIds(tab), KEPT, 'the view opens on the copy')
+          // The page on screen is page 1 of the read behind the copy, so it is
+          // over the copy at once, and page 2 is the read still held.
+          await until('the view to show page 1 over the copy', async () => (await shownIds(tab)).join() === [...LIVE.slice(0, PER_PAGE), ...KEPT].join())
           await until('the list to be read again behind it', () => walks(requests).length > 0)
 
           await taking.take(tab)

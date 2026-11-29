@@ -1,9 +1,10 @@
 import type { OpenOptions, SearchSource } from '#content_script/searchView/host.tsx'
 
-import { ADDON_CLASS, dateFilterOf, getArchiveLink, textSearchKey, withoutDateBounds } from '#common'
+import { ADDON_CLASS, dateFilterOf, getArchiveLink, newestUpdatedFirst, textSearchKey, withoutDateBounds } from '#common'
 import { linkedTo, resumeView } from '#content_script/lists/openLink.ts'
 import { refreshIntervalMs } from '#content_script/searchView/freshness.ts'
 import { openSearchView, suspendSearchView } from '#content_script/searchView/host.tsx'
+import { BY_DATE_UPDATED } from '#content_script/searchView/listedDays.ts'
 import { detectFoundCount, detectPageCount } from '#content_script/searchView/scrape.ts'
 import { applyStatus } from '#content_script/searchView/status.ts'
 import { Unit } from '#content_script/Unit.js'
@@ -32,8 +33,8 @@ function resultsList(): HTMLOListElement | null {
  * ever used to tell the reader how much they're not getting; the load itself is
  * bounded by the page count.
  */
-function foundCount(): number | null {
-  return detectFoundCount(document)
+function foundCount(doc: Document = document): number | null {
+  return detectFoundCount(doc)
 }
 
 /**
@@ -114,6 +115,8 @@ export class SearchTextResults extends Unit {
       pageUrl: page => getArchiveLink(`${location.pathname}?${pageQuery(page)}`),
       pageCount: () => detectPageCount(document),
       resultCount: foundCount,
+      // Only sorted by date updated, newest first, when the reader chose it.
+      newestFirst: () => (newestUpdatedFirst(location.href, false) ? BY_DATE_UPDATED : null),
       refreshInterval: () => refreshIntervalMs(this.options.searchListingsRefreshHours),
       // The results, their pagination, and the count heading — which says how
       // many the Archive matched, not how many we loaded, so leaving it up over
