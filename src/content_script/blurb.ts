@@ -24,6 +24,8 @@ export interface Blurb {
   language?: string | null
   fandoms: string[]
   authors: { userId: string, pseud?: string }[]
+  /** Set when the work is posted anonymously, which is also when `authors` is empty. */
+  anonymous?: true
   tags: BlurbTag[]
   /** The work this blurb is for, parsed from its title link (absent on non-work blurbs). */
   work?: BlurbEntity
@@ -114,10 +116,14 @@ export function getBlurb(blurbElement: Element): Blurb {
     series.push({ id, name: link.textContent!.trim() })
   }
 
+  // AO3 classes both a work blurb and its header `anonymous`.
+  const anonymous = blurbElement.matches('.anonymous') || !!blurbElement.querySelector('.header.anonymous')
+
   return {
     language,
     fandoms,
     authors,
+    ...(anonymous ? { anonymous: true as const } : {}),
     tags,
     work,
     series,

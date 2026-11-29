@@ -32,11 +32,11 @@ describe('searchView/blurbStore', { skip }, () => {
       const base = document.createElement('base')
       base.href = 'https://archiveofourown.org/'
       document.head.append(base)
-      window.blurb = (id, { title = `Work ${id}`, reading = false, words = '3,169', updated = 1506789279 } = {}) => `
-<li id="work_${id}" class="${reading ? 'reading ' : ''}work blurb group work-${id} user-35341" role="article">
-  <div class="header module">
+      window.blurb = (id, { title = `Work ${id}`, reading = false, words = '3,169', updated = 1506789279, anonymous = false } = {}) => `
+<li id="work_${id}" class="${reading ? 'reading ' : ''}${anonymous ? 'anonymous ' : ''}work blurb group work-${id}${anonymous ? '' : ' user-35341'}" role="article">
+  <div class="${anonymous ? 'anonymous ' : ''}header module">
     <!-- updated_at=${updated} -->
-    <h4 class="heading"><a href="/works/${id}">${title}</a> by <a rel="author" href="/users/Alsike/pseuds/Alsike">Alsike</a></h4>
+    <h4 class="heading"><a href="/works/${id}">${title}</a> by ${anonymous ? '<!-- do not cache -->\n      Anonymous' : '<a rel="author" href="/users/Alsike/pseuds/Alsike">Alsike</a>'}</h4>
     <h5 class="fandoms heading"><span class="landmark">Fandoms:</span> <a class="tag" href="/tags/Criminal%20Minds/works">Criminal Minds</a></h5>
     <ul class="required-tags">
       <li><a class="help symbol question modal" href="/help/symbols_key"><span class="rating-teen rating" title="Teen And Up Audiences"><span class="text">Teen And Up Audiences</span></span></a></li>
@@ -165,6 +165,37 @@ describe('searchView/blurbStore', { skip }, () => {
     assert.equal(result.missing, 0)
     assert.deepEqual(result.work, result.live, 'the stored parse is the live parse')
     assert.deepEqual(result.blurb, result.liveBlurb, 'and so is the stored blurb')
+  })
+
+  test('an anonymous work is stored as one, and a record from before anonymity was read is read again', async () => {
+    const result = await page.evaluate(async (descriptor) => {
+      const { writeSnapshot, readSnapshot, toShortId } = window.Store
+      await window.reset()
+      await writeSnapshot('a', [window.scraped('31', { anonymous: true }), window.scraped('32')], descriptor)
+      const key = `blurbData.${toShortId('31')}`
+      const written = (await window.browser.storage.local.get(key))[key]
+      const fresh = (await readSnapshot('a')).works.map(work => work.blurb.anonymous ?? false)
+
+      // The same record as parse version 2 wrote it, which knew nothing of anonymity.
+      const { anonymous: _, ...olderBlurb } = written.blurb
+      await window.browser.storage.local.set({ [key]: { ...written, pv: 2, blurb: olderBlurb } })
+      const reread = (await readSnapshot('a')).works[0].blurb.anonymous ?? false
+      // The write-back is fired and not awaited.
+      let rewritten
+      for (let i = 0; i < 50; i++) {
+        rewritten = (await window.browser.storage.local.get(key))[key]
+        if (rewritten.pv !== 2)
+          break
+        await new Promise(r => setTimeout(r, 20))
+      }
+      return { written: written.blurb.anonymous ?? false, authors: written.work.authors, fresh, reread, rewritten: rewritten.blurb.anonymous ?? false }
+    }, DESCRIPTOR)
+
+    assert.equal(result.written, true, 'the stored blurb says the work is anonymous')
+    assert.deepEqual(result.authors, [], 'and names no author')
+    assert.deepEqual(result.fresh, [true, false], 'read back, only the anonymous work is one')
+    assert.equal(result.reread, true, 'an older record is parsed again from its markup')
+    assert.equal(result.rewritten, true, 'and written back the way it now reads')
   })
 
   test('re-storing a list of stored works, or taking one off, writes the list and nothing else', async () => {

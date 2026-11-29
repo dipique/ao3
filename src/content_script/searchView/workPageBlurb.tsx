@@ -155,8 +155,11 @@ export function blurbFromWorkPage(doc: Document, workId: string): HTMLLIElement 
     </h4>
   ) as HTMLElement
 
+  // AO3 marks an anonymous work's blurb and header with this class, which is
+  // what `getBlurb` reads.
+  const anonymousClass = authors.length ? '' : 'anonymous '
   const header = (
-    <div class="header module">
+    <div class={`${anonymousClass}header module`}>
       {heading}
       <h5 class="fandoms heading">
         <span class="landmark">Fandoms:</span>
@@ -171,7 +174,7 @@ export function blurbFromWorkPage(doc: Document, workId: string): HTMLLIElement 
   header.prepend(document.createComment(` updated_at=${date?.epoch ?? 0} `))
 
   return (
-    <li id={`work_${workId}`} class="work blurb group" role="article">
+    <li id={`work_${workId}`} class={`${anonymousClass}work blurb group`} role="article">
       {header}
       <h6 class="landmark heading">Tags</h6>
       <ul class="tags commas">{...tagItems}</ul>

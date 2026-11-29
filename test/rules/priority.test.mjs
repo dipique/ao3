@@ -19,6 +19,7 @@ import {
   ruleHasPriority,
   ruleHideMode,
   ruleHighlightColor,
+  ruleMatchesAnonymous,
   ruleMatchesAuthor,
   ruleMatchesEntity,
   ruleMatchesTag,
@@ -219,6 +220,32 @@ describe('ruleMatchesAuthor', () => {
 
   test('a tag rule never matches an author', () => {
     assert.ok(!ruleMatchesAuthor(rule({ target: 'tag', value: 'someone' }), author))
+  })
+})
+
+describe('ruleMatchesAnonymous', () => {
+  test('an exact author rule for "Anonymous" matches, whatever its case', () => {
+    for (const value of ['Anonymous', 'anonymous', 'ANONYMOUS', 'aNoNyMoUs'])
+      assert.ok(ruleMatchesAnonymous(rule({ target: 'author', value })), value)
+  })
+
+  test('only an exact rule for the whole word matches', () => {
+    assert.ok(!ruleMatchesAnonymous(rule({ target: 'author', value: 'Anon' })))
+    assert.ok(!ruleMatchesAnonymous(rule({ target: 'author', value: 'Anonymous2' })))
+    assert.ok(!ruleMatchesAnonymous(rule({ target: 'author', value: ' Anonymous' })))
+    assert.ok(!ruleMatchesAnonymous(rule({ target: 'author', value: 'anon', matcher: 'contains' })))
+    assert.ok(!ruleMatchesAnonymous(rule({ target: 'author', value: 'Anonymous', matcher: 'contains' })))
+    assert.ok(!ruleMatchesAnonymous(rule({ target: 'author', value: '^anonymous$', matcher: 'regex' })))
+    assert.ok(!ruleMatchesAnonymous(rule({ target: 'author', value: 'Anonymous', matcher: 'regex' })))
+  })
+
+  test('a rule narrowed to a pseud never matches, since an anonymous work names none', () => {
+    assert.ok(!ruleMatchesAnonymous(rule({ target: 'author', value: 'Anonymous', pseud: 'Anonymous' })))
+  })
+
+  test('only an author rule matches', () => {
+    for (const target of ['tag', 'F', 'work', 'series'])
+      assert.ok(!ruleMatchesAnonymous(rule({ target, value: 'Anonymous' })), target)
   })
 })
 

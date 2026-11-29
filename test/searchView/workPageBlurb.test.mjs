@@ -14,7 +14,10 @@ import { loadModuleInPage, skipWithoutChrome } from '../siteExport/helpers.mjs'
  */
 
 /** A work page in miniature, in AO3's markup: the meta block and the preface. */
-function workPage({ id = 42, restricted = false } = {}) {
+function workPage({ id = 42, restricted = false, anonymous = false } = {}) {
+  const byline = anonymous
+    ? 'Anonymous'
+    : '<a rel="author" href="/users/Alsike/pseuds/Alsike">Alsike</a>, <a rel="author" href="/users/Other/pseuds/Pen">Pen (Other)</a>'
   return `<!DOCTYPE html><html><body class="logged-in"><div id="main">
   <div class="wrapper"><dl class="work meta group">
     <dt class="rating tags">Rating:</dt>
@@ -47,7 +50,7 @@ function workPage({ id = 42, restricted = false } = {}) {
   </dl></div>
   <div id="workskin"><div class="preface group">
     <h2 class="title heading">Almost Ever After ${restricted ? '<img alt="(Restricted)" title="Restricted" src="/images/lockblue.png">' : ''}</h2>
-    <h3 class="byline heading"><a rel="author" href="/users/Alsike/pseuds/Alsike">Alsike</a>, <a rel="author" href="/users/Other/pseuds/Pen">Pen (Other)</a></h3>
+    <h3 class="byline heading">${byline}</h3>
     <div class="summary module"><h3 class="heading">Summary:</h3>
       <blockquote class="userstuff"><p>Elizabeth is having a party.</p><p>Emily has to go.</p></blockquote>
     </div>
@@ -152,6 +155,19 @@ describe('blurbs from work pages', { skip: skipWithoutChrome }, () => {
     assert.match(html, /<span class="complete-no iswip"/)
     // No script, no handler: nothing but markup went into it.
     assert.doesNotMatch(html, /<script|\son\w+=/i)
+  })
+
+  test('an anonymous work is marked anonymous, as AO3 marks its blurb', async () => {
+    const { works } = await fetchBlurbs(['42', '43'], {
+      42: { html: workPage({ id: 42, anonymous: true }) },
+      43: { html: workPage({ id: 43 }) },
+    })
+    const [anonymous, named] = works
+    assert.deepEqual(anonymous.authors, [])
+    assert.match(anonymous.html, /^<li id="work_42" class="anonymous work blurb group"/)
+    assert.match(anonymous.html, /<div class="anonymous header module">/)
+    assert.match(named.html, /^<li id="work_43" class="work blurb group"/)
+    assert.match(named.html, /<div class="header module">/)
   })
 
   test('a page that is not a work is a failure, and says nothing about the rest', async () => {

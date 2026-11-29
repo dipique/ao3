@@ -5,7 +5,7 @@ import MdiMinusCircle from '~icons/mdi/minus-circle.jsx'
 import type { HideMode, MarkId, Options, ProgressSource, Rule } from '#common'
 import type { FilterTarget } from '#content_script/filterTarget.js'
 
-import { ADDON_CLASS, describeProgress, findProgress, hiddenByMarks, hiddenLabel, hidesMarkedForLaterOn, markHideMode, markHidePriority, markHidesResults, markLabel, marksHideAnything, MAX_PRIORITY, parseUser, progressSources, readiness, ruleAffectsWorks, ruleDescription, ruleHideMode, ruleMatchesAuthor, ruleMatchesEntity, ruleMatchesTag, rulePriority, ruleSubject, SAVED_MARK, TagType, todayEpochDays } from '#common'
+import { ADDON_CLASS, ANONYMOUS_AUTHOR, describeProgress, findProgress, hiddenByMarks, hiddenLabel, hidesMarkedForLaterOn, markHideMode, markHidePriority, markHidesResults, markLabel, marksHideAnything, MAX_PRIORITY, parseUser, progressSources, readiness, ruleAffectsWorks, ruleDescription, ruleHideMode, ruleMatchesAnonymous, ruleMatchesAuthor, ruleMatchesEntity, ruleMatchesTag, rulePriority, ruleSubject, SAVED_MARK, TagType, todayEpochDays } from '#common'
 import { type Blurb, type BlurbTag, getBlurb, knownBlurb } from '#content_script/blurb.js'
 import { attachPopoverTrigger, clearMenuTriggers } from '#content_script/contextTrigger.js'
 import {
@@ -555,6 +555,12 @@ export class HideWorks extends Unit {
         continue
       const value = author.pseud ? `${author.userId} (${author.pseud})` : author.userId
       addHide(rule, 'Author', 'authors', { value })
+    }
+
+    if (blurb.anonymous) {
+      const rule = weigh(rules.filter(ruleMatchesAnonymous))
+      if (rule)
+        addHide(rule, 'Author', 'authors', { value: ANONYMOUS_AUTHOR })
     }
 
     if (blurb.work) {

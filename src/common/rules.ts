@@ -412,6 +412,21 @@ export function ruleMatchesAuthor(rule: Rule, author: { userId: string, pseud?: 
   return ruleValueMatches(rule, author.userId)
 }
 
+/** The byline AO3 shows on a work posted anonymously, in place of any author link. */
+export const ANONYMOUS_AUTHOR = 'Anonymous'
+
+/**
+ * Whether an author-targeted rule matches works posted anonymously: an exact
+ * rule for {@link ANONYMOUS_AUTHOR}, in any case. Such a work names no account
+ * and no pseud, so a rule narrowed to a pseud never matches it.
+ */
+export function ruleMatchesAnonymous(rule: Rule): boolean {
+  return rule.target === 'author'
+    && rule.matcher === 'exact'
+    && rule.pseud === undefined
+    && rule.value.toLowerCase() === ANONYMOUS_AUTHOR.toLowerCase()
+}
+
 /** A work or series, as parsed from its link: a numeric id (if known) and display name. */
 export interface FilterableEntity {
   /** The id parsed from the entity's `/works/:id` or `/series/:id` link. */
