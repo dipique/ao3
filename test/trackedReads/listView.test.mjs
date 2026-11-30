@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
 import { dayOf } from '../../src/common/trackedLists.ts'
-import { copyQuery, copyViews, failureWords, listRows, packRows, unpackRows, viewSummary, windowFromRecords } from '../../src/common/trackedReads.ts'
+import { copyQuery, copyViews, failureWords, listRows, packRows, recordsSummary, unpackRows, viewSummary, windowFromRecords } from '../../src/common/trackedReads.ts'
 
 const TODAY = dayOf('20 Sep 2026')
 const SINCE = dayOf('1 Sep 2026')
@@ -76,6 +76,30 @@ describe('viewSummary', () => {
     ])
     assert.deepEqual(viewSummary(lists, views), { through: TODAY - 4, behind: ['c'] })
     assert.deepEqual(viewSummary(lists, new Map()), { through: null, behind: ['a', 'b', 'c'] })
+  })
+})
+
+describe('recordsSummary', () => {
+  const key = 'works-filter:/tags/Fluff/works'
+
+  test('days before the review\'s start that a copy never read don\'t hold the lists back', () => {
+    const early = list('early', { since: SINCE - 30 })
+    const stored = { [key]: copy([early], { from: SINCE, through: TODAY - 1 }) }
+    assert.deepEqual(recordsSummary({ reviewedThrough: SINCE + 3, lists: [early] }, stored), { through: TODAY - 1, behind: [] })
+  })
+
+  test('days from the review\'s start that a copy never read still do', () => {
+    const early = list('early', { since: SINCE - 30 })
+    const stored = { [key]: copy([early], { from: SINCE, through: TODAY - 1 }) }
+    assert.deepEqual(recordsSummary({ reviewedThrough: SINCE - 11, lists: [early] }, stored), { through: SINCE - 11, behind: [] })
+  })
+
+  test('only tracked lists count, and a tracked list with nothing read is behind', () => {
+    const read = list('read')
+    const unread = list('unread', { url: '/tags/Angst/works' })
+    const off = list('off', { url: '/tags/Hurt/works', tracked: false, since: SINCE - 30 })
+    const stored = { [key]: copy([read], { through: TODAY - 2 }) }
+    assert.deepEqual(recordsSummary({ reviewedThrough: 0, lists: [read, unread, off] }, stored), { through: TODAY - 2, behind: ['unread'] })
   })
 })
 

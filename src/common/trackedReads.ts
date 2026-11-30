@@ -1,9 +1,9 @@
 import type { StoredList } from './cache.ts'
-import type { Day, TrackedList } from './trackedLists.ts'
+import type { Day, TrackedList, TrackedListsOption } from './trackedLists.ts'
 
 import { claimLive } from './claim.ts'
 import { copyKeyOf, listsAtCopy } from './listLinks.ts'
-import { excludedTagNames, formatDay, normalizeTrackedUrl, wholeNumber } from './trackedLists.ts'
+import { excludedTagNames, formatDay, normalizeTrackedUrl, reviewStart, wholeNumber } from './trackedLists.ts'
 import { fromShortId, packOrderedIds, toShortId, unpackOrderedIds } from './workId.ts'
 
 /**
@@ -645,6 +645,17 @@ export function viewSummary(lists: readonly TrackedList[], views: ReadonlyMap<st
     through = through === null ? view.through : Math.min(through, view.through)
   }
   return { through, behind }
+}
+
+/**
+ * For the options page's records line: {@link viewSummary} of the tracked
+ * lists among `stored`, viewed from the review's start ({@link reviewStart}),
+ * the first day a review or a pre-load reads them for. Days before it that a
+ * copy never read are none of the review's, so they don't hold the line back.
+ */
+export function recordsSummary(option: Pick<TrackedListsOption, 'reviewedThrough' | 'lists'>, stored: Readonly<Record<string, StoredList | undefined>>): { through: Day | null, behind: string[] } {
+  const tracked = option.lists.filter(list => list.tracked)
+  return viewSummary(tracked, copyViews(tracked, stored, reviewStart(option)))
 }
 
 /** What went wrong with a request, for a reader: AO3's status where it gave one, else the error less the address it asked. */
