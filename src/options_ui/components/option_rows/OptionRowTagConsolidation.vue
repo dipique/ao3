@@ -6,7 +6,7 @@ import { ruleSubject, tagNameKey } from '#common'
 import type { SetDraft } from '../../model/tagConsolidation.ts'
 
 import { RULE_ACTIONS } from '../../model/ruleEditor.ts'
-import { draftProblems, fixesAt, newSynonymConflicts, openSetDraft, planSetSave, setRow, SYNONYM_RULE_FIXES, withoutSet } from '../../model/tagConsolidation.ts'
+import { draftProblems, fixesAt, newSynonymConflicts, openSetDraft, planSetSave, setRow, synonymRuleFixes, synonymRulesIntro, withoutSet } from '../../model/tagConsolidation.ts'
 
 const { enabled, sets } = useOption('tagConsolidation')
 const { filters } = useOption('rules')
@@ -206,28 +206,27 @@ function setFix(rule: Rule, fix: SynonymRuleFix) {
 
         <div v-else flex="~ col gap-3" data-set-step="rules">
           <p text="[12.5px]">
-            These rules match a tag that is becoming a synonym, so they would no longer do anything.
+            {{ synonymRulesIntro(draft.prime) }}
           </p>
           <fieldset
             v-for="rule in conflicts"
             :key="filters.indexOf(rule)"
-            flex="~ col gap-1"
+            flex="~ col gap-1.5"
             :data-rule-fix="filters.indexOf(rule)"
           >
-            <legend text="[12.5px]" font-medium>
+            <legend text="[12.5px]" mb-1.5 font-medium>
               {{ ruleLine(rule) }}
             </legend>
-            <RekaRadioGroupRoot
-              :model-value="fixes.get(rule)"
+            <RadioBox
+              :model-value="fixes.get(rule)!"
               :aria-label="ruleLine(rule)"
-              flex="~ wrap gap-3"
+              class="self-start"
               @update:model-value="setFix(rule, $event as SynonymRuleFix)"
             >
-              <label v-for="fix in SYNONYM_RULE_FIXES" :key="fix.value" flex="~ items-center gap-1" text="[12.5px]">
-                <RekaRadioGroupItem :value="fix.value" :data-fix="fix.value" class="radio-dot input-ring" />
+              <RadioBoxItem v-for="fix in synonymRuleFixes(draft.prime)" :key="fix.value" :value="fix.value" :label="fix.hint" :data-fix="fix.value">
                 {{ fix.label }}
-              </label>
-            </RekaRadioGroupRoot>
+              </RadioBoxItem>
+            </RadioBox>
           </fieldset>
         </div>
 
@@ -254,16 +253,3 @@ function setFix(rule: Rule, fix: SynonymRuleFix) {
     </Dialog>
   </OptionRowCollapsable>
 </template>
-
-<style scoped>
-.radio-dot {
-  width: 14px;
-  height: 14px;
-  border: 1px solid rgb(var(--color-input));
-  border-radius: 999px;
-  background-color: rgb(var(--color-default));
-}
-.radio-dot[data-state='checked'] {
-  border: 4px solid rgb(var(--color-primary));
-}
-</style>

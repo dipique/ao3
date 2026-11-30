@@ -98,9 +98,17 @@ export function withoutSet(sets: readonly TagSet[], at: number): TagSet[] {
   return sets.filter((_, i) => i !== at)
 }
 
-/** The three things the dialog offers to do with a rule a new synonym leaves with no effect. */
-export const SYNONYM_RULE_FIXES: { value: SynonymRuleFix, label: string }[] = [
-  { value: 'retarget', label: 'Point it at the prime' },
-  { value: 'delete', label: 'Delete it' },
-  { value: 'keep', label: 'Leave it' },
-]
+/** The three things the dialog offers to do with a rule a new synonym leaves with no effect, for a set whose prime is `prime`. */
+export function synonymRuleFixes(prime: string): { value: SynonymRuleFix, label: string, hint: string }[] {
+  const name = prime.trim()
+  return [
+    { value: 'retarget', label: `Move to "${name}"`, hint: `Change the rule to match "${name}" instead` },
+    { value: 'delete', label: 'Delete', hint: 'Delete the rule' },
+    { value: 'keep', label: 'Keep', hint: 'Keep the rule as it is: it does nothing while its tag is a synonym' },
+  ]
+}
+
+/** What the dialog says above the rules a new synonym leaves with no effect. */
+export function synonymRulesIntro(prime: string): string {
+  return `These rules are on tags that will become synonyms of "${prime.trim()}", so they would stop working. Choose what happens to each.`
+}

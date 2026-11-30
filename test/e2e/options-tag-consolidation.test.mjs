@@ -119,9 +119,11 @@ describe('options UI — tag consolidation', { skip }, () => {
 
         const choice = await dialog.waitForSelector('[data-rule-fix="0"]')
         assert.equal(await dialog.$('[data-rule-fix="1"]'), null, 'only the rule on the new synonym is listed')
-        assert.equal(await choice.$eval('[data-fix="retarget"]', el => el.dataset.state), 'checked', 'pointing it at the prime is the default')
-        if (fix !== 'retarget')
-          await options.press(await choice.$(`[data-fix="${fix}"]`))
+        const checked = value => choice.$eval(`[data-fix="${value}"]`, el => el.getAttribute('aria-checked'))
+        assert.equal(await checked('retarget'), 'true', 'pointing it at the prime is the default')
+        // A real click, which only lands on a choice the dialog draws.
+        await (await choice.$(`[data-fix="${fix}"]`)).click()
+        assert.equal(await checked(fix), 'true')
         await options.press(await options.action(dialog, 'save'))
 
         await until('the set to be stored', async () => (await options.stored(KEY)).sets[0].synonyms.length === 2)
