@@ -3,7 +3,7 @@ import { ADDON_CLASS } from '#common'
 /**
  * Taking tags out of AO3's own tag lists, and putting hover text on them, in a
  * way a re-run can undo. Shared by the units that hide tags (`HideFilters`, for
- * Hide Tag rules) and replace them (`ConsolidateTags`, for synonyms).
+ * Hide Tag rules) and change them (`ApplyTagSets`, for tag sets).
  */
 
 const HIDDEN_CLASS = `${ADDON_CLASS}--hidden-filter`

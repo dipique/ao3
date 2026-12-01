@@ -2,10 +2,10 @@ import MdiEyeOff from '~icons/mdi/eye-off.jsx'
 import MdiEye from '~icons/mdi/eye.jsx'
 import MdiMinusCircle from '~icons/mdi/minus-circle.jsx'
 
-import type { ConsolidationIndex, HideMode, MarkId, Options, ProgressSource, Rule } from '#common'
+import type { HideMode, MarkId, Options, ProgressSource, Rule, TagSetIndex } from '#common'
 import type { FilterTarget } from '#content_script/filterTarget.js'
 
-import { ADDON_CLASS, ANONYMOUS_AUTHOR, consolidationIndexFor, describeProgress, findProgress, hiddenByMarks, hiddenLabel, hidesMarkedForLaterOn, markHideMode, markHidePriority, markHidesResults, markLabel, marksHideAnything, MAX_PRIORITY, parseUser, progressSources, readiness, ruleAffectsWorks, ruleDescription, ruleHideMode, rulePriority, rulesMatchingBlurb, ruleSubject, SAVED_MARK, TagType, tagUrlFromName, todayEpochDays, withConsolidatedTags } from '#common'
+import { ADDON_CLASS, ANONYMOUS_AUTHOR, describeProgress, findProgress, hiddenByMarks, hiddenLabel, hidesMarkedForLaterOn, markHideMode, markHidePriority, markHidesResults, markLabel, marksHideAnything, MAX_PRIORITY, parseUser, progressSources, readiness, ruleAffectsWorks, ruleDescription, ruleHideMode, rulePriority, rulesMatchingBlurb, ruleSubject, SAVED_MARK, tagSetIndexFor, TagType, tagUrlFromName, todayEpochDays, withTagSets } from '#common'
 import { type Blurb, type BlurbTag, getBlurb, knownBlurb } from '#content_script/blurb.js'
 import { attachPopoverTrigger, clearMenuTriggers } from '#content_script/contextTrigger.js'
 import {
@@ -228,8 +228,8 @@ interface RunState {
   /** How mark-hiding takes a work out of the listing, and how strongly it asks. */
   markMode: HideMode
   markPriority: number
-  /** The tag sets every blurb's tags are consolidated through before the rules see them. */
-  consolidation: ConsolidationIndex | null
+  /** The tag sets every blurb's tags go through before the rules see them. */
+  tagSets: TagSetIndex | null
 }
 
 const runStates = new WeakMap<Options, RunState>()
@@ -263,7 +263,7 @@ function runState(options: Options): RunState {
     rules: options.rules.enabled ? options.rules.filters.filter(ruleAffectsWorks) : [],
     markMode: markHideMode(workMarks),
     markPriority: markHidePriority(workMarks),
-    consolidation: consolidationIndexFor(options),
+    tagSets: tagSetIndexFor(options),
   }
   runStates.set(options, state)
   return state
@@ -420,7 +420,7 @@ export class HideWorks extends Unit {
    */
   processBlurb(blurb: Blurb): HideVerdict {
     const { options: { hideCrossovers, workMarks, hideShowReason, rules: defaults } } = this
-    const { hiddenMarks, progress, today, rules, markMode, markPriority, consolidation } = this.run
+    const { hiddenMarks, progress, today, rules, markMode, markPriority, tagSets } = this.run
     const reasons: HideReasons = {}
     const kinds = new Set<HideKind>()
     /** What the crossover and Marked for Later hides ask for; a rule always says for itself. */
@@ -545,7 +545,7 @@ export class HideWorks extends Unit {
       })
     }
 
-    for (const { subject, rules: matched } of rulesMatchingBlurb(rules, withConsolidatedTags(blurb, consolidation))) {
+    for (const { subject, rules: matched } of rulesMatchingBlurb(rules, withTagSets(blurb, tagSets))) {
       const rule = weigh(matched)
       if (!rule)
         continue
@@ -678,7 +678,7 @@ export class HideWorks extends Unit {
    * the caller can see which of the two filters it ended up pointing at.
    */
   buildExcludeButton(blurb: Element, target: ExcludeTarget): ExcludeButton | null {
-    const native = withArchiveNames(nativeTargetForTag(target, target.href), target.name, this.run.consolidation)
+    const native = withArchiveNames(nativeTargetForTag(target, target.href), target.name, this.run.tagSets)
     const filter = filterTargetFor(blurb, facetForTagType(target.type), native)
     if (!filter)
       return null

@@ -35,6 +35,9 @@ const SIDEBAR_GROUPS: [key: string, type: TagType][] = [
  *
  * The search view has no DOM sidebar to walk; its facet rows are filtered from
  * the same rules by `makeFacetHider` (searchView/decorate.ts).
+ *
+ * While the reader shows the original tags (`showOriginalTags`), nothing is
+ * hidden: the page lists every tag as AO3 sent it.
  */
 export class HideFilters extends Unit {
   static override get name() { return 'HideFilters' }
@@ -47,6 +50,8 @@ export class HideFilters extends Unit {
   }
 
   override async ready(): Promise<void> {
+    if (this.options.showOriginalTags)
+      return
     const filters = this.options.rules.filters.filter(f => f.behavior === 'hideFilter')
     if (filters.length === 0)
       return

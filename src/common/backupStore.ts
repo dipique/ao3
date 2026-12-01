@@ -4,6 +4,7 @@ import type { SyncMeta } from './syncMeta.ts'
 
 import { BACKUP_KIND_LABELS, BACKUP_PREFIX, freeBackupTime, newestOfKind, planBackupPrune, sortBackups } from './backupIndex.ts'
 import { canonicalStringify } from './syncCodec.ts'
+import { withLegacyTagSetsConverted } from './tagSets.ts'
 
 /** Backups live in `storage.local`, one key per backup (`backup.<createdAt>`). */
 export interface Backup {
@@ -162,7 +163,7 @@ export function createBackupStore(deps: BackupDeps) {
     }
 
     await create('pre-restore')
-    await deps.writeOptions(stored.options)
+    await deps.writeOptions(withLegacyTagSetsConverted(stored.options))
     logger.log('Restored backup', key)
   }
 

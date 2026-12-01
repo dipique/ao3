@@ -1,10 +1,10 @@
-import type { Completion, ConsolidationIndex } from '#common'
+import type { Completion, TagSetIndex } from '#common'
 import type { TagView, Work } from '#content_script/blurb.js'
 
 import type { TextQuery } from './textQuery.ts'
 
 import { TagType } from '../../common/data.ts'
-import { consolidateTags } from '../../common/tagConsolidation.ts'
+import { applyTagSets } from '../../common/tagSets.ts'
 import { foldText, parseTextQuery, queryMatches } from './textQuery.ts'
 
 /**
@@ -160,21 +160,21 @@ const TAG_VIEW_FIELDS: [keyof TagView, TagType][] = [
   ['freeforms', TagType.Freeform],
 ]
 
-/** A work's tags as the view reads them: consolidated when the host stamped them so, else its own. */
+/** A work's tags as the view reads them: with the tag sets applied when the host stamped them so, else its own. */
 export function tagsOf(work: Work): TagView {
   return work.tagView ?? work
 }
 
 /**
- * A work's tags with the reader's tag consolidation applied, or undefined when
- * there is none. A prime lands in the list of the type it takes on the work.
+ * A work's tags with the reader's tag sets applied, or undefined when there are
+ * none. An added tag lands in the list of the type it takes on the work.
  */
-export function consolidatedTagView(work: TagView, index: ConsolidationIndex | null): TagView | undefined {
+export function tagSetView(work: TagView, index: TagSetIndex | null): TagView | undefined {
   if (!index)
     return undefined
   const tags = TAG_VIEW_FIELDS.flatMap(([field, type]) => work[field].map(name => ({ name, type })))
   const view: TagView = { fandoms: [], warnings: [], relationships: [], characters: [], freeforms: [] }
-  for (const tag of consolidateTags(tags, index)) {
+  for (const tag of applyTagSets(tags, index)) {
     const field = TAG_VIEW_FIELDS.find(([, type]) => type === tag.type)?.[0] ?? 'freeforms'
     view[field].push(tag.name)
   }

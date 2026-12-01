@@ -228,6 +228,15 @@ describe('backup store', () => {
       assert.deepEqual(at.stored.map(backup => [backup.kind, backup.options.wordsPerMinute]), [['sync-held', 320], ['pre-restore', 330]])
     })
 
+    test('a backup from before tag sets restores its tag consolidation as tag sets, over the current ones', async () => {
+      const at = setup({ options: { tagConsolidation: { enabled: true, sets: [{ prime: 'Blood', synonyms: ['Gore'] }] } } })
+      await at.store.create('sync-held')
+      const [held] = await at.store.list()
+      at.edit({ tagSets: { enabled: false, sets: [] } })
+      await at.store.restore(held.key)
+      assert.deepEqual(at.options.tagSets, { enabled: true, sets: [{ action: 'consolidate', inputs: ['Gore'], outputs: [{ name: 'Blood' }] }] })
+    })
+
     test('a backup gone from storage leaves the index, and the restore fails', async () => {
       const at = setup()
       await at.store.create('sync-held')

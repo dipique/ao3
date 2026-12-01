@@ -16,11 +16,11 @@ const skip = chromePath ? false : 'Chrome not found (set CHROME_PATH to a Chrome
  */
 const SEED = {
   'option.autoExcludeHidden': true,
-  'option.tagConsolidation': {
+  'option.tagSets': {
     enabled: true,
     sets: [
-      { prime: 'Blood', synonyms: ['Blood & Violence', 'Gore'] },
-      { prime: 'Fluff', synonyms: ['Fluffy'] },
+      { action: 'consolidate', inputs: ['Blood & Violence', 'Gore'], outputs: [{ name: 'Blood' }] },
+      { action: 'consolidate', inputs: ['Fluffy'], outputs: [{ name: 'Fluff' }] },
     ],
   },
   'option.rules': {

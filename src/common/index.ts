@@ -61,7 +61,7 @@ export * from './syncMessages.ts'
 export { syncMeta } from './syncMeta.ts'
 export type { SyncMeta, SyncPause } from './syncMeta.ts'
 
-export * from './tagConsolidation.ts'
+export * from './tagSets.ts'
 
 export type { ToastHandle, ToastOptions } from './toast/toast.tsx'
 

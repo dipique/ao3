@@ -76,6 +76,7 @@ function workPage(id, { chapters, comments = '' }) {
   <div id="main" class="works-show region">
     <dl class="work meta group">
       <dt class="rating tags">Rating:</dt><dd class="rating tags"><ul class="commas"><li><a class="tag" href="/tags/General%20Audiences">General Audiences</a></li></ul></dd>
+      <dt class="freeform tags">Additional Tags:</dt><dd class="freeform tags"><ul class="commas"><li><a class="tag" href="/tags/Gore/works">Gore</a></li></ul></dd>
       <dt class="stats">Stats:</dt><dd class="stats"><dl class="stats"><dt class="words">Words:</dt><dd class="words">5,000</dd><dt class="chapters">Chapters:</dt><dd class="chapters">${chapters.length}/${chapters.length}</dd>${comments ? `<dt class="comments">Comments:</dt><dd class="comments"><a href="/works/${id}?show_comments=true#comments">3</a></dd>` : ''}</dl></dd>
     </dl>
     <div id="workskin">
@@ -110,6 +111,7 @@ const SEED = {
   }),
   'option.cacheComments': true,
   'option.readerMode': true,
+  'option.tagSets': { enabled: true, sets: [{ action: 'consolidate', inputs: ['Gore'], outputs: [{ name: 'Blood' }] }] },
   'option.markGrid': true,
   'option.workMarks': {
     enabled: true,
@@ -242,7 +244,7 @@ describe('site export — reading a long work', { skip }, () => {
       // The floating controls: back to the top, down to the comments, the menu of marks.
       await reader.click('.AO3E--filter-toolbar--fab')
       const pills = await reader.$$eval('.AO3E--filter-toolbar--panel button', els => els.map(el => el.dataset.ao3eAction))
-      assert.deepEqual(pills, ['jump-top', 'jump-comments', 'update-marks'])
+      assert.deepEqual(pills, ['jump-top', 'jump-comments', 'original-tags', 'update-marks'])
       await reader.$eval(`.AO3E--filter-toolbar ${action('jump-top')}`, el => el.click())
       assert.equal(await reader.evaluate(() => window.scrollY), 0)
       await reader.$eval(`.AO3E--filter-toolbar ${action('jump-comments')}`, el => el.click())
@@ -264,13 +266,36 @@ describe('site export — reading a long work', { skip }, () => {
       assert.equal(await reader.$(action('jump-chapter')), null)
       assert.equal(await reader.$(`.${COMMENTS_CLASS}`), null)
       const pills = await reader.$$eval('.AO3E--filter-toolbar--panel button', els => els.map(el => el.dataset.ao3eAction))
-      assert.deepEqual(pills, ['jump-top', 'update-marks'])
+      assert.deepEqual(pills, ['jump-top', 'original-tags', 'update-marks'])
 
       // Back on the list, the export panel is back, and the controls are gone with the work.
       await reader.click('.AO3E--site--nav a')
       await reader.waitForFunction(() => !document.querySelector('.AO3E--site--list').hidden)
       assert.equal(await reader.$eval('.AO3E--site--status', el => el.hidden), false)
       assert.equal(await reader.$('.AO3E--filter-toolbar'), null)
+      assert.deepEqual(errors, [])
+    }
+    finally {
+      await reader.close()
+    }
+  })
+
+  test('the work\'s tags switch between the changed ones and AO3\'s own, and back', async () => {
+    const { reader, errors } = await openReader(`#work/${SHORT}`)
+    try {
+      const shownTags = () => reader.$$eval('dd.freeform a.tag', els => els.filter(el => el.checkVisibility()).map(el => el.textContent))
+      const press = async () => {
+        await reader.click('.AO3E--filter-toolbar--fab')
+        await reader.$eval(`.AO3E--filter-toolbar ${action('original-tags')}`, el => el.click())
+      }
+      const pressed = () => reader.$eval(action('original-tags'), el => el.getAttribute('aria-pressed'))
+      assert.deepEqual(await shownTags(), ['Blood'])
+      await press()
+      assert.deepEqual(await shownTags(), ['Gore'])
+      assert.equal(await pressed(), 'true')
+      await press()
+      assert.deepEqual(await shownTags(), ['Blood'])
+      assert.equal(await pressed(), 'false')
       assert.deepEqual(errors, [])
     }
     finally {

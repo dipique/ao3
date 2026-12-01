@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 
 import { tagUrlFromName } from '../../src/common/data.ts'
-import { originalTagsHover } from '../../src/common/tagConsolidation.ts'
+import { tagSetHover } from '../../src/common/tagSets.ts'
 import { scoreHover } from '../../src/common/workScore.ts'
 import { DIST, ensureBuilt, findChrome, installMock, launch } from './helpers.mjs'
 import { rerun, settled, viewDrawn } from './trackedPages.mjs'
@@ -19,17 +19,21 @@ const ARCHIVE = 'https://archiveofourown.org'
  * Violence" too, so that tag splits in two; "Fluff" for "Fluffy"; "Marvel"
  * for two fandoms.
  */
+const consolidate = (prime, synonyms) => ({ action: 'consolidate', inputs: synonyms, outputs: [{ name: prime }] })
 const CONSOLIDATION = {
   enabled: true,
   sets: [
-    { prime: 'Blood', synonyms: ['Blood & Violence', 'Gore'] },
-    { prime: 'Violence', synonyms: ['Blood & Violence'] },
-    { prime: 'Fluff', synonyms: ['Fluffy'] },
-    { prime: 'Marvel', synonyms: ['The Avengers', 'Iron Man'] },
+    consolidate('Blood', ['Blood & Violence', 'Gore']),
+    consolidate('Violence', ['Blood & Violence']),
+    consolidate('Fluff', ['Fluffy']),
+    consolidate('Marvel', ['The Avengers', 'Iron Man']),
   ],
 }
 
-const SEED = { 'option.tagConsolidation': CONSOLIDATION }
+/** The hover on a tag a set put in place of the work's `originals`. */
+const originalTagsHover = (name, originals) => tagSetHover({ name, originals })
+
+const SEED = { 'option.tagSets': CONSOLIDATION }
 
 const link = (name, id) => `<a class="tag"${id ? ` id="${id}"` : ''} href="${ARCHIVE}/tags/${encodeURIComponent(name)}/works">${name}</a>`
 
@@ -136,7 +140,7 @@ describe('tag consolidation on AO3\'s pages', { skip }, () => {
 
   test('switching consolidation off puts AO3\'s markup back', async () => {
     await rerun(page, () => page.evaluate(setting =>
-      window.browser.storage.local.set({ 'option.tagConsolidation': { ...setting, enabled: false } }), CONSOLIDATION))
+      window.browser.storage.local.set({ 'option.tagSets': { ...setting, enabled: false } }), CONSOLIDATION))
     assert.deepEqual((await shown('#blurb ul.tags')).map(tag => [tag.name, tag.title]), [
       ['Alice', null],
       ['Blood & Violence', null],
@@ -237,7 +241,7 @@ describe('tag consolidation in a search view', { skip }, () => {
   test('a prime inserted in a view blurb opens the tag menu, as any tag does', async () => {
     const triggers = await page.evaluate(() =>
       [...document.querySelectorAll('.AO3E--search-view--results > li.blurb ul.tags a.tag')]
-        .filter(a => a.closest('.AO3E--consolidated'))
+        .filter(a => a.closest('.AO3E--tag-set-added'))
         .map(a => [a.textContent, a.classList.contains('AO3E--menu-trigger')]))
     assert.deepEqual(triggers, [['Blood', true], ['Blood', true], ['Violence', true]])
   })

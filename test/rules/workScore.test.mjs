@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
-import { consolidateTags, consolidationIndex } from '../../src/common/tagConsolidation.ts'
+import { applyTagSets, tagSetIndex } from '../../src/common/tagSets.ts'
 import { rulePoints, SCORE_MULTIPLIERS, scoreHover, scoreOf } from '../../src/common/workScore.ts'
 
 const defaults = { alwaysShowPriority: 4 }
@@ -53,8 +53,8 @@ describe('scoreOf', () => {
     const rules = ['Gore', 'Blood & Violence', 'Bloody'].map(value => rule(value, { behavior: 'highlight' }))
     const raw = blurb(['Gore', 'Blood & Violence', 'Bloody'])
     assert.equal(scoreOf(rules, raw, defaults), 3)
-    const index = consolidationIndex({ enabled: true, sets: [{ prime: 'Blood', synonyms: ['Gore', 'Blood & Violence', 'Bloody'] }] })
-    const consolidated = { ...raw, tags: consolidateTags(raw.tags, index) }
+    const index = tagSetIndex({ enabled: true, sets: [{ action: 'consolidate', inputs: ['Gore', 'Blood & Violence', 'Bloody'], outputs: [{ name: 'Blood' }] }] })
+    const consolidated = { ...raw, tags: applyTagSets(raw.tags, index) }
     assert.equal(scoreOf(rules, consolidated, defaults), 0)
     assert.equal(scoreOf([...rules, rule('Blood', { behavior: 'highlight' })], consolidated, defaults), 1)
   })

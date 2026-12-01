@@ -27,7 +27,7 @@ const STYLE_PREFIX = '--ao3e-'
  * Nearly everything the units add is marked with {@link ADDON_CLASS}: nodes
  * carry the class itself, classes put on native elements start with it, and so
  * do their `data-ao3e-*` attributes and `--ao3e-*` colours. The exceptions are
- * undone by name — the hover text tag consolidation puts on a prime and the
+ * undone by name — the hover text tag sets put on a tag they add or keep and the
  * wrappers around a fandom heading's hidden commas, HideWorks' wrapper around a hidden work's children and the
  * `hidden` it sets on the `<li>`, Stats' unmarked `<div>` around each `dt`/`dd`
  * pair and the reformatted numbers it stashes the originals of, and the span the

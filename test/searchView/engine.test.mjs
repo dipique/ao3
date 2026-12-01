@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
-import { consolidationIndex } from '../../src/common/tagConsolidation.ts'
+import { tagSetIndex } from '../../src/common/tagSets.ts'
 // Node 25 strips the TS types on import; engine.ts is DOM-free and its only
 // runtime import is the pure textQuery.ts, so it loads without a build or a DOM.
 import {
@@ -11,7 +11,6 @@ import {
   cloneFilterState,
   completionOf,
   computeView,
-  consolidatedTagView,
   DELETED,
   emptyFilterState,
   FACET_KEYS,
@@ -23,6 +22,7 @@ import {
   readerFilter,
   selectCompletion,
   sortWorks,
+  tagSetView,
   tagsOf,
   VIEW_ONLY_KEYS,
   WIP_VALUE,
@@ -649,11 +649,11 @@ describe('the reader’s own filter', () => {
   })
 })
 
-describe('consolidated tags', () => {
-  const index = consolidationIndex({ enabled: true, sets: [{ prime: 'Blood', synonyms: ['Blood & Violence', 'Gore'] }] })
+describe('tags changed by tag sets', () => {
+  const index = tagSetIndex({ enabled: true, sets: [{ action: 'consolidate', inputs: ['Blood & Violence', 'Gore'], outputs: [{ name: 'Blood' }] }] })
   const consolidated = (overrides) => {
     const w = work(overrides)
-    w.tagView = consolidatedTagView(w, index)
+    w.tagView = tagSetView(w, index)
     return w
   }
 
@@ -668,7 +668,7 @@ describe('consolidated tags', () => {
     assert.deepEqual(facetValues(set[0], 'freeforms'), ['Fluff'])
   })
 
-  test('text search reads the consolidated tags', () => {
+  test('text search reads the changed tags', () => {
     const w = consolidated({ freeforms: ['Gore'] })
     const f = emptyFilterState()
     f.text = 'blood'
@@ -680,7 +680,15 @@ describe('consolidated tags', () => {
   test('a work without a tag view reads its own fields, and no index leaves none', () => {
     const w = work({ freeforms: ['Gore'] })
     assert.deepEqual(tagsOf(w).freeforms, ['Gore'])
-    assert.equal(consolidatedTagView(w, null), undefined)
+    assert.equal(tagSetView(w, null), undefined)
+  })
+
+  test('an added tag with its own type lands in that type\'s facet group', () => {
+    const deconstruct = tagSetIndex({ enabled: true, sets: [{ action: 'deconstruct', inputs: ['Harry/Draco'], outputs: [{ name: 'Harry Potter', type: 'C' }] }] })
+    const w = work({ relationships: ['Harry/Draco'], characters: [] })
+    w.tagView = tagSetView(w, deconstruct)
+    assert.deepEqual(facetValues(w, 'relationships'), [])
+    assert.deepEqual(facetValues(w, 'characters'), ['Harry Potter'])
   })
 
   test('text search follows a re-stamped tag view', () => {

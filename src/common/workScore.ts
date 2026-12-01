@@ -39,8 +39,8 @@ export function rulePoints(rule: Rule, defaults: RulePriorityDefaults, multiplie
 
 /**
  * A work's score: the points of every rule matching it, each rule counted once
- * however many of the work's tags it matches. Pass the blurb with its tags
- * consolidated, so a rule on a synonym counts for nothing.
+ * however many of the work's tags it matches. Pass the blurb with the tag sets
+ * applied, so a rule on a tag a set replaces counts for nothing.
  */
 export function scoreOf<T extends Tag>(rules: readonly Rule[], blurb: MatchableBlurb<T>, defaults: RulePriorityDefaults, multipliers: ScoreMultipliers = SCORE_MULTIPLIERS): number {
   const matched = new Set(rulesMatchingBlurb(rules, blurb).flatMap(match => match.rules))

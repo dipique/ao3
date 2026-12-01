@@ -25,7 +25,6 @@ import type { Recovered, RecoverOptions } from './workPageBlurb.tsx'
 import { copyTrustedButForAge, pristineBlurb, readCopyCatchUp, readSnapshot, snapshotSize, takeFromSnapshot, writeSnapshot } from './cache.ts'
 import { allBefore, catchUpDay, mergeCaughtUp, reachesBefore } from './catchUp.ts'
 import { cx, HOST, NATIVE_HIDDEN_CLASS } from './classes.ts'
-import { applyConsolidation } from './consolidation.ts'
 import { collapseWork, decorateBlurb, decorateContainer, makeFacetHider } from './decorate.ts'
 import { isDeletedEntry, keepDeletedWorks } from './deletedWorks.ts'
 import { isFresh } from './freshness.ts'
@@ -38,6 +37,7 @@ import { loadPrefs, savePrefs } from './prefs.ts'
 import { acquireRefresh, requestCancel, watchRefresh } from './refreshClaim.ts'
 import { applyScores } from './scores.ts'
 import { isArchiveBusy, landedBeforeAbort, MAX_SCANNED_PAGES, scrapeListing } from './scrape.ts'
+import { applyTagSetViews } from './tagSets.ts'
 import { createSearchView } from './view.tsx'
 
 /**
@@ -983,7 +983,7 @@ export function undecorated(works: Work[]): Work[] {
  */
 function prepare(source: SearchSource, works: Work[], options: Options, fresh: boolean): FacetValueRef[] {
   source.prepare?.(works, { fresh })
-  applyConsolidation(works, options)
+  applyTagSetViews(works, options)
   applyScores(works, options)
   return applyHidden(works, options, { hidesNothing: source.hidesNothing, log: log.log, timed: recordRuleTiming })
 }

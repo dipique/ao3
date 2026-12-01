@@ -51,7 +51,7 @@ import type { Options } from './options.ts'
  * one takes as an update too. It carries no line ({@link Manifest.p}) on
  * either. At 12 it waits, and every copy at 12 carries an ID.
  */
-export const SYNC_SCHEMA_VERSION = 21
+export const SYNC_SCHEMA_VERSION = 22
 
 /** Hard quota of `chrome.storage.sync` (bytes), shared by Chrome and Firefox. */
 export const QUOTA_BYTES = 102_400
@@ -74,9 +74,10 @@ export const CHUNK_PREFIX = 'o'
  * `impersonateUserRequests` risks the reader's AO3 account, so it is turned on
  * one browser at a time, knowingly, and `bookmarkedSettings` are shortcuts on
  * this browser's options page. `markGridPinned` is how the rating grid behaves
- * in this browser.
+ * in this browser, and `showOriginalTags` is a passing switch for fixing filters
+ * on the page in front of the reader.
  */
-export const LOCAL_ONLY = new Set<keyof Options>(['user', 'verbose', 'savedLists', 'impersonateUserRequests', 'bookmarkedSettings', 'markGridPinned'])
+export const LOCAL_ONLY = new Set<keyof Options>(['user', 'verbose', 'savedLists', 'impersonateUserRequests', 'bookmarkedSettings', 'markGridPinned', 'showOriginalTags'])
 
 export interface Manifest {
   /** schema version */

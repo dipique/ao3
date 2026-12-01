@@ -1,12 +1,12 @@
 import type { Unit } from '#content_script/Unit.js'
 
+import { ApplyTagSets } from './ApplyTagSets.ts'
 import { AutoExcludeHidden } from './AutoExcludeHidden.ts'
 import { CacheWorkPage } from './CacheWorkPage.ts'
 import { CaptureMarkButtons } from './CaptureMarkButtons.ts'
 import { CollapsibleDashboard } from './CollapsibleDashboard.ts'
 import { CompletionToolbar } from './CompletionToolbar.tsx'
 import { CompressSearchUrls } from './CompressSearchUrls.ts'
-import { ConsolidateTags } from './ConsolidateTags.ts'
 import { DefaultSearchLanguage } from './DefaultSearchLanguage.ts'
 import { DefaultSearchCompletion, DefaultSearchCrossovers } from './DefaultSearchRadios.ts'
 import { DefaultSearchWordCount } from './DefaultSearchWordCount.ts'
@@ -52,8 +52,8 @@ export const UNITS = [
   KeepMarkedForLater,
   UpdateWorkBlurb,
   // Before TextReplace, which may rewrite a tag's text, and before every unit
-  // that reads tag links: the primes it inserts are ordinary tag links to them.
-  ConsolidateTags,
+  // that reads tag links: the tags it adds are ordinary tag links to them.
+  ApplyTagSets,
   TextReplace,
   // After TextReplace, whose spans are what its underlines and click-to-edit hang on.
   TextReplaceTools,

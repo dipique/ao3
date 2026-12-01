@@ -28,7 +28,8 @@ export const OPTION_DEFAULTS: Options = {
   hideCrossovers: { enabled: true, maxFandoms: 7 },
   hideMarkedForLater: false,
   rules: { enabled: false, filters: [], colors: {}, alwaysShowPriority: DEFAULT_ALWAYS_SHOW_PRIORITY },
-  tagConsolidation: { enabled: false, sets: [] },
+  tagSets: { enabled: false, sets: [] },
+  showOriginalTags: false,
   autoExcludeHidden: false,
   autoExcludeMinPriority: MIN_PRIORITY,
   workMarks: {

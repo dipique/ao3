@@ -14,11 +14,12 @@ import type { FloatingToolbar } from '#content_script/floatingToolbar.tsx'
 import type { DetachedSnapshot } from '#content_script/searchView/cache.ts'
 import type { TrackablePage } from '#content_script/tracked/createList.ts'
 
-import { ADDON_CLASS, aliasOf, alreadyTracked, api, cache, defaultTitle, describeList, describeUpdate, fillMeta, filteredKey, formatDay, getArchiveLink, isoDay, normalizeTrackedUrl, options, parseUser, planLetGo, planSaveBack, planStopTracking, planTrack, planTrackSearch, planUndoSaveBack, sameRoot, sameTitle, SAVE_BACK_UNDO_TIMEOUT, savedListAt, savedListsOf, savedListsWrite, sourceLabel, storedListRefs, titleAfterUpdate, titleRefusal, titleTakenBy, toast, toEpochDays, trackedKey, trackedRoot, uniqueTitle, utcToday } from '#common'
+import { ADDON_CLASS, aliasOf, alreadyTracked, api, cache, defaultTitle, describeList, describeUpdate, fillMeta, filteredKey, formatDay, getArchiveLink, isoDay, normalizeTrackedUrl, options, parseUser, planLetGo, planSaveBack, planStopTracking, planTrack, planTrackSearch, planUndoSaveBack, sameRoot, sameTitle, SAVE_BACK_UNDO_TIMEOUT, savedListAt, savedListsOf, savedListsWrite, sourceLabel, storedListRefs, tagSetIndexFor, titleAfterUpdate, titleRefusal, titleTakenBy, toast, toEpochDays, trackedKey, trackedRoot, uniqueTitle, utcToday } from '#common'
 import { getMenusEnabled, setMenusEnabled } from '#content_script/contextTrigger.js'
 import { extensionAlive } from '#content_script/extensionAlive.js'
 import { BUTTON_CLASS, createFloatingToolbar, ICON_CLASS, toolbarButton } from '#content_script/floatingToolbar.tsx'
 import { mutedBlurbSelector } from '#content_script/mutedUsers.ts'
+import { originalTagsButton } from '#content_script/originalTagsPill.tsx'
 import { holdSearchPrompt } from '#content_script/pendingSearch.ts'
 import { detachSnapshot, pruneDetached, restoreSnapshot } from '#content_script/searchView/cache.ts'
 import { NATIVE_HIDDEN_CLASS, VIEW_HIDDEN_CLASS } from '#content_script/searchView/classes.ts'
@@ -159,6 +160,11 @@ let mounted: FloatingToolbar | null = null
  *   {@link file://../contextTrigger.tsx}.)
  * - **Reader mode** — on a work page, toggles the `readerMode` option (font-zoom
  *   + drag-to-width on the work text) without a trip to the options page.
+ * - **Show original tags** — on a page listing works' tags, while tag sets or a
+ *   Hide Tag rule change them, toggles `showOriginalTags`: every work's tags as
+ *   AO3 sent them, and the sidebar rows Hide Tag rules take out. Rules still
+ *   read the changed tags. Shown whenever the option is on, so it can always be
+ *   switched back.
  * - **Text replacement tools** — on a work page with text replacement on,
  *   toggles `textReplacements.tools`: the underlines under replaced text, and
  *   the button that turns a selection into a rule. The same switch the options
@@ -195,6 +201,18 @@ export class FilterToolbar extends Unit {
       || o.muteAuthorToolbar
       || o.rules.enabled
       || o.workMarks.enabled
+  }
+
+  /**
+   * Whether the Show original tags pill applies: the original tags show, or
+   * the page lists works' tags and tag sets or a Hide Tag rule change them.
+   */
+  private get originalTagsAvailable(): boolean {
+    const o = this.options
+    if (o.showOriginalTags)
+      return true
+    const changesTags = tagSetIndexFor(o) !== null || (o.rules.enabled && o.rules.filters.some(rule => rule.behavior === 'hideFilter'))
+    return changesTags && document.querySelector('.blurb, dl.work.meta') !== null
   }
 
   /**
@@ -246,12 +264,14 @@ export class FilterToolbar extends Unit {
     if (trackable && tracking)
       void this.learnMeta(trackable)
 
-    document.body.append(this.buildToolbar(peek, showMenus, showReader, showReplace, trackable))
-    this.logger.debug(`Filter toolbar added (peek: ${!!peek}, muted authors: ${!!muted}, menus toggle: ${showMenus}, reader: ${showReader}, replace tools: ${showReplace}, trackable: ${trackable?.normalized.kind ?? 'no'}).`)
+    const showOriginal = this.originalTagsAvailable
+
+    document.body.append(this.buildToolbar(peek, showMenus, showReader, showReplace, trackable, showOriginal))
+    this.logger.debug(`Filter toolbar added (peek: ${!!peek}, muted authors: ${!!muted}, menus toggle: ${showMenus}, reader: ${showReader}, replace tools: ${showReplace}, original tags: ${showOriginal}, trackable: ${trackable?.normalized.kind ?? 'no'}).`)
   }
 
   /** `peekWith` is null for no peek pill, else what it needs: the selector for works by muted authors, if the page has any. */
-  buildToolbar(peekWith: { muted: string | null } | null, showMenus: boolean, showReader: boolean, showReplace: boolean, trackable: TrackablePage | null): HTMLElement {
+  buildToolbar(peekWith: { muted: string | null } | null, showMenus: boolean, showReader: boolean, showReplace: boolean, trackable: TrackablePage | null, showOriginal: boolean): HTMLElement {
     mounted?.detach()
     const toolbar = createFloatingToolbar({ onOpenChange: holdSearchPrompt })
     mounted = toolbar
@@ -267,6 +287,8 @@ export class FilterToolbar extends Unit {
         this.redrawTrack(trackable, panel)
       }
     }
+    if (showOriginal)
+      panel.append(this.buildOriginalTagsButton())
     if (showReplace)
       panel.append(this.buildReplaceToolsButton())
     if (showReader)
@@ -419,6 +441,16 @@ export class FilterToolbar extends Unit {
     sync()
 
     return button
+  }
+
+  buildOriginalTagsButton(): HTMLElement {
+    // Optimistic, as with the reader pill: the write re-runs every unit, which
+    // redraws the tags and rebuilds this toolbar from the saved value.
+    return originalTagsButton(this.options.showOriginalTags, (showOriginalTags) => {
+      if (!extensionAlive())
+        return false
+      void options.set({ showOriginalTags })
+    })
   }
 
   buildReplaceToolsButton(): HTMLElement {

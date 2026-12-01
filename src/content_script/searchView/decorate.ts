@@ -4,8 +4,8 @@ import type { Unit } from '#content_script/Unit.js'
 import { ruleMatchesTag } from '#common'
 import { pruneDetachedTriggers } from '#content_script/contextTrigger.js'
 import { FACET_TAG_TYPES } from '#content_script/filterTarget.js'
+import { ApplyTagSets, undoTagSets } from '#content_script/units/ApplyTagSets.ts'
 import { CompletionToolbar } from '#content_script/units/CompletionToolbar.tsx'
-import { ConsolidateTags } from '#content_script/units/ConsolidateTags.ts'
 import { FandomToolbar } from '#content_script/units/FandomToolbar.tsx'
 import { FilterSeriesToolbar, FilterWorkToolbar } from '#content_script/units/FilterEntityToolbars.tsx'
 import { HideAuthorToolbar } from '#content_script/units/HideAuthorToolbar.tsx'
@@ -26,8 +26,8 @@ import type { FacetKey } from './engine.ts'
  * alone. Safe to run lazily, one at a time, as pages are shown. HideWorks
  * collapses the works the reader's rules collapse (first, as on a native
  * listing, so the rest decorate what it leaves — the works a rule *hides* never
- * reach a page at all; see {@link file://./hidden.ts}), after ConsolidateTags
- * has put each synonym's prime in its place; Stats adds the kudos/hits
+ * reach a page at all; see {@link file://./hidden.ts}), after ApplyTagSets
+ * has applied the tag sets to its tags; Stats adds the kudos/hits
  * ratio, reading time and thousands separators; the highlight units colour
  * favourite tags/authors/works/series, and HideFilters takes the muted ones out
  * of each blurb's tag list.
@@ -36,7 +36,7 @@ import type { FacetKey } from './engine.ts'
  * `decorated` set), which is what keeps HideWorks — the one unit here that
  * rewrites a blurb rather than adding to it — from wrapping the same work twice.
  */
-const BLURB_UNITS = [ConsolidateTags, HideWorks, Stats, HighlightTags, HideFilters, HighlightAuthors, HighlightWorks, HighlightSeries] as typeof Unit[]
+const BLURB_UNITS = [ApplyTagSets, HideWorks, Stats, HighlightTags, HideFilters, HighlightAuthors, HighlightWorks, HighlightSeries] as typeof Unit[]
 
 /**
  * Context-menu toolbars — units that keep a shared registry of every decorated
@@ -90,12 +90,14 @@ export function decorateWorkTitle(root: HTMLElement, options: Options): void {
 }
 
 /**
- * Show a work's own page, drawn away from AO3, with the reader's tag
- * consolidation applied to its tag list, as AO3's work pages are. Run again
- * over the same page, it starts from the tags AO3 drew.
+ * Show a work's own page, drawn away from AO3, with the reader's tag sets
+ * applied to its tag list, as AO3's work pages are. Run again over the same
+ * page, it starts from the tags AO3 drew, which is all it shows while the sets
+ * are off or the reader shows the original tags.
  */
 export function decorateWorkTags(root: HTMLElement, options: Options): void {
-  runUnit(ConsolidateTags, options, root)
+  undoTagSets(root)
+  runUnit(ApplyTagSets, options, root)
 }
 
 /**

@@ -1,6 +1,6 @@
 import type { BlurbMeta, cache, Language, Rule, RuleColors, RuleTarget, StoredList, TagType as TagTypeT } from '#common'
 
-import { BLURB_INDEX_KEY, blurbDataKey, blurbKey, createDefaultMarks, DEFAULT_RULE_COLORS, filterFromInvert, isTagTarget, LEGACY_SNAPSHOTS_KEY, legacyMarkIcon, MARKS_VERSION, migratedBlurbMeta, normalizeMarkOrder, packIds, planLanguageHideRetirement, planLegacyMigration, RULE_TARGETS, TagType, unpackIds } from '#common'
+import { BLURB_INDEX_KEY, blurbDataKey, blurbKey, createDefaultMarks, DEFAULT_RULE_COLORS, filterFromInvert, isTagTarget, LEGACY_SNAPSHOTS_KEY, legacyMarkIcon, MARKS_VERSION, migratedBlurbMeta, normalizeMarkOrder, packIds, planLanguageHideRetirement, planLegacyMigration, planTagSetMigration, RULE_TARGETS, TagType, unpackIds } from '#common'
 
 import { reconcileSavedLists, refileListings, splitDateFilters } from './savedLists.ts'
 import { migrateReadRecords } from './trackedRecords.ts'
@@ -175,6 +175,7 @@ export async function migrate() {
   await splitDateFilters()
   // After the saved lists are in step, so the copies the records move onto are the ones kept.
   await migrateReadRecords()
+  await migrateTagSets()
 }
 
 /**
@@ -347,6 +348,23 @@ async function retireLanguageHiding(): Promise<void> {
   if (plan.searchLanguage)
     await browser.storage.local.set({ 'option.searchLanguage': plan.searchLanguage })
   await browser.storage.local.remove('option.hideLanguages')
+}
+
+/**
+ * Tag consolidation became tag sets, where each set has an action: every stored
+ * set becomes a Consolidate set. See `planTagSetMigration`.
+ */
+async function migrateTagSets(): Promise<void> {
+  const stored = await browser.storage.local.get(['option.tagConsolidation', 'option.tagSets'])
+  const plan = planTagSetMigration({
+    tagConsolidation: stored['option.tagConsolidation'],
+    tagSets: stored['option.tagSets'],
+  })
+  if (!plan)
+    return
+  if (plan.tagSets)
+    await browser.storage.local.set({ 'option.tagSets': plan.tagSets })
+  await browser.storage.local.remove('option.tagConsolidation')
 }
 
 /**

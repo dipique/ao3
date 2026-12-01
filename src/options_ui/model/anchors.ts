@@ -55,6 +55,7 @@ export const ANCHOR_ALIASES: Readonly<Record<string, string>> = {
   'customize-search-results-crossovers': 'hide-crossovers',
   'customize-search-results-collapse-or-hide': 'hide-reason',
   'customize-search-results-show-what-matched': 'hide-show-matched-values',
+  'tag-consolidation': 'tag-sets',
   'instant-search-views-search-your-marked-for-later-list': 'search-marked-for-later',
   'instant-search-views-reload-your-own-lists': 'search-profile-lists-refresh-hours',
   'instant-search-views-reload-listings': 'search-listings-refresh-hours',

@@ -12,17 +12,18 @@ import type { SearchViewPrefs } from '#content_script/searchView/prefs.js'
 import type { SearchView, SearchViewConfig, ViewState } from '#content_script/searchView/view.js'
 import type { SiteData, SiteManifestWork } from '#content_script/siteExport/payload.js'
 
-import { ADDON_CLASS, entityIdFromURL, getArchiveLink, options, timeAgo } from '#common'
+import { ADDON_CLASS, entityIdFromURL, getArchiveLink, options, tagSetIndexFor, timeAgo } from '#common'
 import { openMenuOf, pruneDetachedTriggers, setMenusEnabled } from '#content_script/contextTrigger.js'
 import { createFloatingToolbar, toolbarButton } from '#content_script/floatingToolbar.tsx'
+import { originalTagsButton } from '#content_script/originalTagsPill.tsx'
 import { attachReaderSizing } from '#content_script/readerSizing.ts'
 import { worksFromHtml } from '#content_script/searchView/cache.js'
-import { applyConsolidation } from '#content_script/searchView/consolidation.js'
 import { decorateBlurb, decorateContainer, decorateWorkTags, decorateWorkTitle, makeFacetHider } from '#content_script/searchView/decorate.js'
 import { applyHidden } from '#content_script/searchView/hidden.js'
 import { loadPrefs, savePrefs } from '#content_script/searchView/prefs.js'
 import { applyScores } from '#content_script/searchView/scores.js'
 import { applyStatus } from '#content_script/searchView/status.js'
+import { applyTagSetViews } from '#content_script/searchView/tagSets.js'
 import { createWorkTextSearcher } from '#content_script/searchView/textSearch.js'
 import { createSearchView } from '#content_script/searchView/view.js'
 import { decompressEntry } from '#content_script/siteExport/compress.js'
@@ -179,6 +180,11 @@ export async function startSite(ctx: SiteContext): Promise<void> {
   let reading: OpenWork | null = null
   /** The open work's floating controls, rebuilt with it and gone with it. */
   let toolbar: FloatingToolbar | null = null
+  /**
+   * Whether the open work shows its tags as AO3 sent them. The copy can't
+   * write the extension's options, so this lasts as long as the page.
+   */
+  let showOriginalTags = false
   /** The list on the page, once it has been shown. */
   let view: SearchView | null = null
   /**
@@ -298,7 +304,7 @@ export async function startSite(ctx: SiteContext): Promise<void> {
         work.deleted = { at: deletedAt }
     }
     applyStatus(works, current, textIds)
-    applyConsolidation(works, current)
+    applyTagSetViews(works, current)
     applyScores(works, current)
     const autoExcludes = applyHidden(works, current, { hidesNothing })
     for (const work of works)
@@ -429,7 +435,7 @@ export async function startSite(ctx: SiteContext): Promise<void> {
     reading.detachSizing = opts.readerMode && workskin ? attachReaderSizing(workskin).detach : null
     if (reading.detachSizing)
       body.dataset.ao3eSized = ''
-    decorateWorkTags(body, opts)
+    decorateWorkTags(body, { ...opts, showOriginalTags })
     decorateWorkTitle(body, opts)
     const comments = body.querySelector<HTMLElement>(`.${COMMENTS_CLASS}`)
     if (comments)
@@ -439,8 +445,9 @@ export async function startSite(ctx: SiteContext): Promise<void> {
 
   /**
    * The open work's floating controls, in the corner AO3's pages keep theirs:
-   * back to the top, down to the comments when the copy has any, and the menu of
-   * marks the title opens, for a reader who never thought to right-click it.
+   * back to the top, down to the comments when the copy has any, the work's
+   * tags as AO3 sent them while tag sets change them, and the menu of marks the
+   * title opens, for a reader who never thought to right-click it.
    */
   function mountToolbar(body: HTMLElement, comments: HTMLElement | null): void {
     removeToolbar()
@@ -455,6 +462,11 @@ export async function startSite(ctx: SiteContext): Promise<void> {
     pill(toolbarButton(<MdiArrowCollapseUp />, 'Jump to top', 'Go back to the top of the work', 'jump-top'), () => window.scrollTo(0, 0))
     if (comments)
       pill(toolbarButton(<MdiCommentMultipleOutline />, 'Jump to Comments', 'Go to the comments saved under the work', JUMP_COMMENTS), () => jumpTo(comments))
+    if (showOriginalTags || tagSetIndexFor(opts) !== null) {
+      pill(originalTagsButton(showOriginalTags, (showOriginal) => {
+        showOriginalTags = showOriginal
+      }), () => decorateWorkTags(body, { ...opts, showOriginalTags }))
+    }
     if (opts.workMarks.enabled) {
       const marks = toolbarButton(<MdiBookmarkCheckOutline />, 'Update marks', 'Open the work\'s menu of marks, as right-clicking its title does', 'update-marks')
       pill(marks, () => {

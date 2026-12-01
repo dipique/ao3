@@ -1646,7 +1646,7 @@ export function createSearchView(initialWorks: Work[], handlers: SearchViewHandl
     // keep one registry for the whole list and start it afresh each run, and
     // they take up the indicators an earlier run left rather than adding more.
     // After the blurbs are decorated, as on AO3's own pages, so the toolbars
-    // find the tag links decoration adds, such as a synonym's prime.
+    // find the tag links decoration adds, such as a tag a tag set added.
     if (added)
       config.decorateContainer?.(resultsOl)
     syncSnippets(page)

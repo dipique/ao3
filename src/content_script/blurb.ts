@@ -5,7 +5,7 @@ import { getTagFromElement } from '#content_script/utils.js'
 
 /**
  * The tag links under `el` matching `selector` that AO3 drew, leaving out any
- * the extension inserted (a prime standing in for its synonyms).
+ * the extension inserted (a tag a tag set added).
  */
 function archiveTagLinks(el: Element, selector: string): Element[] {
   return Array.from(el.querySelectorAll(selector)).filter(link => !link.closest(`.${ADDON_CLASS}`))
@@ -226,7 +226,7 @@ export interface Work {
    */
   deletedEntry?: DeletedEntry
   /**
-   * The work's tags after the reader's tag consolidation, by type; read
+   * The work's tags after the reader's tag sets, by type; read
    * through `tagsOf`, which falls back to the work's own fields. Stamped by
    * the host on every load, like {@link Work.statuses}: it depends on the
    * options, and {@link parseWork} never sets it, so what is stored stays as

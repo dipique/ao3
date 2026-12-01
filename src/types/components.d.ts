@@ -62,7 +62,7 @@ declare module 'vue' {
     OptionRowSearchCrossovers: typeof import('./../options_ui/components/option_rows/OptionRowSearchCrossovers.vue')['default']
     OptionRowSearchLanguage: typeof import('./../options_ui/components/option_rows/OptionRowSearchLanguage.vue')['default']
     OptionRowSearchWordCount: typeof import('./../options_ui/components/option_rows/OptionRowSearchWordCount.vue')['default']
-    OptionRowTagConsolidation: typeof import('./../options_ui/components/option_rows/OptionRowTagConsolidation.vue')['default']
+    OptionRowTagSets: typeof import('./../options_ui/components/option_rows/OptionRowTagSets.vue')['default']
     OptionRowTextReplacements: typeof import('./../options_ui/components/option_rows/OptionRowTextReplacements.vue')['default']
     OptionRowTrackedLists: typeof import('./../options_ui/components/option_rows/OptionRowTrackedLists.vue')['default']
     OptionRowWordCountRanges: typeof import('./../options_ui/components/option_rows/OptionRowWordCountRanges.vue')['default']

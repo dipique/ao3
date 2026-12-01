@@ -1,6 +1,6 @@
-import type { ConsolidationIndex, Tag } from '#common'
+import type { Tag, TagSetIndex } from '#common'
 
-import { consolidateTags, consolidationIndexFor, excludesFromSearch, tagNameKey, TagType } from '#common'
+import { applyTagSets, excludesFromSearch, tagNameKey, tagSetIndexFor, TagType } from '#common'
 import { getBlurb } from '#content_script/blurb.js'
 import { hasFilterSidebar, loadFandomIdLookup, resolveFandomIdSync } from '#content_script/filterSidebar.js'
 import { nativeTargetForTag, withArchiveNames } from '#content_script/filterTarget.js'
@@ -59,8 +59,9 @@ const handled = new Set<string>()
  *   because the reader overruled the hide, and an archive-side exclusion would
  *   quietly take it back.
  * - A value the reader is filtering *for* is never excluded.
- * - A prime tag of the reader's tag consolidation is excluded together with
- *   every synonym of it, since AO3 knows nothing of the sets. It counts as
+ * - A tag one of the reader's tag sets adds is excluded together with the
+ *   inputs that alone add it (when the set's action sends them along; see
+ *   `archiveNamesFor`), since AO3 knows nothing of the sets. It counts as
  *   carried by a work left on screen when that work carries any of them.
  * - The sidebar has to be able to say it — see {@link canExclude}.
  *
@@ -95,9 +96,9 @@ export class AutoExcludeHidden extends Unit {
     const hidden: Candidate[][] = []
     /** Values carried by a work still on the page — off limits; see the class doc. */
     const kept = new Set<string>()
-    const consolidation = consolidationIndexFor(this.options)
-    /** The primes a work still on the page carries, whatever type each took there. */
-    const keptPrimes = new Set<string>()
+    const tagSets = tagSetIndexFor(this.options)
+    /** The tags sent to AO3 with their inputs that a work still on the page carries, whatever type each took there. */
+    const keptProduced = new Set<string>()
 
     for (const el of this.root.querySelectorAll('.blurb')) {
       // A blurb inside a search view answers to that view's filter, which the
@@ -108,10 +109,10 @@ export class AutoExcludeHidden extends Unit {
       const blurb = getBlurb(el)
       const { mode, excludes } = hideVerdict(blurb, this.options)
       if (mode !== 'hide') {
-        for (const tag of consolidateTags(blurb.tags, consolidation)) {
+        for (const tag of applyTagSets(blurb.tags, tagSets)) {
           kept.add(valueKey(tag))
-          if (consolidation?.primes.has(tagNameKey(tag.name)))
-            keptPrimes.add(tagNameKey(tag.name))
+          if (tagSets?.producersOf.has(tagNameKey(tag.name)))
+            keptProduced.add(tagNameKey(tag.name))
         }
         continue
       }
@@ -133,16 +134,16 @@ export class AutoExcludeHidden extends Unit {
 
     let applied = 0
     for (const candidates of hidden) {
-      const open = candidates.filter(({ key, target, excludable }) => excludable && !kept.has(key) && !keptPrimes.has(tagNameKey(target.name)))
+      const open = candidates.filter(({ key, target, excludable }) => excludable && !kept.has(key) && !keptProduced.has(tagNameKey(target.name)))
       // Already on its way out: one of its values is excluded — by an earlier
       // work on this page, or by the reader — or was weighed on an earlier run.
-      if (open.some(({ key }) => handled.has(key)) || candidates.some(c => isExcluded(c, consolidation)))
+      if (open.some(({ key }) => handled.has(key)) || candidates.some(c => isExcluded(c, tagSets)))
         continue
 
       for (const { key, target } of open) {
         // Straight to the native sidebar: the blurbs that answer to a search view
         // were skipped above, so there is no bridge left to prefer over it.
-        const filter = withArchiveNames(nativeTargetForTag(target, target.href), target.name, consolidation)
+        const filter = withArchiveNames(nativeTargetForTag(target, target.href), target.name, tagSets)
         if (!filter || !canExclude(target, filter.hasControl('exclude', target.name)))
           continue
         // Deliberately filtered *for* — the reader has spoken; try the next value.
@@ -178,8 +179,8 @@ interface Candidate {
 }
 
 /** Whether the sidebar already excludes this value. */
-function isExcluded({ target }: Candidate, consolidation: ConsolidationIndex | null): boolean {
-  return withArchiveNames(nativeTargetForTag(target, target.href), target.name, consolidation)?.isSelected('exclude', target.name) ?? false
+function isExcluded({ target }: Candidate, tagSets: TagSetIndex | null): boolean {
+  return withArchiveNames(nativeTargetForTag(target, target.href), target.name, tagSets)?.isSelected('exclude', target.name) ?? false
 }
 
 /**

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { Rule } from '#common'
 
-import { consolidationIndex, matchesById, ruleHighlightColor, ruleTargetLabel, synonymPrimesOf, synonymRuleNote } from '#common'
+import { alwaysReplacedBy, matchesById, replacedRuleNote, ruleHighlightColor, ruleTargetLabel, tagSetIndex } from '#common'
 
 import type { KeySort, RuleSortKey } from '../../model/listView.ts'
 
@@ -9,13 +9,13 @@ import { heldOrderStale, holdWithout, RULE_SORTS, rulePriorityCell, shownRules, 
 
 const { filters, colors } = useOption('rules')
 const defaults = useRulePriorityDefaults()
-const consolidation = useOption('tagConsolidation')
-const synonyms = computed(() => consolidationIndex({ enabled: consolidation.enabled.value, sets: consolidation.sets.value }))
+const tagSets = useOption('tagSets')
+const tagSetLookup = computed(() => tagSetIndex({ enabled: tagSets.enabled.value, sets: tagSets.sets.value }))
 
-/** The note on a rule that targets a synonym, and so does nothing; null for any other rule. */
-function synonymNote(rule: Rule): string | null {
-  const primes = synonymPrimesOf(rule, synonyms.value)
-  return primes.length ? synonymRuleNote(primes) : null
+/** The note on a rule whose tag a tag set always replaces, and so does nothing; null for any other rule. */
+function replacedNote(rule: Rule): string | null {
+  const outputs = alwaysReplacedBy(rule, tagSetLookup.value)
+  return outputs.length ? replacedRuleNote(outputs) : null
 }
 
 const context = OptionRowRulesContext.inject()
@@ -184,7 +184,7 @@ function add(event: MouseEvent) {
           </Tooltip>
         </span>
         <template #meta>
-          <span v-if="synonymNote(rule)" class="text-destructive" :title="synonymNote(rule)!" data-synonym-note>{{ synonymNote(rule) }}</span>
+          <span v-if="replacedNote(rule)" class="text-destructive" :title="replacedNote(rule)!" data-replaced-note>{{ replacedNote(rule) }}</span>
           <template v-else>
             {{ ruleTargetLabel(rule.target) }}
           </template>

@@ -3,7 +3,7 @@ import type { ComponentInstance, GlobalComponents } from 'vue'
 
 import type { Rule, RuleTarget } from '#common'
 
-import { consolidationIndex, HIGHLIGHT_PRESETS, isTagTarget, MAX_PRIORITY, MIN_PRIORITY, RULE_TARGETS, ruleTargetColor, ruleTargetLabel, synonymPrimesOf, synonymRuleNote } from '#common'
+import { alwaysReplacedBy, HIGHLIGHT_PRESETS, isTagTarget, MAX_PRIORITY, MIN_PRIORITY, replacedRuleNote, RULE_TARGETS, ruleTargetColor, ruleTargetLabel, tagSetIndex } from '#common'
 
 import type { RuleAction, Swatch } from '../../model/ruleEditor.ts'
 
@@ -64,12 +64,12 @@ const ACTION_ICONS: Record<RuleAction, string> = {
 }
 
 const field = computed(() => valueField(draft.value.target, draft.value.matcher, draft.value.value))
-const consolidation = useOption('tagConsolidation')
-/** Said under the value while it is a synonym: an exact rule on one has no effect. */
-const synonymNote = computed(() => {
-  const index = consolidationIndex({ enabled: consolidation.enabled.value, sets: consolidation.sets.value })
-  const primes = synonymPrimesOf({ target: draft.value.target, matcher: draft.value.matcher, value: draft.value.value }, index)
-  return primes.length ? synonymRuleNote(primes) : null
+const tagSets = useOption('tagSets')
+/** Said under the value while a tag set always replaces it: an exact rule on it has no effect. */
+const replacedNote = computed(() => {
+  const index = tagSetIndex({ enabled: tagSets.enabled.value, sets: tagSets.sets.value })
+  const outputs = alwaysReplacedBy({ target: draft.value.target, matcher: draft.value.matcher, value: draft.value.value }, index)
+  return outputs.length ? replacedRuleNote(outputs) : null
 })
 const tester = toRef(check, 'tester')
 const save = computed(() => saveButton(draft.value, check.run))
@@ -187,7 +187,7 @@ async function commit() {
           </template>
           <template #help>
             {{ save.reason ?? field.help }}
-            <span v-if="synonymNote" class="synonym-note" data-synonym-note>{{ synonymNote }}</span>
+            <span v-if="replacedNote" class="replaced-note" data-replaced-note>{{ replacedNote }}</span>
           </template>
         </DialogField>
 
@@ -470,7 +470,7 @@ async function commit() {
   font-size: 12.5px;
 }
 
-.synonym-note {
+.replaced-note {
   display: block;
   color: rgb(var(--color-destructive));
 }
