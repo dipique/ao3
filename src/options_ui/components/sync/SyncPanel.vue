@@ -1,11 +1,14 @@
 <script setup lang="ts">
+import type { UsagePart } from '../../../common/syncCodec.ts'
 import type { Severity } from '../../model/severity.ts'
 import type { SyncAnswer, SyncCallout, SyncState } from '../../model/syncStatus.ts'
 
 /**
  * The sync switch's row, heading a panel that reports on it: a chip naming the
  * state, when sync last succeeded, a callout for each thing wrong, and how full
- * the synced storage is. While sync is off with nothing to say, the panel is
+ * the synced storage is: in the colour of how full while what takes the room is
+ * unknown, and otherwise split between the parts that take it, each named under
+ * the bar with its size. While sync is off with nothing to say, the panel is
  * the row alone. What it says is {@link file://../../model/syncStatus.ts}.
  *
  * A held update's callout is a question: what the update would remove, and
@@ -44,6 +47,14 @@ const FILLS = {
   warning: 'bg-warning',
   destructive: 'bg-destructive',
 } as const
+
+/** Each part of the synced copy in a hue of its own; the rest in a neutral, as no part in particular. */
+const PART_FILLS = {
+  trackedLists: 'bg-series-1',
+  rules: 'bg-series-2',
+  workMarks: 'bg-series-3',
+  other: 'bg-muted-fg',
+} as const satisfies Record<UsagePart, string>
 
 /** An error stands until the next sync, so it isn't announced as it appears; the rest are. */
 function role(callout: SyncCallout): 'alert' | undefined {
@@ -145,12 +156,30 @@ function choose(answer: SyncAnswer): void {
           class="sync-usage__bar"
           h-2 overflow-hidden rounded-full bg-input
         >
-          <div data-sync-usage-bar :class="FILLS[status.usage.level]" h-full rounded-full transition-all :style="{ width: `${status.usage.pct}%` }" />
+          <div v-if="status.usage.parts" class="sync-usage__parts">
+            <div
+              v-for="part in status.usage.parts"
+              :key="part.part"
+              :data-sync-usage-part="part.part"
+              :class="PART_FILLS[part.part]"
+              :title="`${part.label}: ${part.kb}`"
+              h-full shrink-0 rounded-full transition-all
+              :style="{ width: `${part.width}%` }"
+            />
+          </div>
+          <div v-else data-sync-usage-bar :class="FILLS[status.usage.level]" h-full rounded-full transition-all :style="{ width: `${status.usage.pct}%` }" />
         </div>
         <span inline-flex items-center gap-1.5 whitespace-nowrap tabular-nums>
           <SeverityGlyph v-if="status.usage.level !== 'success'" :severity="status.usage.level" text-sm />
           {{ status.usage.usedKb }} of {{ status.usage.maxKb }} · {{ status.usage.pct }}%
         </span>
+        <ul v-if="status.usage.parts" data-sync-usage-legend class="sync-usage__legend">
+          <li v-for="part in status.usage.parts" :key="part.part" :data-sync-usage-part="part.part">
+            <span data-swatch :class="PART_FILLS[part.part]" class="sync-usage__swatch" />
+            {{ part.label }}
+            <span text-muted-fg tabular-nums>{{ part.kb }}</span>
+          </li>
+        </ul>
         <p v-if="status.usage.advice" data-sync-advice class="sync-usage__advice">
           <SeverityGlyph :severity="status.usage.level" mt-px shrink-0 text-sm />
           <span>{{ status.usage.advice }}</span>
@@ -317,8 +346,8 @@ function choose(answer: SyncAnswer): void {
 
 /*
   The bar between its label and its figure; below 768 px the label and figure
-  share a line, and the bar goes under them. The advice is about the bar, so it
-  sits under it.
+  share a line, and the bar goes under them. Its parts are pills a 2 px gap
+  apart. The legend and the advice are about the bar, so they sit under it.
 */
 .sync-usage {
   display: grid;
@@ -330,6 +359,34 @@ function choose(answer: SyncAnswer): void {
 .sync-usage__bar {
   grid-row: 2;
   grid-column: 1 / -1;
+}
+.sync-usage__parts {
+  display: flex;
+  gap: 2px;
+  height: 100%;
+}
+.sync-usage__legend {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+  gap: 4px 14px;
+  margin: 0;
+  padding: 0;
+  font-size: 11.5px;
+  line-height: 16px;
+  list-style: none;
+}
+.sync-usage__legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.sync-usage__swatch {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
 }
 .sync-usage__advice {
   display: flex;
@@ -348,6 +405,7 @@ function choose(answer: SyncAnswer): void {
     grid-row: auto;
     grid-column: auto;
   }
+  .sync-usage__legend,
   .sync-usage__advice {
     grid-column: 2 / -1;
     margin-top: -6px;

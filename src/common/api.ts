@@ -1,5 +1,6 @@
 import type { Tag } from './data.ts'
 import type { RuleTiming } from './ruleTiming.ts'
+import type { UsagePart } from './syncCodec.ts'
 import type { AnswerRefusal } from './syncConsistency.ts'
 import type { toast } from './toast/toast.tsx'
 
@@ -120,6 +121,8 @@ export interface SyncUsage {
   used: number
   quota: number
   overheadBytes: number
+  /** How the bytes past the overhead split between the synced copy's parts; absent while it can't be read whole. */
+  parts?: Record<UsagePart, number>
 }
 
 /**

@@ -358,6 +358,43 @@ export async function decode(items: Record<string, unknown>, version = SYNC_SCHE
   }
 }
 
+/**
+ * The synced options a usage report gives a part of its own, largest first in
+ * a typical copy; the rest share one part, `other`. Text replacements and
+ * every plain setting together come to a few percent of a heavy reader's copy.
+ */
+export const USAGE_PARTS = ['trackedLists', 'rules', 'workMarks'] as const satisfies readonly (keyof Options)[]
+
+export type UsagePart = typeof USAGE_PARTS[number] | 'other'
+
+/**
+ * How `bytes` of synced storage split between the parts of `payload`, a
+ * decoded copy. The copy is compressed whole, so no part has a size of its own
+ * in storage: each takes the share of `bytes` that it takes of the parts
+ * compressed one by one. The parts add up to `bytes`, and a part the copy
+ * leaves out is 0.
+ */
+export async function splitUsage(payload: Partial<Options>, bytes: number): Promise<Record<UsagePart, number>> {
+  const named = new Set<string>(USAGE_PARTS)
+  const rest = Object.fromEntries(Object.entries(payload).filter(([key]) => !named.has(key)))
+  const weights = await Promise.all(USAGE_PARTS.map(part => part in payload ? compressedSize({ [part]: payload[part] }) : 0))
+  const restWeight = Object.keys(rest).length ? await compressedSize(rest) : 0
+  const total = weights.reduce((sum, weight) => sum + weight, restWeight)
+
+  const split = {} as Record<UsagePart, number>
+  let left = bytes
+  USAGE_PARTS.forEach((part, i) => {
+    split[part] = total ? Math.floor(bytes * weights[i]! / total) : 0
+    left -= split[part]
+  })
+  split.other = left
+  return split
+}
+
+async function compressedSize(value: unknown): Promise<number> {
+  return (await deflateRaw(new TextEncoder().encode(canonicalStringify(value)))).length
+}
+
 /** Compare chunk maps (manifest excluded): which `o*` items to write, which orphans to remove. */
 export function diffChunks(
   prev: Record<string, string>,

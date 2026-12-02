@@ -13,8 +13,10 @@ import {
   hash,
   MANIFEST_KEY,
   pruneToSynced,
+  splitUsage,
   SYNC_SCHEMA_VERSION,
   syncedKeys,
+  USAGE_PARTS,
 } from '../../src/common/syncCodec.ts'
 
 const defaults = {
@@ -253,5 +255,43 @@ describe('diffChunks', () => {
       diffChunks({ o0: 'a' }, { o0: 'a', o1: 'b' }),
       { toSet: { o1: 'b' }, toRemove: [] },
     )
+  })
+})
+
+describe('splitUsage', () => {
+  const rules = { enabled: true, colors: {}, filters: Array.from({ length: 300 }, (_, i) => ({ target: 'freeform', value: `Tag ${i}`, matcher: 'exact' })) }
+  const trackedLists = { lists: Array.from({ length: 40 }, (_, i) => ({ id: `l${i}`, url: `/works/search?q=${i}` })) }
+  const sum = split => Object.values(split).reduce((a, b) => a + b, 0)
+
+  test('names a part for each of the options shown on their own, and one for the rest', async () => {
+    const split = await splitUsage({ rules, wordsPerMinute: 300 }, 4000)
+    assert.deepEqual(Object.keys(split), [...USAGE_PARTS, 'other'])
+  })
+
+  test('splits exactly the bytes it is given', async () => {
+    for (const bytes of [0, 1, 999, 41_337]) {
+      const split = await splitUsage({ rules, trackedLists, wordsPerMinute: 300, theme: { chosen: 'dark' } }, bytes)
+      assert.equal(sum(split), bytes, `${bytes} bytes`)
+      assert.ok(Object.values(split).every(part => Number.isInteger(part) && part >= 0), JSON.stringify(split))
+    }
+  })
+
+  test('gives an option nothing where the copy leaves it out', async () => {
+    const split = await splitUsage({ rules, wordsPerMinute: 300 }, 4000)
+    assert.equal(split.trackedLists, 0)
+    assert.equal(split.workMarks, 0)
+    assert.ok(split.rules > 0)
+    assert.ok(split.other > 0)
+  })
+
+  test('gives the larger option the larger share', async () => {
+    const split = await splitUsage({ rules, trackedLists, wordsPerMinute: 300 }, 10_000)
+    assert.ok(split.rules > split.trackedLists, JSON.stringify(split))
+    assert.ok(split.trackedLists > split.other, JSON.stringify(split))
+  })
+
+  test('puts everything under the rest when the copy holds only that', async () => {
+    assert.deepEqual(await splitUsage({ wordsPerMinute: 300 }, 500), { trackedLists: 0, rules: 0, workMarks: 0, other: 500 })
+    assert.deepEqual(await splitUsage({}, 500), { trackedLists: 0, rules: 0, workMarks: 0, other: 500 })
   })
 })

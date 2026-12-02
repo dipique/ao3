@@ -1,4 +1,5 @@
 import type { SyncUsage } from '../../common/api.ts'
+import type { UsagePart } from '../../common/syncCodec.ts'
 import type { Inconsistency } from '../../common/syncConsistency.ts'
 import type { SyncPause } from '../../common/syncMeta.ts'
 import type { Severity } from './severity.ts'
@@ -14,7 +15,7 @@ import { SEVERITIES } from './severity.ts'
  * What the sync panel shows, from the engine's state as the options page reads
  * it. The switch heads the panel. Below it, a chip names the state, callouts
  * say what is wrong and what to do about it, and a bar shows how full the
- * synced storage is.
+ * synced storage is, split between what takes the room.
  *
  * States stack: a stale background, an error and a pause can all hold at once.
  * The chip names the most severe, and the callouts follow in severity order.
@@ -76,11 +77,25 @@ export interface SyncCallout {
   decision?: SyncDecision
 }
 
+export interface SyncUsagePartView {
+  part: UsagePart
+  label: string
+  kb: string
+  /** How much of the bar it fills, as a percentage. */
+  width: number
+}
+
 export interface SyncUsageView {
   usedKb: string
   maxKb: string
   pct: number
   level: 'success' | 'warning' | 'destructive'
+  /**
+   * What takes the room, in the order {@link USAGE_PART_LABELS} gives, leaving
+   * out a part that takes none. Absent where the background couldn't read the
+   * synced copy whole.
+   */
+  parts?: SyncUsagePartView[]
   /** Under the bar, once it is nearly full. */
   advice?: string
 }
@@ -109,6 +124,14 @@ export const YOURS = {
   backedUp: 'Yours are backed up.',
   failed: 'Yours aren\'t backed up: the backup couldn\'t be saved.',
 } as const
+
+/** What the usage bar calls each part of the synced copy, in the order it draws them. */
+export const USAGE_PART_LABELS = {
+  trackedLists: 'Tracked lists',
+  rules: 'Rules',
+  workMarks: 'Work marks',
+  other: 'Other settings',
+} as const satisfies Record<UsagePart, string>
 
 /** When sync last succeeded, before it ever has. */
 export const NOT_SYNCED_YET = 'Not synced yet'
@@ -272,8 +295,9 @@ function lastSynced(at: number): string {
 
 /**
  * The bar measures the room left for settings: the format's fixed overhead is
- * taken out of both figures. Its level follows the percentage it shows, so the
- * colour never disagrees with the figure beside it.
+ * taken out of both figures. Its level follows the percentage it shows. Each
+ * part fills its share of the room, and past the room the parts fill the bar
+ * between them.
  */
 function usageView(usage: SyncUsage): SyncUsageView {
   const max = Math.max(1, usage.quota - usage.overheadBytes)
@@ -285,8 +309,15 @@ function usageView(usage: SyncUsage): SyncUsageView {
     pct,
     level: pct >= USAGE_FULL_PCT ? 'destructive' : pct >= USAGE_WARNING_PCT ? 'warning' : 'success',
   }
+  const { parts } = usage
+  if (parts) {
+    const scale = Math.max(max, used)
+    view.parts = (Object.keys(USAGE_PART_LABELS) as UsagePart[])
+      .filter(part => parts[part] > 0)
+      .map(part => ({ part, label: USAGE_PART_LABELS[part], kb: kb(parts[part]), width: (parts[part] / scale) * 100 }))
+  }
   if (pct >= USAGE_FULL_PCT)
-    view.advice = 'You\'re close to the sync storage limit. Reduce large filter lists or text replacements.'
+    view.advice = 'You\'re close to the sync storage limit. Remove tracked lists, rules or work marks you no longer need.'
   return view
 }
 

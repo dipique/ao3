@@ -2,12 +2,12 @@ import { isDeepEqual } from '@antfu/utils'
 
 import type { BackupKind, HeldAnswer, SetSyncResult } from './api.ts'
 import type { Options } from './options.ts'
-import type { Manifest } from './syncCodec.ts'
+import type { Manifest, UsagePart } from './syncCodec.ts'
 import type { CopyFound, Inconsistency } from './syncConsistency.ts'
 import type { Question } from './syncDecide.ts'
 import type { SyncMeta, SyncPause } from './syncMeta.ts'
 
-import { buildLocalUpdate, canonicalStringify, decode, diffChunks, diffOptions, encode, hash, lineOf, MANIFEST_KEY, pruneToSynced, QUOTA_BYTES, SYNC_SCHEMA_VERSION } from './syncCodec.ts'
+import { buildLocalUpdate, canonicalStringify, decode, diffChunks, diffOptions, encode, hash, lineOf, MANIFEST_KEY, pruneToSynced, QUOTA_BYTES, splitUsage, SYNC_SCHEMA_VERSION } from './syncCodec.ts'
 import { answerRefusal, checkCopy, foundOf, nextInconsistency, ownCopyReplaces, recheckIn } from './syncConsistency.ts'
 import { decideFirstPull, decidePull, decidePush, questionGone, refuseUnbacked, uploadId, uploadLine, weighCopy, writerToken } from './syncDecide.ts'
 import { assessPull } from './syncGuard.ts'
@@ -100,7 +100,13 @@ export interface SyncDeps {
   logger?: SyncLogger
 }
 
-export interface SyncUsageReport { used: number, quota: number, overheadBytes: number }
+export interface SyncUsageReport {
+  used: number
+  quota: number
+  overheadBytes: number
+  /** How the bytes past the overhead split between the copy's parts; absent while it can't be read whole. */
+  parts?: Record<UsagePart, number>
+}
 
 export interface SyncStatusReport {
   enabled: boolean
@@ -305,10 +311,15 @@ export function createSyncEngine(deps: SyncDeps) {
       used = await sync.getBytesInUse?.(null) ?? 0
     }
     catch { /* getBytesInUse can throw if sync is unavailable */ }
-    const manifest = await readManifest()
+    const items = await sync.get(null)
+    const manifest = (items[MANIFEST_KEY] as Manifest | undefined) ?? null
     // "Fixed overhead of our format" = the manifest item (key + JSON value + quotes).
     const overheadBytes = manifest ? MANIFEST_KEY.length + JSON.stringify(manifest).length + 2 : 0
-    return { used, quota: QUOTA_BYTES, overheadBytes }
+    const report: SyncUsageReport = { used, quota: QUOTA_BYTES, overheadBytes }
+    const copy = await decode(items, version())
+    if (copy.ok)
+      report.parts = await splitUsage(copy.options, Math.max(0, used - overheadBytes))
+    return report
   }
 
   async function getStatus(): Promise<SyncStatusReport> {
@@ -835,6 +846,6 @@ function pickChunks(items: Record<string, unknown>): Record<string, string> {
 
 function quotaHint(msg: string): string {
   return /quota/i.test(msg)
-    ? 'Settings are too large to sync — reduce filter lists or text replacements.'
+    ? 'Settings are too large to sync — remove tracked lists, rules or work marks you no longer need.'
     : `Sync failed: ${msg}`
 }

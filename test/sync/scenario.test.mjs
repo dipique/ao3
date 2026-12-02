@@ -91,6 +91,38 @@ describe('sync scenarios', () => {
     assert.equal(cloud.manifest().g, before.g, 'the adopting browser pushed nothing')
   })
 
+  describe('how full the synced storage is', () => {
+    test('splits the room the copy takes between its parts', async () => {
+      const { browsers: [laptop] } = await inSync('laptop')
+      const usage = await laptop.engine.getUsage()
+      const parts = Object.values(usage.parts)
+      assert.equal(parts.reduce((a, b) => a + b, 0), usage.used - usage.overheadBytes)
+      assert.ok(parts.every(part => part > 0), JSON.stringify(usage.parts))
+    })
+
+    test('a part the copy doesn\'t hold takes no room', async () => {
+      const cloud = createCloud()
+      const laptop = createDevice(cloud, 'laptop', { options: { rules: rulesFixture(40) } })
+      await laptop.enableSync()
+      await cloud.run()
+      const { parts } = await laptop.engine.getUsage()
+      assert.deepEqual([parts.trackedLists, parts.workMarks], [0, 0])
+      assert.ok(parts.rules > 0)
+    })
+
+    test('says nothing of the parts while the copy can\'t be read whole', async () => {
+      const { cloud, browsers: [laptop, desktop] } = await inSync('laptop', 'desktop')
+      await laptop.edit({ rules: rulesFixture(41) })
+      await laptop.react()
+      laptop.peer.outbox = laptop.peer.outbox.filter(([key]) => key === MANIFEST_KEY)
+      await cloud.run()
+      assert.ok(desktop.meta.inconsistent, 'precondition: the desktop reads a partial copy')
+      const usage = await desktop.engine.getUsage()
+      assert.ok(usage.used > 0)
+      assert.equal(usage.parts, undefined)
+    })
+  })
+
   /**
    * Turning sync on over a synced copy replaces this browser's settings with
    * it, so it backs them up first whatever daily backups say, and asks which
@@ -1542,7 +1574,7 @@ describe('sync scenarios', () => {
     /** A question sends and applies nothing, so an upload that failed, as one over the quota does, has still failed. */
     test('an upload\'s error stays as the copy raises a question', async () => {
       const { cloud, browsers: [laptop, desktop] } = await inSync('laptop', 'desktop')
-      const failed = 'Settings are too large to sync — reduce filter lists or text replacements.'
+      const failed = 'Settings are too large to sync — remove tracked lists, rules or work marks you no longer need.'
       await laptop.setMeta({ lastError: failed })
       await desktop.edit({ rules: rulesFixture(1) })
       await cloud.run()

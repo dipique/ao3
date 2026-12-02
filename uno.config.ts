@@ -51,6 +51,12 @@ export const COLORS = {
     'warning': '#b45309',
     'success': '#15803d',
     'sunken': '#f7f7f7',
+    // Told-apart hues for the parts of one whole, in the order they are drawn:
+    // no status colour among them, and any two tell apart in each theme, with
+    // colour-blindness too, so a part left out brings no pair together that can't.
+    'series-1': '#2a78d6',
+    'series-2': '#eb6834',
+    'series-3': '#1baf7a',
   },
   dark: {
     'default': ['#09090b', '#ffffff'],
@@ -70,6 +76,9 @@ export const COLORS = {
     'warning': '#f59e0b',
     'success': '#4ade80',
     'sunken': '#131316',
+    'series-1': '#3987e5',
+    'series-2': '#d95926',
+    'series-3': '#199e70',
   },
 } as const
 

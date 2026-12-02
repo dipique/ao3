@@ -136,6 +136,40 @@ describe('syncStatusView', () => {
       const noRoom = syncStatusView({ ...ON, usage: { used: OVERHEAD, quota: OVERHEAD, overheadBytes: OVERHEAD } }, V).usage
       assert.equal(noRoom.pct, 0)
     })
+
+    describe('its parts', () => {
+      /** `percent` full, split as `parts` gives in KB: what the background reports with a copy it can read. */
+      const split = (percent, parts) => ({ ...usage(percent), parts: Object.fromEntries(Object.entries(parts).map(([part, kb]) => [part, kb * 1024])) })
+      const partsOf = view => view.usage.parts.map(({ part, kb, width }) => ({ part, kb: Number.parseFloat(kb), width }))
+
+      test('each takes its share of the bar, in a fixed order, and a part that takes no room is left out', () => {
+        const view = syncStatusView({ ...ON, usage: split(51, { workMarks: 8, other: 1, trackedLists: 30, rules: 12 }) }, V)
+        assert.deepEqual(partsOf(view), [
+          { part: 'trackedLists', kb: 30, width: 30 },
+          { part: 'rules', kb: 12, width: 12 },
+          { part: 'workMarks', kb: 8, width: 8 },
+          { part: 'other', kb: 1, width: 1 },
+        ])
+        const sparse = syncStatusView({ ...ON, usage: split(21, { trackedLists: 0, rules: 20, workMarks: 0, other: 1 }) }, V)
+        assert.deepEqual(sparse.usage.parts.map(({ part }) => part), ['rules', 'other'])
+      })
+
+      test('each is named, apart from the others', () => {
+        const { parts } = syncStatusView({ ...ON, usage: split(4, { trackedLists: 1, rules: 1, workMarks: 1, other: 1 }) }, V).usage
+        const labels = parts.map(({ label }) => label)
+        assert.ok(labels.every(Boolean))
+        assert.equal(new Set(labels).size, labels.length)
+      })
+
+      test('past the room, they fill the bar between them', () => {
+        const over = { used: OVERHEAD + 200 * 1024, quota: OVERHEAD + 100 * 1024, overheadBytes: OVERHEAD, parts: { trackedLists: 150 * 1024, rules: 50 * 1024, workMarks: 0, other: 0 } }
+        assert.deepEqual(syncStatusView({ ...ON, usage: over }, V).usage.parts.map(({ width }) => width), [75, 25])
+      })
+
+      test('are left out where the background couldn\'t read the copy whole', () => {
+        assert.equal('parts' in syncStatusView({ ...ON, usage: usage(68) }, V).usage, false)
+      })
+    })
   })
 
   describe('held', () => {

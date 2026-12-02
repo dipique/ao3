@@ -1038,4 +1038,35 @@ describe('options UI — the sync panel', { skip }, () => {
       }
     }
   }, { timeout: 60000 })
+
+  test('the usage bar splits between what takes the room, each part named under it with its size', async () => {
+    const kb = { trackedLists: 30, rules: 12, workMarks: 0, other: 2 }
+    const parts = Object.fromEntries(Object.entries(kb).map(([part, size]) => [part, size * 1024]))
+    const options = await open({ 'sync.enabled': true }, { getSyncUsage: { used: 44 * 1024, quota: 100 * 1024, overheadBytes: 0, parts } })
+    try {
+      const drawn = await options.page.evaluate(() => {
+        const bar = document.querySelector('[data-sync-usage] [role="progressbar"]')
+        const fill = el => getComputedStyle(el).backgroundColor
+        return {
+          single: !!bar.querySelector('[data-sync-usage-bar]'),
+          parts: [...bar.querySelectorAll('[data-sync-usage-part]')].map(el => ({ part: el.dataset.syncUsagePart, share: el.getBoundingClientRect().width / bar.clientWidth, fill: fill(el) })),
+          legend: [...document.querySelectorAll('[data-sync-usage-legend] [data-sync-usage-part]')].map(el => ({ part: el.dataset.syncUsagePart, text: el.textContent, swatch: fill(el.querySelector('[data-swatch]')) })),
+        }
+      })
+      assert.equal(drawn.single, false, 'the parts stand in for the one fill')
+      assert.deepEqual(drawn.parts.map(({ part }) => part), ['trackedLists', 'rules', 'other'])
+      for (const { part, share } of drawn.parts)
+        assert.ok(Math.abs(share - kb[part] / 100) < 0.01, `${part} fills ${share} of the bar`)
+      assert.equal(new Set(drawn.parts.map(({ fill }) => fill)).size, 3, 'each part in a colour of its own')
+
+      assert.deepEqual(drawn.legend.map(({ part }) => part), drawn.parts.map(({ part }) => part), 'the legend names the parts in the bar\'s order')
+      drawn.legend.forEach(({ part, text, swatch }, i) => {
+        assert.deepEqual(numbers(text), [kb[part]], `${part}'s size: "${text}"`)
+        assert.equal(swatch, drawn.parts[i].fill, `${part}'s swatch is its colour on the bar`)
+      })
+    }
+    finally {
+      await options.close()
+    }
+  })
 })
