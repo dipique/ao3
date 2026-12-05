@@ -223,6 +223,7 @@ declare global {
   const useKeyModifier: typeof import('@vueuse/core').useKeyModifier
   const useKnownTags: typeof import('../options_ui/composables/useKnownTags').useKnownTags
   const useLastChanged: typeof import('@vueuse/core').useLastChanged
+  const useListRowDrag: typeof import('../options_ui/composables/useListRowDrag').useListRowDrag
   const useLocalStorage: typeof import('@vueuse/core').useLocalStorage
   const useLostFocus: typeof import('../options_ui/composables/useLostFocus').useLostFocus
   const useMagicKeys: typeof import('@vueuse/core').useMagicKeys
@@ -353,6 +354,9 @@ declare global {
   // @ts-ignore
   export type { KnownPool } from '../options_ui/composables/useKnownTags'
   import('../options_ui/composables/useKnownTags')
+  // @ts-ignore
+  export type { ListRowDrag } from '../options_ui/composables/useListRowDrag'
+  import('../options_ui/composables/useListRowDrag')
   // @ts-ignore
   export type { NavCategory } from '../options_ui/composables/useNav'
   import('../options_ui/composables/useNav')

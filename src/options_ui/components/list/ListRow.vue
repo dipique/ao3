@@ -3,7 +3,8 @@
  * One row of a `ListFrame`: 32 px, parted from the row above by a hair line,
  * tinted while hovered. Its parts are slots, each in the grid area of its name:
  *
- * - `order`: what moves the row through a list the reader keeps in order;
+ * - `order`: what moves the row through a list the reader keeps in order,
+ *   such as a grip it is dragged by ({@link useListRowDrag});
  * - `icon`: a glyph saying what the row does or is;
  * - `numbers`: a priority, a count;
  * - `identity` (the default slot): what the row is, given the width left over
@@ -38,6 +39,8 @@ defineProps<{
    * above that line for it where the narrow layout puts the line at the top.
    */
   identityControls?: boolean
+  /** The row being dragged: drawn lifted over the rows around it. */
+  lifted?: boolean
 }>()
 </script>
 
@@ -51,7 +54,9 @@ defineProps<{
       'list-row--narrowable': !!narrowTemplate,
       'list-row--ordered': !!$slots.order,
       'list-row--identity-controls': identityControls,
+      'list-row--lifted': lifted,
     }"
+    :data-lifted="lifted ? '' : undefined"
     :style="{ '--row-template': template, '--row-template-narrow': narrowTemplate }"
   >
     <div v-if="$slots.order" class="list-row__order">
@@ -96,6 +101,15 @@ defineProps<{
 }
 .list-row:hover {
   background-color: var(--row-hover);
+}
+/* Dragged, the row stands over the others on the header's ground, its
+   neighbours' hair lines hidden under it. */
+.list-row--lifted,
+.list-row--lifted:hover {
+  position: relative;
+  z-index: 1;
+  background-color: rgb(var(--color-muted));
+  box-shadow: var(--pop-shadow);
 }
 /* Switched off, the row stands back from the rows that act: its glyphs and
    controls fade to 48%, and its words, still there to be read, are the text

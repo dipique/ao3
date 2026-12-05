@@ -110,6 +110,13 @@ const WITH_LISTS = {
   },
   'option.wordCountToolbar': { enabled: true, ranges: [{ from: 1000, to: 5000 }, { from: 50000, to: null }] },
   'option.textReplacements': { enabled: true, tools: false, rules: [{ find: 'Y/N', replace: 'Alex' }, { find: 'E/N', replace: 'Sam', disabled: true }] },
+  'option.tagSets': {
+    enabled: true,
+    sets: [
+      { action: 'consolidate', inputs: ['Gore'], outputs: [{ name: 'Blood' }] },
+      { action: 'deconstruct', inputs: ['Harry/Draco'], outputs: [{ name: 'Harry Potter' }, { name: 'Draco Malfoy' }] },
+    ],
+  },
 }
 
 /** Two snapshots, for the backups list to have rows. */
@@ -120,7 +127,7 @@ const BACKUPS = [
 
 /** The lists in each category, by `data-list`, and how many rows each draws from {@link WITH_LISTS} and {@link BACKUPS}. */
 const LIST_ROWS = {
-  'search': { 'rules': 2, 'word-count-ranges': 2 },
+  'search': { 'rules': 2, 'word-count-ranges': 2, 'tag-sets': 2 },
   'reading': { 'work-marks': 2, 'text-replacements': 2 },
   'sync-backups': { backups: BACKUPS.length },
 }

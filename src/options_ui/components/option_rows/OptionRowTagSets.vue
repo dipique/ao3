@@ -6,6 +6,7 @@ import { ruleSubject, TAG_SET_ACTIONS } from '#common'
 import type { SetDraft } from '../../model/tagSets.ts'
 
 import { listCount } from '../../model/listView.ts'
+import { arrangeRows } from '../../model/rowDrag.ts'
 import { RULE_ACTIONS } from '../../model/ruleEditor.ts'
 import { addSlotLabel, draftProblems, findSet, fixesAt, moveSet, newRetargetConflicts, openSetDraft, OUTPUT_TYPE_CHOICES, planSetSave, retargetTarget, rulesStep, setOrderOff, setRow, shownSets, showsSlotList, synonymRuleFixes, synonymRulesIntro, withoutSet } from '../../model/tagSets.ts'
 
@@ -13,8 +14,8 @@ const { enabled, sets } = useOption('tagSets')
 const { filters } = useOption('rules')
 const defaults = useRulePriorityDefaults()
 
-const ROW = '"order identity actions" / 48px minmax(0, 1fr) auto'
-const NARROW_ROW = '"order identity" "order actions" / 48px minmax(0, 1fr)'
+const ROW = '"order identity actions" / auto minmax(0, 1fr) auto'
+const NARROW_ROW = '"order identity" "order actions" / auto minmax(0, 1fr)'
 
 const ACTIONS = Object.entries(TAG_SET_ACTIONS).map(([value, config]) => ({ value: value as TagSetAction, label: config.label }))
 
@@ -35,11 +36,22 @@ const count = computed(() => listCount(query.value, rows.value.length, sets.valu
 const orderOff = computed(() => setOrderOff(query.value))
 const orderOffId = useId()
 
-/** Move a set one place, which changes the order the sets apply in. */
+/** Move a set `delta` places, which changes the order the sets apply in. */
 function move(index: number, delta: number) {
   const next = moveSet(sets.value, index, delta)
   if (next !== sets.value)
     sets.value = next
+}
+
+/** A set dragged by its grip, which the order only allows with every set shown, so its place among the rows is its place in the list. */
+const { dragging, order: dragOrder, start: startDrag, cancel: cancelDrag } = useListRowDrag((key, to) => move(Number(key), to - Number(key)))
+/** A change to the sets from elsewhere mid-drag leaves the places the drag was given meaningless. */
+watch(sets, cancelDrag)
+const shownRows = computed(() => arrangeRows(rows.value, row => String(row.at), dragOrder.value))
+
+function grab(event: PointerEvent, at: number) {
+  if (!orderOff.value)
+    startDrag(event, String(at))
 }
 
 /** Where the set being edited is now; one gone from the list is saved as a new set. */
@@ -162,13 +174,27 @@ function setFix(rule: Rule, fix: SynonymRuleFix) {
         </template>
 
         <ListRow
-          v-for="{ at, action: label, inputs, outputs } in rows"
+          v-for="{ at, action: label, inputs, outputs } in shownRows"
           :key="at"
           :row-id="at"
           :template="ROW"
           :narrow-template="NARROW_ROW"
+          :lifted="dragging === String(at)"
         >
           <template #order>
+            <!-- Below 768 px the buttons answer a touch 10 px past their edges, so
+                 the grip keeps that far from them to take every press on it. -->
+            <span
+              class="touch-target inline-grid h-6 w-4 shrink-0 touch-none place-items-center lt-md:mr-2.5"
+              :class="orderOff ? undefined : 'cursor-grab hover:text-default-fg'"
+              :title="orderOff ?? 'Drag to move: sets apply from the top down'"
+              :data-off="orderOff ? '' : undefined"
+              data-drag-handle
+              aria-hidden="true"
+              @pointerdown="grab($event, at)"
+            >
+              <span class="i-tabler-grip-vertical" :class="{ 'op-48': orderOff }" text="[15px]" />
+            </span>
             <button
               type="button"
               class="icon-btn"

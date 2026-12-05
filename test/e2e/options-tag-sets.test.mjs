@@ -36,11 +36,11 @@ describe('options UI — tag sets', { skip }, () => {
 
   after(() => session?.close())
 
-  const open = (sets, filters) => session.open({
+  const open = (sets, filters, width = 800) => session.open({
     seed: seed(sets, filters),
     hash: `#${ROW}`,
     // Tall enough for a type select low in the dialog to open its list in full.
-    viewport: { width: 800, height: 1000 },
+    viewport: { width, height: 1000 },
     // Nothing reaches the real archive: the name fields ask for suggestions.
     prepare: page => stubArchive(page, () => ({ json: [] })),
   })
@@ -187,6 +187,72 @@ describe('options UI — tag sets', { skip }, () => {
     }
   })
 
+  /** The middle of an element, in the page's coordinates. */
+  const middle = async (handle) => {
+    const box = await handle.boundingBox()
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+  }
+
+  /**
+   * Press the grip of the set row `from`, by its `data-list-row`, and move to
+   * just past the middle of row `to` in the direction of travel. `release`
+   * decides what happens before the button comes up.
+   */
+  const drag = async (options, from, to, release = async () => {}) => {
+    const grip = await middle(await (await options.listRow(LIST, from)).$('[data-drag-handle]'))
+    const target = await middle(await options.listRow(LIST, to))
+    const ids = await options.listRowIds(LIST)
+    const down = ids.indexOf(String(to)) > ids.indexOf(String(from))
+    await options.page.mouse.move(grip.x, grip.y)
+    await options.page.mouse.down()
+    await options.page.mouse.move(grip.x, target.y + (down ? 2 : -2), { steps: 8 })
+    await release()
+    await options.page.mouse.up()
+  }
+
+  const gripOff = async (options, row) => (await options.listRow(LIST, row)).$eval('[data-drag-handle]', el => el.dataset.off !== undefined)
+
+  // Below 768 px the buttons beside the grip answer a touch well past their
+  // edges, and the first row's Move up is off: the grip still takes the press.
+  for (const width of [800, 390]) {
+    test(`dragging a set by its grip stores the order it was dropped in, ${width} px wide`, async () => {
+      const options = await open([BLOOD, FLUFF, ANGST], [], width)
+      try {
+        assert.equal(await gripOff(options, 0), false)
+
+        await drag(options, 0, 2)
+        await until('the order to be stored', async () => (await options.stored(KEY)).sets[2].outputs[0].name === 'Blood')
+        assert.deepEqual((await options.stored(KEY)).sets, [FLUFF, ANGST, BLOOD])
+
+        await drag(options, 2, 0)
+        await until('the order to be stored', async () => (await options.stored(KEY)).sets[0].outputs[0].name === 'Blood')
+        assert.deepEqual((await options.stored(KEY)).sets, [BLOOD, FLUFF, ANGST])
+      }
+      finally {
+        await options.close()
+      }
+    })
+  }
+
+  test('Escape during a drag puts the sets back and stores nothing', async () => {
+    const options = await open([BLOOD, FLUFF, ANGST])
+    try {
+      await drag(options, 0, 2, async () => {
+        await until('the set to move under the pointer', async () => (await options.listRowIds(LIST)).join() === '1,2,0')
+        await options.page.keyboard.press('Escape')
+      })
+      await until('the rows to go back', async () => (await options.listRowIds(LIST)).join() === '0,1,2')
+
+      // The next write is this move alone, so the drag wrote nothing.
+      await options.press(await options.action(await options.listRow(LIST, 1), 'move-down'))
+      await until('the order to be stored', async () => (await options.stored(KEY)).sets[1].outputs[0].name === 'Angst')
+      assert.deepEqual((await options.stored(KEY)).sets, [BLOOD, ANGST, FLUFF])
+    }
+    finally {
+      await options.close()
+    }
+  })
+
   test('a search shows the matching sets, edits the one pressed, and holds the order until it is cleared', async () => {
     const options = await open([BLOOD, FLUFF, ANGST])
     try {
@@ -194,6 +260,7 @@ describe('options UI — tag sets', { skip }, () => {
       await (await frame.$('[data-list-filter]')).type('fluffy')
       await until('the search to apply', async () => (await options.listRowIds(LIST)).join() === '1')
       assert.deepEqual(await orderButton(options, 1, 'move-up'), { disabled: true, why: SET_ORDER_OFF })
+      assert.equal(await gripOff(options, 1), true)
 
       const dialog = await options.openDialog(await options.action(await options.listRow(LIST, 1), 'edit-set'))
       await options.press(await options.action(dialog, 'add-input'))
@@ -205,6 +272,7 @@ describe('options UI — tag sets', { skip }, () => {
       await options.press(await options.action(await options.list(LIST), 'clear'))
       await until('every set to show', async () => (await options.listRowIds(LIST)).length === 3)
       assert.deepEqual(await orderButton(options, 1, 'move-up'), { disabled: false, why: '' })
+      assert.equal(await gripOff(options, 1), false)
     }
     finally {
       await options.close()
