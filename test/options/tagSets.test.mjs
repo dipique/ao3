@@ -8,13 +8,17 @@ import {
   draftSet,
   findSet,
   fixesAt,
+  moveSet,
   newRetargetConflicts,
   openSetDraft,
   OUTPUT_TYPE_CHOICES,
   planSetSave,
   retargetTarget,
   rulesStep,
+  SET_ORDER_OFF,
+  setOrderOff,
   setRow,
+  shownSets,
   showsSlotList,
   withoutSet,
 } from '../../src/options_ui/model/tagSets.ts'
@@ -78,9 +82,9 @@ describe('draftProblems', () => {
     assert.deepEqual(draftProblems([], null, draft), [SET_PROBLEMS.tooMany(PRIME)])
   })
 
-  test('refuses a synonym that is a prime elsewhere, and a prime that is a synonym elsewhere', () => {
-    assert.deepEqual(draftProblems([BLOOD], null, { action: 'consolidate', inputs: ['Blood'], outputs: [{ name: 'Fluff', type: null }] }), [SET_PROBLEMS.onOtherSet('Blood', PRIME)])
-    assert.deepEqual(draftProblems([BLOOD], null, { action: 'consolidate', inputs: ['Guts'], outputs: [{ name: 'Gore', type: null }] }), [SET_PROBLEMS.onOtherSet('Gore', SYNONYMS)])
+  test('accepts a synonym that is a prime elsewhere, and a prime that is a synonym elsewhere', () => {
+    assert.deepEqual(draftProblems([BLOOD], null, { action: 'consolidate', inputs: ['Blood'], outputs: [{ name: 'Fluff', type: null }] }), [])
+    assert.deepEqual(draftProblems([BLOOD], null, { action: 'consolidate', inputs: ['Guts'], outputs: [{ name: 'Gore', type: null }] }), [])
   })
 
   test('an edited set is weighed in its own place, not beside its old self', () => {
@@ -88,7 +92,7 @@ describe('draftProblems', () => {
   })
 
   test('a problem that was already in the other sets is not the draft\'s', () => {
-    const broken = [consolidate('A', ['B']), consolidate('B', ['C'])]
+    const broken = [consolidate('A', ['B']), consolidate('a', ['b'])]
     assert.deepEqual(draftProblems(broken, null, { action: 'consolidate', inputs: ['Y'], outputs: [{ name: 'X', type: null }] }), [])
   })
 })
@@ -225,5 +229,35 @@ describe('the list of sets', () => {
 
   test('deleting a set leaves the others in order', () => {
     assert.deepEqual(withoutSet([BLOOD, FLUFF], 0), [FLUFF])
+  })
+})
+
+describe('rearranging and searching the sets', () => {
+  const SETS = [BLOOD, FLUFF, DRARRY]
+
+  test('moving a set one place swaps it with its neighbour', () => {
+    assert.deepEqual(moveSet(SETS, 2, -1), [BLOOD, DRARRY, FLUFF])
+    assert.deepEqual(moveSet(SETS, 0, 1), [FLUFF, BLOOD, DRARRY])
+    assert.deepEqual(SETS, [BLOOD, FLUFF, DRARRY], 'the list given is left as it was')
+  })
+
+  test('a move past either end hands back the list itself', () => {
+    assert.equal(moveSet(SETS, 0, -1), SETS)
+    assert.equal(moveSet(SETS, 2, 1), SETS)
+    assert.equal(moveSet(SETS, 5, -1), SETS)
+  })
+
+  test('a search keeps the sets whose action, inputs or outputs hold every term, by their places in the list', () => {
+    assert.deepEqual(shownSets(SETS, ''), [0, 1, 2])
+    assert.deepEqual(shownSets(SETS, 'gore'), [0])
+    assert.deepEqual(shownSets(SETS, 'MALFOY'), [2])
+    assert.deepEqual(shownSets(SETS, TAG_SET_ACTIONS.deconstruct.label), [2])
+    assert.deepEqual(shownSets(SETS, 'fluff blood'), [])
+  })
+
+  test('the order buttons are inert while a search is on, and say why', () => {
+    assert.equal(setOrderOff(''), null)
+    assert.equal(setOrderOff('  '), null)
+    assert.equal(setOrderOff('gore'), SET_ORDER_OFF)
   })
 })

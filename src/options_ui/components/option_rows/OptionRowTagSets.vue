@@ -5,15 +5,16 @@ import { ruleSubject, TAG_SET_ACTIONS } from '#common'
 
 import type { SetDraft } from '../../model/tagSets.ts'
 
+import { listCount } from '../../model/listView.ts'
 import { RULE_ACTIONS } from '../../model/ruleEditor.ts'
-import { addSlotLabel, draftProblems, findSet, fixesAt, newRetargetConflicts, openSetDraft, OUTPUT_TYPE_CHOICES, planSetSave, retargetTarget, rulesStep, setRow, showsSlotList, synonymRuleFixes, synonymRulesIntro, withoutSet } from '../../model/tagSets.ts'
+import { addSlotLabel, draftProblems, findSet, fixesAt, moveSet, newRetargetConflicts, openSetDraft, OUTPUT_TYPE_CHOICES, planSetSave, retargetTarget, rulesStep, setOrderOff, setRow, shownSets, showsSlotList, synonymRuleFixes, synonymRulesIntro, withoutSet } from '../../model/tagSets.ts'
 
 const { enabled, sets } = useOption('tagSets')
 const { filters } = useOption('rules')
 const defaults = useRulePriorityDefaults()
 
-const ROW = '"identity actions" / minmax(0, 1fr) auto'
-const NARROW_ROW = '"identity" "actions" / minmax(0, 1fr)'
+const ROW = '"order identity actions" / 48px minmax(0, 1fr) auto'
+const NARROW_ROW = '"order identity" "order actions" / 48px minmax(0, 1fr)'
 
 const ACTIONS = Object.entries(TAG_SET_ACTIONS).map(([value, config]) => ({ value: value as TagSetAction, label: config.label }))
 
@@ -25,6 +26,21 @@ const draft = ref<SetDraft>(openSetDraft())
 const conflicts = shallowRef<Rule[] | null>(null)
 /** What to do with each of them, by the rule itself. */
 const fixes = shallowRef(new Map<Rule, SynonymRuleFix>())
+
+/** The search over the list, which lasts for the visit and writes nothing. */
+const query = ref('')
+/** The sets the search keeps, each with its place in the list and what its row shows. */
+const rows = computed(() => shownSets(sets.value, query.value).map(at => ({ at, ...setRow(sets.value[at]!) })))
+const count = computed(() => listCount(query.value, rows.value.length, sets.value.length, ['set', 'sets']))
+const orderOff = computed(() => setOrderOff(query.value))
+const orderOffId = useId()
+
+/** Move a set one place, which changes the order the sets apply in. */
+function move(index: number, delta: number) {
+  const next = moveSet(sets.value, index, delta)
+  if (next !== sets.value)
+    sets.value = next
+}
 
 /** Where the set being edited is now; one gone from the list is saved as a new set. */
 const editing = computed(() => editingSet.value ? findSet(sets.value, editingSet.value) : null)
@@ -120,48 +136,84 @@ function setFix(rule: Rule, fix: SynonymRuleFix) {
     anchor="tag-sets"
     :options="['tagSets']"
     title="Tag sets"
-    subtitle="Change how a work's tags are shown and matched. Each set has an action, input tags and output tags."
+    subtitle="Change how a work's tags are shown and matched. Each set has an action, input tags and output tags. Sets apply from the top down, so a set can act on tags the sets above it added."
   >
     <div flex="~ col gap-3" pt-2>
       <ListFrame
         list-id="tag-sets"
         title="Sets"
-        :count="sets.length ? String(sets.length) : 'none yet'"
-        :empty="sets.length === 0"
+        :count="count"
+        :empty="rows.length === 0"
         add-label="Add a set"
+        expandable
         @add="edit(null)"
       >
+        <template #filter>
+          <ListFilter v-model="query" label="Search tag sets by tag or action" placeholder="Search sets" clear-label="Clear set search" />
+        </template>
         <template #empty>
-          <b>No sets yet</b>
-          Add one to change how works' tags show.
+          <template v-if="sets.length">
+            No sets match “{{ query.trim() }}”.
+          </template>
+          <template v-else>
+            <b>No sets yet</b>
+            Add one to change how works' tags show.
+          </template>
         </template>
 
         <ListRow
-          v-for="(set, index) in sets"
-          :key="index"
-          :row-id="index"
+          v-for="{ at, action: label, inputs, outputs } in rows"
+          :key="at"
+          :row-id="at"
           :template="ROW"
           :narrow-template="NARROW_ROW"
         >
+          <template #order>
+            <button
+              type="button"
+              class="icon-btn"
+              :aria-label="`Move set ${at + 1} up`"
+              :title="orderOff ?? 'Move up: apply this set earlier'"
+              :aria-describedby="orderOff ? orderOffId : undefined"
+              :disabled="!!orderOff || at === 0"
+              data-action="move-up"
+              @click="move(at, -1)"
+            >
+              <span class="i-tabler-chevron-up" text="[15px]" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              class="icon-btn"
+              :aria-label="`Move set ${at + 1} down`"
+              :title="orderOff ?? 'Move down: apply this set later'"
+              :aria-describedby="orderOff ? orderOffId : undefined"
+              :disabled="!!orderOff || at === sets.length - 1"
+              data-action="move-down"
+              @click="move(at, 1)"
+            >
+              <span class="i-tabler-chevron-down" text="[15px]" aria-hidden="true" />
+            </button>
+          </template>
           <span class="truncate text-[12.5px]" data-set-row>
-            <b data-set-part="action">{{ setRow(set).action }}</b>
+            <b data-set-part="action">{{ label }}</b>
             <span text="muted-fg">: </span>
-            <span data-set-part="inputs">{{ setRow(set).inputs }}</span>
+            <span data-set-part="inputs">{{ inputs }}</span>
             <span text="muted-fg"> → </span>
-            <b data-set-part="outputs">{{ setRow(set).outputs }}</b>
+            <b data-set-part="outputs">{{ outputs }}</b>
           </span>
           <template #actions>
             <div class="flex items-center gap-1">
-              <button type="button" class="icon-btn" aria-label="Edit set" title="Edit set" data-action="edit-set" @click="edit(index)">
+              <button type="button" class="icon-btn" aria-label="Edit set" title="Edit set" data-action="edit-set" @click="edit(at)">
                 <span class="i-tabler-pencil" text="sm" aria-hidden="true" />
               </button>
-              <button type="button" class="icon-btn" aria-label="Delete set" title="Delete set" data-action="delete-set" @click="remove(index)">
+              <button type="button" class="icon-btn" aria-label="Delete set" title="Delete set" data-action="delete-set" @click="remove(at)">
                 <span class="i-tabler-trash" text="sm" aria-hidden="true" />
               </button>
             </div>
           </template>
         </ListRow>
       </ListFrame>
+      <span :id="orderOffId" hidden>{{ orderOff }}</span>
     </div>
 
     <Dialog v-model:open="open">

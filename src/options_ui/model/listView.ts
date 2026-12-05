@@ -23,6 +23,16 @@ export function filterRows<T>(rows: readonly T[], query: string, text: (row: T) 
   return rows.filter(row => textMatches(text(row).join(' '), terms))
 }
 
+/**
+ * A list frame's count: how many rows a search shows of the total while there
+ * is one, otherwise the total, named with `noun` (singular, plural).
+ */
+export function listCount(query: string, shown: number, total: number, noun: readonly [string, string]): string {
+  if (query.trim())
+    return `${shown} of ${total}`
+  return total ? `${total} ${total === 1 ? noun[0] : noun[1]}` : 'none yet'
+}
+
 export type SortDirection = 'asc' | 'desc'
 export type Compare<T> = (a: T, b: T) => number
 

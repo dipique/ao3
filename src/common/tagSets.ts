@@ -48,8 +48,6 @@ export interface TagListConfig {
    * one, all, or none. Absent, the list doesn't decide whether the set fires.
    */
   triggerIfPresent?: 'none' | 'all' | 'atLeastOne'
-  /** Which lists of other sets may not hold this list's tags. */
-  preventIfOnOtherSets?: 'inputs' | 'outputs' | 'both'
   /** Whether each tag may be given a type of its own. Output lists only. */
   allowTagTypeMixing?: boolean
 }
@@ -72,11 +70,11 @@ export interface TagSetActionConfig {
   ruleRetargetBehavior?: 'none' | 'standard'
 }
 
-const SYNONYMS: TagListConfig = { displayName: 'Synonyms', itemName: 'synonym', allowMultiple: true, triggerIfPresent: 'atLeastOne', preventIfOnOtherSets: 'outputs' }
-const PRIME: TagListConfig = { displayName: 'Prime tag', itemName: 'prime tag', allowMultiple: false, preventIfOnOtherSets: 'inputs' }
-const ALL_OF: TagListConfig = { displayName: 'Tags', itemName: 'tag', allowMultiple: true, triggerIfPresent: 'all', preventIfOnOtherSets: 'outputs' }
+const SYNONYMS: TagListConfig = { displayName: 'Synonyms', itemName: 'synonym', allowMultiple: true, triggerIfPresent: 'atLeastOne' }
+const PRIME: TagListConfig = { displayName: 'Prime tag', itemName: 'prime tag', allowMultiple: false }
+const ALL_OF: TagListConfig = { displayName: 'Tags', itemName: 'tag', allowMultiple: true, triggerIfPresent: 'all' }
 const typedOutputs = (displayName: string, itemName: string): TagListConfig =>
-  ({ displayName, itemName, allowMultiple: true, preventIfOnOtherSets: 'inputs', allowTagTypeMixing: true })
+  ({ displayName, itemName, allowMultiple: true, allowTagTypeMixing: true })
 
 export const TAG_SET_ACTIONS: Readonly<Record<TagSetAction, TagSetActionConfig>> = {
   consolidate: {
@@ -102,7 +100,7 @@ export const TAG_SET_ACTIONS: Readonly<Record<TagSetAction, TagSetActionConfig>>
   deconstruct: {
     label: 'Deconstruct',
     description: 'If a work has the tag, show its component tags in its place.',
-    inputs: { displayName: 'Tag', itemName: 'tag', allowMultiple: false, triggerIfPresent: 'atLeastOne', preventIfOnOtherSets: 'outputs' },
+    inputs: { displayName: 'Tag', itemName: 'tag', allowMultiple: false, triggerIfPresent: 'atLeastOne' },
     outputs: typedOutputs('Component tags', 'component tag'),
     removeInputs: true,
     addOutputs: true,
@@ -158,11 +156,15 @@ interface IndexedSet {
 /** The setting turned into lookups, keyed by {@link tagNameKey}. */
 export interface TagSetIndex {
   sets: IndexedSet[]
-  /** For each output, the inputs that alone produce it, for sets whose action sends them to AO3 with it. */
+  /**
+   * For each output, the tags that alone produce it, for sets whose action
+   * sends them to AO3 with it: the set's inputs, and what produces those in
+   * the sets before it.
+   */
   producersOf: Map<string, string[]>
   /**
    * For each input, the outputs of sets that remove it whenever it's on a work.
-   * A tag that is also an output of a set isn't listed: when that set fires, it stays.
+   * A tag a later set can add back isn't listed: when that set fires, it stays.
    */
   alwaysReplaced: Map<string, string[]>
 }
@@ -243,19 +245,26 @@ export function tagSetIndex(setting: TagSets | undefined, actions: Readonly<Reco
   }
   if (sets.length === 0)
     return null
-  const anyOutput = new Set(sets.flatMap(set => set.outputs.map(o => o.key)))
 
   const producersOf = new Map<string, string[]>()
-  const alwaysReplaced = new Map<string, string[]>()
-  for (const set of sets) {
+  /** For each tag, the last set that adds it, and the last that always removes it. */
+  const lastAdded = new Map<string, number>()
+  const lastRemoved = new Map<string, number>()
+  sets.forEach((set, at) => {
     if (set.config.sidebarExclusion === 'withInputs') {
+      const producers = set.inputs.flatMap(i => [i.name, ...producersOf.get(i.key) ?? []])
       for (const output of set.outputs)
-        pushUnique(producersOf, output.key, set.inputs.map(i => i.name))
+        pushUnique(producersOf, output.key, producers)
     }
-    if (alwaysRemovesInputs(set)) {
-      for (const input of set.inputs.filter(i => !anyOutput.has(i.key)))
-        pushUnique(alwaysReplaced, input.key, set.outputs.map(o => o.name))
-    }
+    set.outputs.forEach(o => lastAdded.set(o.key, at))
+    if (alwaysRemovesInputs(set))
+      set.inputs.forEach(i => lastRemoved.set(i.key, at))
+  })
+
+  const alwaysReplaced = new Map<string, string[]>()
+  for (const set of sets.filter(alwaysRemovesInputs)) {
+    for (const input of set.inputs.filter(i => lastRemoved.get(i.key)! > (lastAdded.get(i.key) ?? -1)))
+      pushUnique(alwaysReplaced, input.key, set.outputs.map(o => o.name))
   }
   return { sets, producersOf, alwaysReplaced }
 }
@@ -272,9 +281,9 @@ export function tagSetIndexFor(options: { tagSets?: TagSets }): TagSetIndex | nu
 }
 
 /**
- * Whether a list's trigger holds. `present` holds the tags that can fire a set;
- * `onWork` holds every tag the work shows, those an earlier pass added included,
- * so that `none` reads a second pass the way it read the first.
+ * Whether a list's trigger holds. `present` holds the tags that can fire it;
+ * `onWork` holds every tag the work shows, those an earlier call added included,
+ * so that `none` reads a second call the way it read the first.
  */
 function listFires(list: TagListConfig, tags: readonly IndexedTag[], present: ReadonlyMap<string, number>, onWork: ReadonlySet<string>): boolean {
   switch (list.triggerIfPresent) {
@@ -288,143 +297,178 @@ function listFires(list: TagListConfig, tags: readonly IndexedTag[], present: Re
 /** AO3's order of tag groups, for placing a tag of a type the work may not have yet. */
 const GROUP_ORDER: readonly TagType[] = [TagType.Fandom, TagType.ArchiveWarning, TagType.Relationship, TagType.Character, TagType.Freeform]
 
-/** Where an output a set adds goes, and what it records, gathered over every set that adds it. */
-interface Addition {
-  /** As the first set that adds it spells it. */
-  name: string
-  /** The type it was given, when the set gave it one. */
-  ownType?: TagType
-  /** Where in the work's tags its anchor is: the first input that fired the set, or -1 when none did. */
-  anchor: number
+/** One of the work's tags as the sets work through them. */
+interface Entry {
+  tag: Tag
+  key: string
+  /** A rating or category tag, or one an earlier call produced: passed through, firing nothing. */
+  frozen: boolean
+  /** Removed by a set: no longer shown, but still read by the inputs of the sets after it. */
+  removed?: boolean
+  /** For a tag a set added with no type of its own, the key of the tag it was placed after. */
+  after?: string
+}
+
+/** Where a tag the sets touched came from: the places of the work's own tags it replaced, and the keys of the tags it was added for. */
+interface Provenance {
+  originals: Set<number>
+  addedFor: Set<string>
+}
+
+/** `entry` placed among `entries` after the last shown tag of its type, or where AO3 starts that type's group when none shows. */
+function insertTyped(entries: Entry[], entry: Entry, type: TagType): void {
+  const last = entries.findLastIndex(e => !e.removed && e.tag.type === type)
+  if (last !== -1) {
+    entries.splice(last + 1, 0, entry)
+    return
+  }
+  const rank = GROUP_ORDER.indexOf(type)
+  const next = entries.findIndex(e => !e.removed && e.tag.type !== undefined && GROUP_ORDER.indexOf(e.tag.type) > rank)
+  entries.splice(next === -1 ? entries.length : next, 0, entry)
 }
 
 /**
  * A work's tags, in AO3's order, with every tag set applied.
  *
- * Every set is checked against the work's own tags in one pass, so a tag one
- * set adds never fires another. A set fires when each of its lists' triggers
- * holds; then it removes the inputs on the work and adds its outputs, as its
- * action says. A tag that one set removes and another adds stays in its own
- * place.
+ * The sets apply one after another, in the order they're listed, so a tag one
+ * set adds can fire a later set but never an earlier one. A set fires when
+ * each of its lists' triggers holds; then it removes its inputs and adds its
+ * outputs, as its action says. A tag a set removes still fires the inputs of
+ * the sets after it, so a tag that is an input of two sets fires both; it is
+ * gone from what's shown unless a later set adds it back.
  *
  * Where an added tag goes:
- * - one the work already carries keeps its own place and type;
+ * - one already there, or removed and added back, keeps its own place and type;
  * - one with no type of its own goes after the first input that fired the set,
  *   with that input's type;
  * - one with its own type goes after the last tag of that type, or where AO3
- *   starts that type's group when the work has none;
- * - one several sets add appears once, in the earliest of their places.
+ *   starts that type's group when there's none.
  *
- * Each added or kept output carries `originals` (the work's tags it replaced,
- * itself included when the work carries it) and `addedFor` (tags that added it
- * and stay). A tag carrying either is passed through untouched and fires
- * nothing, so applying the sets again to the result changes nothing. Rating and
- * category tags are left alone.
+ * Each added or kept output carries `originals` (the work's own tags it
+ * replaced, through every set it went through, itself included when the work
+ * carries it) and `addedFor` (tags that added it, or a tag it replaced, and
+ * stay). A tag carrying either is passed through untouched and fires nothing,
+ * so applying the sets again to the result changes nothing. Rating and category
+ * tags are left alone.
  */
 export function applyTagSets<T extends Tag>(tags: readonly T[], index: TagSetIndex | null): (T | TagSetTag)[] {
   if (!index)
     return [...tags]
 
-  const present = new Map<string, number>()
-  tags.forEach((tag, at) => {
-    const key = tagNameKey(tag.name)
-    if (!isFixedTag(tag) && !isProduced(tag) && !present.has(key))
-      present.set(key, at)
+  let entries: Entry[] = tags.map(tag => ({ tag, key: tagNameKey(tag.name), frozen: isFixedTag(tag) || isProduced(tag) }))
+  /** Where each of the work's own tags first is, by key. */
+  const ownAt = new Map<string, number>()
+  entries.forEach((entry, at) => {
+    if (!entry.frozen && !ownAt.has(entry.key))
+      ownAt.set(entry.key, at)
   })
-  const produced = new Set(tags.filter(isProduced).map(tag => tagNameKey(tag.name)))
-  const onWork = new Set(tags.filter(tag => !isFixedTag(tag)).map(tag => tagNameKey(tag.name)))
-
-  const removed = new Set<string>()
-  const kept = new Set<string>()
-  const originals = new Map<string, Set<number>>()
-  const addedFor = new Map<string, Set<number>>()
-  const additions = new Map<string, Addition>()
-  const record = (into: Map<string, Set<number>>, key: string, at: readonly number[]) => {
-    const list = into.get(key) ?? new Set<number>()
-    at.forEach(a => list.add(a))
-    into.set(key, list)
-  }
+  /** What the sets recorded for each tag they touched, by key; a key not here is one of the work's own tags, untouched. */
+  const touched = new Map<string, Provenance>()
+  const sourceOf = (key: string): Provenance => touched.get(key) ?? { originals: new Set([ownAt.get(key)!]), addedFor: new Set() }
 
   for (const set of index.sets) {
     const { config } = set
-    if (!listFires(config.inputs, set.inputs, present, onWork) || !listFires(config.outputs, set.outputs, present, onWork))
+    /** The tags that can fire the set's inputs, removed ones included, and those that show, by key, each where it first is. */
+    const present = new Map<string, number>()
+    const shown = new Map<string, number>()
+    const onWork = new Set<string>()
+    const frozen = new Set<string>()
+    entries.forEach((entry, at) => {
+      if (isFixedTag(entry.tag))
+        return
+      if (!entry.removed)
+        onWork.add(entry.key)
+      if (entry.frozen)
+        frozen.add(entry.key)
+      else if (!present.has(entry.key))
+        present.set(entry.key, at)
+      if (!entry.frozen && !entry.removed && !shown.has(entry.key))
+        shown.set(entry.key, at)
+    })
+    if (!listFires(config.inputs, set.inputs, present, onWork) || !listFires(config.outputs, set.outputs, shown, onWork))
       continue
+
     const fired = set.inputs.map(i => present.get(i.key)).filter((at): at is number => at !== undefined).sort((a, b) => a - b)
-    if (config.removeInputs)
-      fired.forEach(at => removed.add(tagNameKey(tags[at]!.name)))
+    const firedKeys = fired.map(at => entries[at]!.key)
+    const added: { entry: Entry, ownType?: TagType }[] = []
+    const revived = new Set<string>()
     for (const output of set.outputs) {
       const own = present.get(output.key)
-      if (!config.addOutputs && own === undefined)
+      if (frozen.has(output.key) || (!config.addOutputs && own === undefined))
         continue
-      kept.add(output.key)
-      if (config.removeInputs)
-        record(originals, output.key, own === undefined ? fired : [...fired, own])
-      else
-        record(addedFor, output.key, fired)
-      if (!config.addOutputs || own !== undefined || produced.has(output.key))
-        continue
-      const anchor = fired[0] ?? -1
-      const current = additions.get(output.key)
-      if (!current || (anchor !== -1 && (current.anchor === -1 || anchor < current.anchor)))
-        additions.set(output.key, { name: current?.name ?? output.name, ownType: output.type, anchor })
+      if (own !== undefined && entries[own]!.removed)
+        revived.add(output.key)
+      const base = touched.get(output.key) ?? (own !== undefined && config.removeInputs ? sourceOf(output.key) : undefined)
+      const next: Provenance = { originals: new Set(base?.originals), addedFor: new Set(base?.addedFor) }
+      for (const key of firedKeys) {
+        if (!config.removeInputs) {
+          next.addedFor.add(key)
+          continue
+        }
+        const source = sourceOf(key)
+        source.originals.forEach(at => next.originals.add(at))
+        source.addedFor.forEach(k => next.addedFor.add(k))
+      }
+      touched.set(output.key, next)
+      if (own === undefined)
+        added.push({ entry: { tag: { name: output.name }, key: output.key, frozen: false }, ownType: output.type })
     }
+
+    const outputKeys = new Set(set.outputs.map(o => o.key))
+    const removed = new Set(config.removeInputs ? firedKeys.filter(key => !outputKeys.has(key)) : [])
+    const anchor = fired.length > 0 ? entries[fired[0]!] : undefined
+    const type = anchor?.tag.type
+    const untyped = added.filter(a => a.ownType === undefined).map(({ entry }) => ({
+      ...entry,
+      tag: { name: entry.tag.name, ...type !== undefined ? { type } : {} },
+      ...anchor ? { after: anchor.key } : {},
+    }))
+    const next = entries.map((entry): Entry => {
+      if (entry.frozen)
+        return entry
+      if (removed.has(entry.key))
+        return { ...entry, removed: true }
+      return revived.has(entry.key) ? { ...entry, removed: false } : entry
+    })
+    // After what earlier sets placed after the same tag, so they keep the sets' order.
+    const from = anchor ? entries.indexOf(anchor) : next.length - 1
+    const run = anchor ? next.slice(from + 1).findIndex(entry => entry.after !== anchor.key) : 0
+    next.splice(run === -1 ? next.length : from + 1 + run, 0, ...untyped)
+    for (const { entry, ownType } of added) {
+      if (ownType !== undefined)
+        insertTyped(next, { ...entry, tag: { name: entry.tag.name, type: ownType } }, ownType)
+    }
+    entries = next
   }
 
-  const stays = (at: number) => {
-    const key = tagNameKey(tags[at]!.name)
-    return !removed.has(key) || kept.has(key)
-  }
-  const names = (at: Iterable<number> | undefined) => [...at ?? []].sort((a, b) => a - b).map(i => tags[i]!.name)
+  entries = entries.filter(entry => !entry.removed)
+  /** Where each tag left on the work first is, by key. */
+  const finalAt = new Map<string, number>()
+  entries.forEach((entry, at) => {
+    if (!isFixedTag(entry.tag) && !finalAt.has(entry.key))
+      finalAt.set(entry.key, at)
+  })
   /**
    * A tag a set added or kept, with where it came from. `addedFor` names only
    * tags still on the work; a tag with nothing left to name still carries it,
-   * empty, so a later pass knows the tag isn't the work's own.
+   * empty, so a later call knows the tag isn't the work's own.
    */
-  const withData = <X extends Tag>(tag: X, key: string): X | TagSetTag => {
-    const from = names(originals.get(key))
-    const added = names([...addedFor.get(key) ?? []].filter(stays))
+  const withData = (tag: Tag, { originals, addedFor }: Provenance): TagSetTag => {
+    const from = [...originals].sort((a, b) => a - b).map(at => tags[at]!.name)
+    const added = [...addedFor].flatMap(key => finalAt.has(key) ? [finalAt.get(key)!] : []).sort((a, b) => a - b).map(at => entries[at]!.tag.name)
     return { ...tag, ...from.length > 0 ? { originals: from } : {}, ...added.length > 0 || from.length === 0 ? { addedFor: added } : {} }
   }
 
   const out: (T | TagSetTag)[] = []
   const emitted = new Set<string>()
-  tags.forEach((tag, at) => {
-    const key = tagNameKey(tag.name)
-    if (isFixedTag(tag) || isProduced(tag)) {
-      out.push(tag)
-    }
-    else if (!removed.has(key) || kept.has(key)) {
-      const touched = originals.has(key) || addedFor.has(key)
-      if (!touched)
-        out.push(tag)
-      else if (!emitted.has(key))
-        out.push(withData(tag, key))
-      emitted.add(key)
-    }
-    for (const [outKey, addition] of additions) {
-      if (addition.anchor === at && addition.ownType === undefined) {
-        const type = tag.type
-        out.push(withData({ name: addition.name, ...type !== undefined ? { type } : {} }, outKey))
-      }
-    }
-  })
-
-  for (const [outKey, addition] of additions) {
-    const type = addition.ownType
-    if (type === undefined) {
-      if (addition.anchor === -1)
-        out.push(withData({ name: addition.name }, outKey))
-      continue
-    }
-    const added = withData({ name: addition.name, type }, outKey)
-    const last = out.findLastIndex(tag => tag.type === type)
-    if (last !== -1) {
-      out.splice(last + 1, 0, added)
-      continue
-    }
-    const rank = GROUP_ORDER.indexOf(type)
-    const next = out.findIndex(tag => tag.type !== undefined && GROUP_ORDER.indexOf(tag.type) > rank)
-    out.splice(next === -1 ? out.length : next, 0, added)
+  for (const entry of entries) {
+    const provenance = entry.frozen ? undefined : touched.get(entry.key)
+    if (!provenance)
+      out.push(entry.tag as T)
+    else if (!emitted.has(entry.key))
+      out.push(withData(entry.tag, provenance))
+    if (provenance)
+      emitted.add(entry.key)
   }
   return out
 }
@@ -603,7 +647,6 @@ export const SET_PROBLEMS = {
   tooMany: (list: TagListConfig) => `Only one ${list.itemName} is allowed.`,
   duplicate: (name: string) => `"${name}" is listed twice.`,
   inBothLists: (name: string) => `"${name}" can't be both an input and an output of one set.`,
-  onOtherSet: (name: string, list: TagListConfig) => `"${name}" is already ${withArticle(list.itemName)} in another set.`,
   typeNotAllowed: (name: string, action: TagSetActionConfig) => `"${name}" can't have a type of its own in a ${action.label} set.`,
   badType: (name: string) => `"${name}" can't be given that type.`,
   duplicateSet: 'Another set is the same as this one.',
@@ -653,14 +696,10 @@ function listProblems(list: TagListConfig, names: readonly string[]): string[] {
   return problems
 }
 
-/** Whether `prevent` forbids a tag on the `side` list of another set. */
-function forbids(prevent: TagListConfig['preventIfOnOtherSets'], side: 'inputs' | 'outputs'): boolean {
-  return prevent === 'both' || prevent === side
-}
-
 /**
  * Everything wrong with `sets`, by the set at fault; empty when they can be
- * saved. A clash between two sets is reported on each set whose list forbids it.
+ * saved. A tag may be an output of one set and an input of another: the sets
+ * apply in order ({@link applyTagSets}).
  */
 export function validateSets(sets: readonly TagSet[], actions: Readonly<Record<string, TagSetActionConfig>> = TAG_SET_ACTIONS): SetProblem[] {
   const keyed = sets.map(set => ({
@@ -700,22 +739,6 @@ export function validateSets(sets: readonly TagSet[], actions: Readonly<Record<s
         add(SET_PROBLEMS.typeNotAllowed(output.name.trim(), config))
       else if (!OUTPUT_TYPES.includes(output.type))
         add(SET_PROBLEMS.badType(output.name.trim()))
-    }
-
-    for (const [side, list] of [['inputs', config.inputs], ['outputs', config.outputs]] as const) {
-      const prevent = list.preventIfOnOtherSets
-      if (!prevent)
-        continue
-      for (const [key, name] of keyed[at]![side]) {
-        keyed.forEach((other, i) => {
-          if (i === at || !other.config)
-            return
-          if (forbids(prevent, 'outputs') && other.outputs.has(key))
-            add(SET_PROBLEMS.onOtherSet(name, other.config.outputs))
-          if (forbids(prevent, 'inputs') && other.inputs.has(key))
-            add(SET_PROBLEMS.onOtherSet(name, other.config.inputs))
-        })
-      }
     }
 
     const mine = signature(at)

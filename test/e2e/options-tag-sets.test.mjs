@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 
-import { replacedRuleNote, SET_PROBLEMS, TAG_SET_ACTIONS } from '../../src/common/tagSets.ts'
+import { replacedRuleNote } from '../../src/common/tagSets.ts'
+import { SET_ORDER_OFF } from '../../src/options_ui/model/tagSets.ts'
 import { mentions, skip, startOptions, stubArchive, until } from './optionsPage.mjs'
 
 const ROW = 'tag-sets'
@@ -10,6 +11,8 @@ const KEY = 'option.tagSets'
 
 const consolidate = (prime, synonyms) => ({ action: 'consolidate', inputs: synonyms, outputs: [{ name: prime }] })
 const BLOOD = consolidate('Blood', ['Gore'])
+const FLUFF = consolidate('Fluff', ['Fluffy'])
+const ANGST = consolidate('Angst', ['Sad'])
 const GUTS_RULE = { target: 'F', value: 'Guts', matcher: 'exact', behavior: 'hide' }
 const OTHER_RULE = { target: 'tag', value: 'Angst', matcher: 'exact', behavior: 'collapse' }
 
@@ -128,7 +131,7 @@ describe('options UI — tag sets', { skip }, () => {
   })
 
   test('edits a set in place, and deletes one', async () => {
-    const options = await open([BLOOD, consolidate('Fluff', ['Fluffy'])])
+    const options = await open([BLOOD, FLUFF])
     try {
       const dialog = await options.openDialog(await options.action(await options.listRow(LIST, 0), 'edit-set'))
       await options.press(await options.action(dialog, 'add-input'))
@@ -146,15 +149,76 @@ describe('options UI — tag sets', { skip }, () => {
     }
   })
 
-  test('refuses a synonym that is a prime elsewhere', async () => {
+  test('saves a synonym that is a prime elsewhere', async () => {
     const options = await open([BLOOD])
     try {
       const dialog = await addSet(options)
       await fill(options, dialog, 'output', 0, 'Violence')
       await fill(options, dialog, 'input', 0, 'Blood')
-      const problem = await dialog.$('[data-set-problem]')
-      assert.ok(mentions(await problem.evaluate(el => el.textContent), SET_PROBLEMS.onOtherSet('Blood', TAG_SET_ACTIONS.consolidate.outputs)))
-      assert.equal(await (await options.action(dialog, 'save')).evaluate(el => el.disabled), true)
+      assert.equal(await dialog.$('[data-set-problem]'), null)
+      await save(options, dialog)
+      await until('the set to be stored', async () => (await options.stored(KEY)).sets.length === 2)
+      assert.deepEqual((await options.stored(KEY)).sets, [BLOOD, consolidate('Violence', ['Blood'])])
+    }
+    finally {
+      await options.close()
+    }
+  })
+
+  /** Whether a row's order button is off, and what it says about why. */
+  const orderButton = async (options, row, action) => {
+    const button = await options.action(await options.listRow(LIST, row), action)
+    return { disabled: await button.evaluate(el => el.disabled), why: await options.description(button) }
+  }
+
+  test('moving a set stores the new order, and the first and last go no further', async () => {
+    const options = await open([BLOOD, FLUFF, ANGST])
+    try {
+      assert.equal((await orderButton(options, 0, 'move-up')).disabled, true)
+      assert.equal((await orderButton(options, 2, 'move-down')).disabled, true)
+      assert.equal((await orderButton(options, 1, 'move-up')).disabled, false)
+
+      await options.press(await options.action(await options.listRow(LIST, 2), 'move-up'))
+      await until('the order to be stored', async () => (await options.stored(KEY)).sets[1].outputs[0].name === 'Angst')
+      assert.deepEqual((await options.stored(KEY)).sets, [BLOOD, ANGST, FLUFF])
+    }
+    finally {
+      await options.close()
+    }
+  })
+
+  test('a search shows the matching sets, edits the one pressed, and holds the order until it is cleared', async () => {
+    const options = await open([BLOOD, FLUFF, ANGST])
+    try {
+      const frame = await options.list(LIST)
+      await (await frame.$('[data-list-filter]')).type('fluffy')
+      await until('the search to apply', async () => (await options.listRowIds(LIST)).join() === '1')
+      assert.deepEqual(await orderButton(options, 1, 'move-up'), { disabled: true, why: SET_ORDER_OFF })
+
+      const dialog = await options.openDialog(await options.action(await options.listRow(LIST, 1), 'edit-set'))
+      await options.press(await options.action(dialog, 'add-input'))
+      await fill(options, dialog, 'input', 1, 'Soft')
+      await save(options, dialog)
+      await until('the edit to be stored', async () => (await options.stored(KEY)).sets[1].inputs.length === 2)
+      assert.deepEqual((await options.stored(KEY)).sets, [BLOOD, consolidate('Fluff', ['Fluffy', 'Soft']), ANGST])
+
+      await options.press(await options.action(await options.list(LIST), 'clear'))
+      await until('every set to show', async () => (await options.listRowIds(LIST)).length === 3)
+      assert.deepEqual(await orderButton(options, 1, 'move-up'), { disabled: false, why: '' })
+    }
+    finally {
+      await options.close()
+    }
+  })
+
+  test('the list lifts over the page and back', async () => {
+    const options = await open([BLOOD])
+    try {
+      const expanded = () => options.page.evaluate(id => document.querySelector(`[data-list="${id}"]`).dataset.expanded !== undefined, LIST)
+      await options.press(await options.action(await options.list(LIST), 'expand'))
+      await until('the list to lift', expanded)
+      await options.press(await options.action(await options.list(LIST), 'expand'))
+      await until('the list to go back', async () => !await expanded())
     }
     finally {
       await options.close()

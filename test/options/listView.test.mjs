@@ -3,7 +3,7 @@ import { describe, test } from 'node:test'
 
 import { OPTION_DEFAULTS } from '../../src/common/optionDefaults.ts'
 import { MIN_PRIORITY } from '../../src/common/rules.ts'
-import { capFor, cycleSort, filterRows, filterSavedLists, focusSuccessor, heldOrderStale, holdWithout, keepOrder, LIST_CAPS, MARK_ORDER_OFF, MARK_SORTS, markOrderOff, RULE_SORTS, rulePriorityCell, SAVED_LIST_SORTS, savedListsHead, shownRules, shownSavedLists, SORT_HINTS, sortHint, sortMarks, sortRows, sortSavedLists, sortState, UNSORTED } from '../../src/options_ui/model/listView.ts'
+import { capFor, cycleSort, filterRows, filterSavedLists, focusSuccessor, heldOrderStale, holdWithout, keepOrder, LIST_CAPS, listCount, MARK_ORDER_OFF, MARK_SORTS, markOrderOff, RULE_SORTS, rulePriorityCell, SAVED_LIST_SORTS, savedListsHead, shownRules, shownSavedLists, SORT_HINTS, sortHint, sortMarks, sortRows, sortSavedLists, sortState, UNSORTED } from '../../src/options_ui/model/listView.ts'
 import { figures } from '../facts.mjs'
 
 /** The rules settings a fresh install starts with. */
@@ -155,6 +155,19 @@ describe('sortMarks', () => {
       assert.notEqual(sorted, rows, `${sort} hands back a new array`)
       assert.deepEqual(rows, ROWS, `${sort} leaves the given order`)
     }
+  })
+})
+
+describe('listCount', () => {
+  test('names the total, or says the list is empty', () => {
+    assert.equal(listCount('', 0, 0, ['set', 'sets']), 'none yet')
+    assert.equal(listCount('', 1, 1, ['set', 'sets']), '1 set')
+    assert.equal(listCount('', 3, 3, ['set', 'sets']), '3 sets')
+  })
+
+  test('while a search is on, says how many of the total it shows', () => {
+    assert.equal(listCount('gore', 1, 3, ['set', 'sets']), '1 of 3')
+    assert.equal(listCount('  ', 3, 3, ['set', 'sets']), '3 sets', 'a blank search is no search')
   })
 })
 

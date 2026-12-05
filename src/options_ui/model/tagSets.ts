@@ -4,6 +4,7 @@ import type { SynonymRuleFix, TagListConfig, TagSet, TagSetAction, TagSetOutput 
 
 import { TagType } from '../../common/data.ts'
 import { OUTPUT_TYPES, planSynonymRuleFixes, retargetConflicts, retargetsRules, TAG_SET_ACTIONS, tagNameKey, validateSets } from '../../common/tagSets.ts'
+import { filterRows } from './listView.ts'
 
 /**
  * The Tag sets row's edit dialog: the draft of one set, what stops it being
@@ -187,6 +188,36 @@ export function addSlotLabel(list: TagListConfig): string {
 /** `sets` without the set at `at`. */
 export function withoutSet(sets: readonly TagSet[], at: number): TagSet[] {
   return sets.filter((_, i) => i !== at)
+}
+
+/**
+ * `sets` with the set at `at` moved `delta` places, which changes the order
+ * they apply in; `sets` itself when the move would leave the list, so there's
+ * nothing to write.
+ */
+export function moveSet(sets: TagSet[], at: number, delta: number): TagSet[] {
+  const to = at + delta
+  if (at < 0 || at >= sets.length || to < 0 || to >= sets.length)
+    return sets
+  const next = [...sets]
+  next.splice(to, 0, ...next.splice(at, 1))
+  return next
+}
+
+/** The places in `sets` of the sets a search keeps: those whose action, inputs or outputs hold every term. */
+export function shownSets(sets: readonly TagSet[], query: string): number[] {
+  const places = sets.map((_, at) => at)
+  return filterRows(places, query, (at) => {
+    const set = sets[at]!
+    return [setRow(set).action, ...set.inputs, ...set.outputs.map(o => o.name)]
+  })
+}
+
+export const SET_ORDER_OFF = 'Clear the search to rearrange'
+
+/** Why the sets' order buttons are inert, or null while they are live: under a search, moving a set past its neighbour in the list shown could pass others hidden between them. */
+export function setOrderOff(query: string): string | null {
+  return query.trim() ? SET_ORDER_OFF : null
 }
 
 /** The three things the dialog offers to do with a rule a new synonym leaves with no effect, for a set whose prime is `prime`. */

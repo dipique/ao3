@@ -40,6 +40,12 @@ describe('archiveNamesFor', () => {
     assert.deepEqual(archiveNamesFor('Blood', index), ['Blood', 'Blood & Violence', 'Gore', 'Blood and Guts'])
   })
 
+  test('an output reached through several such sets expands into the inputs of each, in the order the sets apply', () => {
+    const index = on([consolidate('Gore', 'Guts'), consolidate('Blood', 'Gore'), consolidate('Gore', 'Viscera')])
+    assert.deepEqual(archiveNamesFor('Blood', index), ['Blood', 'Gore', 'Guts'])
+    assert.deepEqual(archiveNamesFor('Gore', index), ['Gore', 'Guts', 'Viscera'])
+  })
+
   test('outputs of De-duplicate, Combine and Transform sets go alone', () => {
     const index = on([deduplicate('Angst', 'Sad'), combine(['Hurt', 'Comfort'], ['H/C']), transform(['Fluff'], ['Soft'])])
     assert.deepEqual(archiveNamesFor('Angst', index), ['Angst'])
@@ -63,9 +69,19 @@ describe('alwaysReplacedBy and replacedRuleNote', () => {
     assert.deepEqual(alwaysReplacedBy(rule('Hurt/Comfort'), index), ['Hurt', 'Comfort'])
   })
 
-  test('a tag that is also an output of a set is not marked: it stays while that set fires', () => {
+  test('a tag a later set can add is not marked: it stays while that set fires', () => {
     const index = on([BLOOD, consolidate('Gore', 'Guts')])
     assert.deepEqual(alwaysReplacedBy(rule('Gore'), index), [])
+  })
+
+  test('a tag an earlier set adds is marked: the set that removes it comes after', () => {
+    const index = on([consolidate('Gore', 'Guts'), BLOOD])
+    assert.deepEqual(alwaysReplacedBy(rule('Gore'), index), ['Blood'])
+  })
+
+  test('a tag a later set adds back, and a still later set removes again, names every set that removes it', () => {
+    const index = on([consolidate('Blood', 'Gore'), consolidate('Gore', 'Guts'), consolidate('Viscera', 'Gore')])
+    assert.deepEqual(alwaysReplacedBy(rule('Gore'), index), ['Blood', 'Viscera'])
   })
 
   test('a Combine set always removes its input only when it has one', () => {
@@ -193,22 +209,10 @@ describe('validateSets', () => {
     assert.deepEqual(problems([transform(['Fluff'], ['fluff'])]), [[0, SET_PROBLEMS.inBothLists('fluff')]])
   })
 
-  test('refuses a tag on another set where a list forbids it, reported on both sets', () => {
-    assert.deepEqual(problems([BLOOD, consolidate('Gore', 'Guts')]), [
-      [0, SET_PROBLEMS.onOtherSet('Gore', CONSOLIDATE.outputs)],
-      [1, SET_PROBLEMS.onOtherSet('Gore', CONSOLIDATE.inputs)],
-    ])
-  })
-
-  test('preventIfOnOtherSets: each value forbids the lists it names', () => {
-    const list = prevent => ({ ...CONSOLIDATE.inputs, preventIfOnOtherSets: prevent })
-    const actions = prevent => ({ ...TAG_SET_ACTIONS, transform: { ...TAG_SET_ACTIONS.transform, inputs: list(prevent), outputs: { ...TAG_SET_ACTIONS.transform.outputs, preventIfOnOtherSets: undefined } } })
-    const sets = [transform(['Fluff'], ['Soft']), transform(['Angst'], ['Fluff']), transform(['Fluff', 'Humor'], ['Crack'])]
-    const found = prevent => validateSets(sets, actions(prevent)).filter(p => p.set === 0).map(p => p.message)
-    assert.deepEqual(found(undefined), [])
-    assert.deepEqual(found('outputs'), [SET_PROBLEMS.onOtherSet('Fluff', TAG_SET_ACTIONS.transform.outputs)])
-    assert.deepEqual(found('inputs'), [SET_PROBLEMS.onOtherSet('Fluff', list('inputs'))])
-    assert.deepEqual(found('both'), [SET_PROBLEMS.onOtherSet('Fluff', TAG_SET_ACTIONS.transform.outputs), SET_PROBLEMS.onOtherSet('Fluff', list('both'))])
+  test('accepts a tag that is an output of one set and an input of another, either way round', () => {
+    assert.deepEqual(problems([BLOOD, consolidate('Gore', 'Guts'), consolidate('Viscera', 'Blood')]), [])
+    assert.deepEqual(problems([consolidate('Blood', 'Gore'), consolidate('Gore', 'Blood')]), [])
+    assert.deepEqual(problems([deconstruct('Hurt/Comfort', 'Hurt', 'Comfort'), combine(['Hurt', 'Comfort'], ['H/C']), transform(['H/C'], ['Soft'])]), [])
   })
 
   test('refuses an own type where the action doesn\'t allow one, or a fixed type', () => {

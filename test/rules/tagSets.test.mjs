@@ -255,27 +255,65 @@ describe('applyTagSets: transform', () => {
 })
 
 describe('applyTagSets: across sets', () => {
-  test('applies every set in one pass: an added tag never triggers another set', () => {
+  test('a tag an earlier set adds fires a later set, which names the work\'s own tag as the original', () => {
     const index = on([consolidate('Blood', 'Gore'), deconstruct('Blood', 'Red', 'Wet')])
-    assert.deepEqual(names(applyTagSets([{ name: 'Gore', type: 'F' }], index)), ['Blood'])
+    assert.deepEqual(applyTagSets([{ name: 'Gore', type: 'F' }, { name: 'Fluff', type: 'F' }], index), [
+      { name: 'Red', type: 'F', originals: ['Gore'] },
+      { name: 'Wet', type: 'F', originals: ['Gore'] },
+      { name: 'Fluff', type: 'F' },
+    ])
   })
 
-  test('a tag one set removes and another adds stays in its own place', () => {
+  test('a tag a later set adds never fires an earlier set', () => {
+    const index = on([deconstruct('Blood', 'Red', 'Wet'), consolidate('Blood', 'Gore')])
+    assert.deepEqual(applyTagSets([{ name: 'Gore', type: 'F' }], index), [{ name: 'Blood', type: 'F', originals: ['Gore'] }])
+  })
+
+  test('a tag passes through several sets in order, gathering every original', () => {
+    const index = on([consolidate('Gore', 'Guts'), consolidate('Blood', 'Gore')])
+    assert.deepEqual(applyTagSets([{ name: 'Gore', type: 'F' }, { name: 'Guts', type: 'F' }], index), [
+      { name: 'Blood', type: 'F', originals: ['Gore', 'Guts'] },
+    ])
+  })
+
+  test('a tag a set removes and a later set adds back returns to its own place', () => {
     const index = on([consolidate('Blood', 'Gore'), consolidate('Gore', 'Guts')])
-    const out = applyTagSets([{ name: 'Gore', type: 'F' }, { name: 'Guts', type: 'F' }], index)
-    assert.deepEqual(out, [
+    assert.deepEqual(applyTagSets([{ name: 'Gore', type: 'F' }, { name: 'Guts', type: 'F' }], index), [
       { name: 'Gore', type: 'F', originals: ['Gore', 'Guts'] },
       { name: 'Blood', type: 'F', originals: ['Gore'] },
     ])
   })
 
-  test('an output of two sets appears once, in the earliest place, with both sets\' hover data', () => {
+  test('a tag added for another, then replaced, is still added for it', () => {
+    const index = on([transform(['Fluff'], ['Soft']), consolidate('Gentle', 'Soft')])
+    assert.deepEqual(applyTagSets([{ name: 'Fluff', type: 'F' }], index), [
+      { name: 'Fluff', type: 'F' },
+      { name: 'Gentle', type: 'F', addedFor: ['Fluff'] },
+    ])
+  })
+
+  test('a tag added for one a set added names that tag', () => {
+    const index = on([consolidate('Blood', 'Gore'), transform(['Blood'], ['Crimson'])])
+    assert.deepEqual(applyTagSets([{ name: 'Gore', type: 'F' }], index), [
+      { name: 'Blood', type: 'F', originals: ['Gore'] },
+      { name: 'Crimson', type: 'F', addedFor: ['Blood'] },
+    ])
+  })
+
+  test('a tag that comes back to its own name has nothing to say', () => {
+    const index = on([consolidate('Blood', 'Gore'), consolidate('Gore', 'Blood')])
+    const out = applyTagSets([{ name: 'Gore', type: 'F' }], index)
+    assert.deepEqual(out, [{ name: 'Gore', type: 'F', originals: ['Gore'] }])
+    assert.equal(tagSetHover(out[0]), null)
+  })
+
+  test('an output of two sets appears once, where the first set put it, with both sets\' hover data', () => {
     const index = on([consolidate('Blood', 'Gore'), transform(['Red'], ['Blood'])])
     const tags = [{ name: 'Red', type: 'F' }, { name: 'Fluff', type: 'F' }, { name: 'Gore', type: 'F' }]
     assert.deepEqual(applyTagSets(tags, index), [
       { name: 'Red', type: 'F' },
-      { name: 'Blood', type: 'F', originals: ['Gore'], addedFor: ['Red'] },
       { name: 'Fluff', type: 'F' },
+      { name: 'Blood', type: 'F', originals: ['Gore'], addedFor: ['Red'] },
     ])
   })
 
@@ -344,7 +382,29 @@ describe('applyTagSets: across sets', () => {
     assert.deepEqual(applyTagSets(once, index), once)
   })
 
-  test('two sets sharing an input: "Added for" names only tags still on the work', () => {
+  test('running again over a result that went through several sets changes nothing', () => {
+    const index = on([
+      transform(['Fluff'], ['Soft']),
+      consolidate('Gentle', 'Soft'),
+      consolidate('Blood', 'Gore'),
+      deconstruct('Blood', 'Red', 'Wet'),
+      transform(['Red'], [{ name: 'Crimson', type: 'C' }]),
+    ])
+    const once = applyTagSets([{ name: 'Fluff', type: 'F' }, { name: 'Gore', type: 'F' }, { name: 'Angst', type: 'F' }], index)
+    assert.deepEqual(names(once), ['Crimson', 'Fluff', 'Gentle', 'Red', 'Wet', 'Angst'])
+    assert.deepEqual(applyTagSets(once, index), once)
+  })
+
+  test('a tag a later set replaces is left out of "Added for"', () => {
+    const index = on([transform(['Gore', 'Fluff'], ['Crimson']), consolidate('Blood', 'Gore')])
+    assert.deepEqual(applyTagSets([{ name: 'Fluff', type: 'F' }, { name: 'Gore', type: 'F' }], index), [
+      { name: 'Fluff', type: 'F' },
+      { name: 'Crimson', type: 'F', addedFor: ['Fluff'] },
+      { name: 'Blood', type: 'F', originals: ['Gore'] },
+    ])
+  })
+
+  test('a tag an earlier set removed still fires a later set, which says nothing of it', () => {
     const index = on([consolidate('Blood', 'Gore'), transform(['Gore', 'Fluff'], ['Crimson'])])
     assert.deepEqual(applyTagSets([{ name: 'Fluff', type: 'F' }, { name: 'Gore', type: 'F' }], index), [
       { name: 'Fluff', type: 'F' },
@@ -353,21 +413,20 @@ describe('applyTagSets: across sets', () => {
     ])
   })
 
-  test('a tag one set keeps on the work stays when another set removes it', () => {
-    const index = on([consolidate('X', 'Blood'), deduplicate('Blood', 'Gore')])
-    assert.deepEqual(applyTagSets([{ name: 'Blood', type: 'F' }, { name: 'Gore', type: 'F' }], index), [
-      { name: 'Blood', type: 'F', originals: ['Blood', 'Gore'] },
-      { name: 'X', type: 'F', originals: ['Blood'] },
-    ])
+  test('outputs placed after the same tag by several sets keep the sets\' order', () => {
+    const index = on([consolidate('Blood', 'Gore'), transform(['Gore'], ['Crimson']), deconstruct('Gore', 'Red', 'Wet')])
+    assert.deepEqual(names(applyTagSets([{ name: 'Gore', type: 'F' }, { name: 'Fluff', type: 'F' }], index)), ['Blood', 'Crimson', 'Red', 'Wet', 'Fluff'])
   })
 
-  test('a prime that is another set\'s synonym stays only while its own set fires', () => {
-    const index = on([BLOOD, consolidate('Gore', 'Guts'), consolidate('Viscera', 'Blood')])
-    assert.deepEqual(applyTagSets([{ name: 'Gore', type: 'F' }, { name: 'Blood', type: 'F' }], index), [
-      { name: 'Blood', type: 'F', originals: ['Gore', 'Blood'] },
-      { name: 'Viscera', type: 'F', originals: ['Blood'] },
+  test('a prime an earlier set keeps can go on to be replaced, with everything it stood for', () => {
+    const tags = [{ name: 'Blood', type: 'F' }, { name: 'Gore', type: 'F' }]
+    assert.deepEqual(applyTagSets(tags, on([deduplicate('Blood', 'Gore'), consolidate('X', 'Blood')])), [
+      { name: 'X', type: 'F', originals: ['Blood', 'Gore'] },
     ])
-    assert.deepEqual(names(applyTagSets([{ name: 'Blood', type: 'F' }], index)), ['Viscera'])
+    assert.deepEqual(applyTagSets(tags, on([consolidate('X', 'Blood'), deduplicate('Blood', 'Gore')])), [
+      { name: 'X', type: 'F', originals: ['Blood'] },
+      { name: 'Gore', type: 'F' },
+    ])
   })
 
   test('an output two sets add with different types takes the earliest set\'s place and type', () => {

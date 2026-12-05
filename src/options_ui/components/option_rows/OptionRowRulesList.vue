@@ -5,7 +5,7 @@ import { alwaysReplacedBy, matchesById, replacedRuleNote, ruleHighlightColor, ru
 
 import type { KeySort, RuleSortKey } from '../../model/listView.ts'
 
-import { heldOrderStale, holdWithout, RULE_SORTS, rulePriorityCell, shownRules, UNSORTED } from '../../model/listView.ts'
+import { heldOrderStale, holdWithout, listCount, RULE_SORTS, rulePriorityCell, shownRules, UNSORTED } from '../../model/listView.ts'
 
 const { filters, colors } = useOption('rules')
 const defaults = useRulePriorityDefaults()
@@ -62,12 +62,7 @@ function remove(at: number, rule: Rule) {
   hold.value = holdWithout(hold.value, at)
 }
 
-const count = computed(() => {
-  if (query.value.trim())
-    return `${shown.value.length} of ${filters.value.length}`
-  const total = filters.value.length
-  return total ? `${total} ${total === 1 ? 'rule' : 'rules'}` : 'none yet'
-})
+const count = computed(() => listCount(query.value, shown.value.length, filters.value.length, ['rule', 'rules']))
 
 /**
  * Each row is the rule's action, its priority, its text with its matcher (and
