@@ -7,7 +7,7 @@ import MdiFastForward from '~icons/mdi/fast-forward.jsx'
 import type { MarkGridChange, MarkId, WorkMarks, WorkProgress } from '#common'
 import type { MenuItem } from '#content_script/contextMenu.js'
 
-import { describeProgress, entityIdFromURL, entityKey, findExactRule, getArchiveLink, localMarkIds, markChangesMessage, markClears, markDescription, markGroup, markItems, markLabel, markRoot, markTracksProgress, offeredMarkIds, offersMarkForLater, options, parseUser, progressFor, progressMarkIds, READ_MARK, readiness, readinessColor, ruleBehavior, ruleIndicatorBehavior, ruleTargetColor, SAVED_MARK, toast, todayEpochDays } from '#common'
+import { cache, describeProgress, entityIdFromURL, entityKey, findExactRule, getArchiveLink, listRemoval, localMarkIds, markChangesMessage, markClears, markDescription, markGroup, markItems, markLabel, markRoot, markTracksProgress, offeredMarkIds, offersMarkForLater, options, parseUser, progressFor, progressMarkIds, READ_MARK, readiness, readinessColor, removalForm, ruleBehavior, ruleIndicatorBehavior, ruleTargetColor, SAVED_MARK, toast, todayEpochDays, toShortId } from '#common'
 import { fetchArchiveDocument } from '#content_script/archiveDoc.ts'
 import { readChapterCounts } from '#content_script/blurb.js'
 import { lastFloatingPoint } from '#content_script/contextMenu.js'
@@ -24,7 +24,7 @@ import {
 import { linkedTo } from '#content_script/lists/openLink.ts'
 import { ownMarkedForLaterPage, putOnMarkedForLater } from '#content_script/markedForLaterCopy.ts'
 import { loadMarkedForLaterIndex, noteMarkedForLater, onSavedChange, savedFromIndex } from '#content_script/markedForLaterIndex.js'
-import { submitMark } from '#content_script/markForLater.js'
+import { MarkRequestError, NOT_SIGNED_IN, submitForm, submitMark } from '#content_script/markForLater.js'
 import { buildMarkForLaterButton } from '#content_script/markForLaterButton.tsx'
 import { retireMarkGridHost, setMarkGridHost } from '#content_script/markGrid.tsx'
 import { markIcon } from '#content_script/markIcons.js'
@@ -178,6 +178,25 @@ async function fetchWorkMarkState(workId: string): Promise<boolean | null> {
   // view_adult skips the adult-content interstitial, which omits the mark button.
   const doc = await fetchArchiveDocument(getArchiveLink(`/works/${workId}?view_adult=true`))
   return parseMarkedForLater(doc)
+}
+
+/**
+ * Take a work off the reader's Marked for Later list on AO3. A work AO3 deleted
+ * has no page left to mark read, so it comes off by its history entry, the way
+ * the list's own Delete from History button takes it off; one whose entry
+ * isn't known has nothing on AO3 to ask, and comes off this device alone.
+ */
+async function takeOffList(workId: string): Promise<void> {
+  const sid = toShortId(workId)
+  const removal = listRemoval(workId, sid ? (await cache.get('deletedWorks'))[sid] : undefined)
+  if (removal.how === 'mark')
+    return submitMark(workId, false)
+  if (removal.how === 'local')
+    return
+  const userId = parseUser(document)?.userId
+  if (!userId)
+    throw new MarkRequestError(NOT_SIGNED_IN)
+  await submitForm(removalForm(removal, userId)!)
 }
 
 /**
@@ -984,7 +1003,7 @@ abstract class FilterEntityToolbar extends Unit {
     state.busy = true
     savedState.set(id, state)
     try {
-      await submitMark(id, save)
+      await (save ? submitMark(id, true) : takeOffList(id))
       state.saved = save
       // We now know this work's state first-hand, so future opens skip the check.
       state.known = true

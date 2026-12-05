@@ -57,12 +57,10 @@ const problems = computed(() => {
   if (!report)
     return []
   return [
-    ...report.archiveFailed.map(entry => ({ ...entry, archive: true })),
-    ...report.skipped.map(entry => ({ ...entry, archive: false })),
+    ...report.archiveFailed.map(entry => ({ workId: entry.workId, reason: `Not sent to AO3: ${entry.reason}` })),
+    ...report.skipped,
   ]
 })
-
-const showProblems = ref(false)
 </script>
 
 <template>
@@ -125,22 +123,7 @@ const showProblems = ref(false)
         <Callout v-else-if="changeReport.stopped" severity="neutral">
           <p>{{ IMPORT_STOPPED }}</p>
         </Callout>
-        <div v-if="problems.length" flex="~ col gap-1">
-          <Button variant="link" self-start p-0 @click.prevent="showProblems = !showProblems">
-            {{ problems.length.toLocaleString() }} {{ problems.length === 1 ? 'work needs' : 'works need' }} a look
-            <Icon :class="showProblems ? 'i-mdi-chevron-up' : 'i-mdi-chevron-down'" ml-1 />
-          </Button>
-          <ul v-if="showProblems" flex="~ col gap-1" max-h-64 overflow-y-auto text="[12px]" leading="[16px]">
-            <li v-for="problem in problems" :key="`${problem.workId}-${problem.reason}`" flex="~ col">
-              <ArchiveLink :path="`/works/${problem.workId}`">
-                Work {{ problem.workId }}
-              </ArchiveLink>
-              <span text="[11.5px] muted-fg" leading="[16px]">
-                {{ problem.archive ? `Not sent to AO3: ${problem.reason}` : problem.reason }}
-              </span>
-            </li>
-          </ul>
-        </div>
+        <WorkProblems :problems="problems" />
       </div>
     </template>
   </OptionRow>

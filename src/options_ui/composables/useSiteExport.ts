@@ -1,10 +1,12 @@
 import type { CopySettled, JoinedSavedList, SnapshotDescriptor, StoredListRef } from '#common'
+import type { ListRunProgress, RetryRemovalsReport } from '#content_script/listRemovals.ts'
 import type { ListRefresh } from '#content_script/searchView/listRefresh.ts'
 import type { ChangeImportProgress, ChangeImportReport } from '#content_script/siteExport/importChanges.js'
 import type { ExportJobPhase, JobStatus } from '#content_script/siteExport/job.js'
 import type { CachingBuckets, WorkTextUsage } from '#content_script/siteExport/workText.js'
 
-import { alreadyTracked, cache, copyKeyOf, copyOwner, getArchiveLink, joinSavedLists, listCopies, listUrlFor, planRemoveList, planTrackCopy, REVIEW_SOURCE_ID, storedListRefs, timeAgo, toast, utcToday } from '#common'
+import { alreadyTracked, cache, copyKeyOf, copyOwner, getArchiveLink, joinSavedLists, listCopies, listUrlFor, options, planRemoveList, planTrackCopy, REVIEW_SOURCE_ID, storedListRefs, timeAgo, toast, utcToday } from '#common'
+import { pendingRemovals, retryRemovals as retryListRemovals } from '#content_script/listRemovals.ts'
 import { PAGE_RUN } from '#content_script/pageRun.ts'
 import { blurbOrphans, discardOrphanedBlurbs } from '#content_script/searchView/blurbStore.js'
 import { deleteSnapshot, listSnapshots, snapshotWorkIds } from '#content_script/searchView/cache.js'
@@ -25,6 +27,7 @@ import { changeImportView } from '../model/changeImport.ts'
 import { foreignView, jobView, offReason } from '../model/jobView.ts'
 import { withReads } from '../model/preload.ts'
 import { PROFILE_LISTS } from '../model/profileLists.ts'
+import { describeRemovalReport, removalRetryView } from '../model/removalRetry.ts'
 import { REVIEW_NAME } from '../model/review.ts'
 import { copyTitle, savedListRows, titlePlaceholder } from '../model/savedListRows.ts'
 import { useSavedLists } from './useSavedLists.ts'
@@ -117,6 +120,23 @@ const changeProgress = shallowRef<ChangeImportProgress | null>(null)
 /** The running import's Stop, and whether it has been pressed. */
 let changeStop: AbortController | null = null
 const stoppingChanges = ref(false)
+
+/**
+ * Retry Failed Removals, kept here for the same reason as the import: the
+ * last one's report, and the one running now — how far it has got, and its
+ * Stop.
+ */
+const removalReport = shallowRef<RetryRemovalsReport | null>(null)
+const retryingRemovals = ref(false)
+const removalProgress = shallowRef<ListRunProgress | null>(null)
+let removalStop: AbortController | null = null
+const stoppingRemovals = ref(false)
+/** How many works on Marked for Later carry a read mark: what a retry would take off ({@link pendingRemovals}). */
+const removalCount = ref(0)
+
+async function countRemovals(): Promise<void> {
+  removalCount.value = (await pendingRemovals()).length
+}
 
 /**
  * The saved lists, read here so a stored list can say which saved list it is,
@@ -229,7 +249,7 @@ subscribeJob((next) => {
  */
 const now = ref(Date.now())
 watchEffect((onCleanup) => {
-  if (!status.value.waitingUntil && !changeProgress.value?.waitingUntil)
+  if (!status.value.waitingUntil && !changeProgress.value?.waitingUntil && !removalProgress.value?.waitingUntil)
     return
   now.value = Date.now()
   const timer = setInterval(() => {
@@ -252,6 +272,9 @@ const reads = computed(() => status.value.reads)
 
 /** The import of changes being taken in, as its row's line shows it ({@link changeImportView}). */
 const changeImport = computed(() => changeImportView(changeProgress.value, now.value, stoppingChanges.value))
+
+/** Retry Failed Removals, as the Marked for Later tile's line shows it ({@link removalRetryView}). */
+const removalRetry = computed(() => removalRetryView(removalProgress.value, now.value, stoppingRemovals.value))
 
 /**
  * The refresh claims of the stored lists that share their refresh between
@@ -346,6 +369,7 @@ async function reload(): Promise<void> {
     return row
   })
   loading.value = false
+  await countRemovals()
 }
 
 function summarize(row: SiteExportListRow): string {
@@ -401,6 +425,15 @@ void loadJob().then(reload)
 cache.addListener((change) => {
   if ('searchLists' in change)
     void reload()
+  else if ('markedForLater' in change || 'deletedWorks' in change)
+    void countRemovals()
+})
+
+// Marking a work read, or the reader becoming known, changes what a retry of
+// the removals would take off.
+options.addListener((change) => {
+  if ('workMarks' in change || 'user' in change)
+    void countRemovals()
 })
 
 export function useSiteExport() {
@@ -422,6 +455,11 @@ export function useSiteExport() {
     importingChanges,
     changeImport,
     stoppingChanges,
+    removalReport,
+    retryingRemovals,
+    removalRetry,
+    stoppingRemovals,
+    removalCount,
 
     /**
      * Pre-load: read the tracked lists' records up to date, as the review does
@@ -651,6 +689,48 @@ export function useSiteExport() {
         return
       stoppingChanges.value = true
       changeStop.abort()
+    },
+
+    /**
+     * Retry Failed Removals ({@link file://../../content_script/listRemovals.ts}):
+     * ask AO3 again to take every work marked read off Marked for Later, and let
+     * each it takes off go from the stored copy.
+     */
+    async retryRemovals() {
+      if (retryingRemovals.value)
+        return
+      retryingRemovals.value = true
+      removalReport.value = null
+      removalStop = new AbortController()
+      try {
+        const report = await retryListRemovals({
+          signal: removalStop.signal,
+          onProgress: (progress) => {
+            removalProgress.value = progress
+          },
+        })
+        removalReport.value = report
+        const type = report.failed.length || report.rateLimited ? 'error' : report.stopped ? undefined : 'success'
+        toast(describeRemovalReport(report), { type })
+      }
+      catch (err) {
+        toast(err instanceof Error ? err.message : 'The removals could not be retried.', { type: 'error' })
+      }
+      finally {
+        retryingRemovals.value = false
+        removalProgress.value = null
+        removalStop = null
+        stoppingRemovals.value = false
+      }
+      await reload()
+    },
+
+    /** Stop the running retry: a request already out is let finish, and nothing more is asked. */
+    stopRemovals() {
+      if (!removalStop || stoppingRemovals.value)
+        return
+      stoppingRemovals.value = true
+      removalStop.abort()
     },
 
     /**

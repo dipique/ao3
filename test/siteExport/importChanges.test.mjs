@@ -2,10 +2,12 @@ import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 
 import { ARCHIVE_UNAVAILABLE, NO_ARCHIVE_TAB } from '../../src/common/markedForLater.ts'
+import { packOrderedIds } from '../../src/common/workId.ts'
 import { createDefaultMarks, markItems, packIds, setMark } from '../../src/common/workMarks.ts'
 import { MAX_WAIT_MS, WAIT_BUDGET } from '../../src/content_script/archiveFetch.ts'
 import { NO_LONGER_READ } from '../../src/content_script/siteExport/replay.ts'
 import { installMock } from '../e2e/helpers.mjs'
+import { installArchive } from './archiveRig.mjs'
 import { loadModuleInPage, skipWithoutChrome } from './helpers.mjs'
 
 /**
@@ -67,86 +69,6 @@ function op(id, at, workId, kind, payload = { markId: 'boring', on: true }) {
 /** The file the exported page hands back. */
 function file(ops, { sourceId = 'marked-for-later', exportedAt = AT, v = 1 } = {}) {
   return JSON.stringify({ v, sourceId, exportedAt, ops })
-}
-
-/**
- * Everything the module reaches that isn't storage, installed in the page after
- * {@link installMock} and before the bundle.
- *
- * `archive` is what AO3 answers a mark request with — `'ok'`, a status, a
- * `{ status, retryAfter }` for a refusal that says how long to wait, or
- * `'network'` for a request that never gets an answer at all — and `token` the
- * same for the token it hands out first. `queue` and `tokenQueue` are answers
- * given first, one per request, before those take over. `reachable` is whether
- * AO3 answers anything at all, which is what a `HEAD` asks. `tabs` is the
- * reader's open AO3 tabs and what each would say if asked: an answer, its
- * `answers` one per message before that, or `'silent'` for a tab with no
- * content script under it.
- *
- * Each request is noted with the time on the pacing's clock, and with every
- * storage key written before it went out. `duringMark` is storage something
- * else writes while the first mark request is out, such as a scrape landing,
- * and `stopOnMark` the mark request, counting from one, during which the
- * reader presses Stop.
- */
-function installArchive() {
-  const state = { fetches: [], sent: [], sentAt: [], archive: 'ok', token: 'ok', queue: [], tokenQueue: [], reachable: true, tabs: [], duringMark: null, stopOnMark: 0, marks: 0 }
-  window.__archive = state
-
-  const answer = (outcome, body = '') => {
-    if (outcome === 'network')
-      throw new TypeError('Failed to fetch')
-    if (outcome === 'ok')
-      return new Response(body, { status: 200, headers: { 'content-type': 'application/json' } })
-    const { status, retryAfter } = typeof outcome === 'number' ? { status: outcome } : outcome
-    return new Response('', { status, headers: retryAfter ? { 'Retry-After': retryAfter } : {} })
-  }
-
-  window.fetch = async (url, init = {}) => {
-    const href = String(url)
-    state.fetches.push({
-      url: href,
-      method: init.method ?? 'GET',
-      body: String(init.body ?? ''),
-      at: window.__now,
-      written: window.__writes.flatMap(Object.keys),
-    })
-    if (init.method === 'HEAD') {
-      if (!state.reachable)
-        throw new TypeError('Failed to fetch')
-      return new Response(null, { status: 200 })
-    }
-    if (href.includes('token_dispenser'))
-      return answer(state.tokenQueue.length ? state.tokenQueue.shift() : state.token, '{"token":"a-token"}')
-    if (state.duringMark) {
-      await window.browser.storage.local.set(state.duringMark)
-      state.duringMark = null
-    }
-    if (++state.marks === state.stopOnMark)
-      window.__stop.abort()
-    return answer(state.queue.length ? state.queue.shift() : state.archive)
-  }
-
-  const tabs = {
-    query: async () => state.tabs.map(tab => ({ id: tab.id, discarded: false })),
-    sendMessage: async (tabId, message) => {
-      state.sent.push({ tabId, message })
-      state.sentAt.push(window.__now)
-      const tab = state.tabs.find(entry => entry.id === tabId)
-      const said = tab?.answers?.length ? tab.answers.shift() : tab?.answer
-      if (!tab || said === 'silent')
-        throw new Error('Could not establish connection. Receiving end does not exist.')
-      return said
-    },
-  }
-
-  // Layered over the mock rather than folded into it: `browser.tabs` is the one
-  // API this module needs that no other test in the rig does.
-  const patched = new Proxy(window.browser, {
-    get: (target, prop) => (prop === 'tabs' ? tabs : target[prop]),
-  })
-  window.browser = patched
-  window.chrome = patched
 }
 
 describe('siteExport/importChanges', { skip }, () => {
@@ -273,6 +195,16 @@ describe('siteExport/importChanges', { skip }, () => {
     assert.ok(index, 'the index should have been corrected')
     assert.equal(index.updatedAt, AT - 60_000, 'a correction is not a fresh scrape')
     assert.equal(index.ids, packIds(new Set(['12'])))
+  })
+
+  test('a work AO3 was told about leaves the stored copy of the list too, so its view agrees', async () => {
+    const key = 'marked-for-later:reader'
+    await reset({ store: { ...seed({ listed: ['11', '12'] }), 'cache.searchLists': { [key]: { v: 3, scrapedAt: AT - 60_000, ids: packOrderedIds(['11', '12']) } } } })
+    await run(file([op('a', AT, '11', 'markAsRead')]))
+
+    const { 'cache.searchLists': lists } = await page.evaluate(() => window.browser.storage.local.get('cache.searchLists'))
+    assert.equal(lists[key].ids, packOrderedIds(['12']))
+    assert.equal(lists[key].scrapedAt, AT - 60_000, 'taking a work off is no read of the list')
   })
 
   test('a scrape that lands while AO3 is being told is corrected, not overwritten', async () => {
@@ -587,7 +519,7 @@ describe('siteExport/importChanges', { skip }, () => {
       assert.equal(report.toldArchive, 1)
       assert.equal(report.viaTab, 1)
       assert.equal(report.archiveFailed.length, 0)
-      assert.deepEqual(await delegated(), [{ tabId: 7, message: { submitMark: ['11', false] } }])
+      assert.deepEqual(await delegated(), [{ tabId: 7, message: { submitListForm: [{ path: '/works/11/mark_as_read', method: 'patch' }] } }])
       const [ledger] = await writes('cache.appliedChangeOps')
       assert.deepEqual(ledger, ['a'], 'both halves happened, so it is done')
     })

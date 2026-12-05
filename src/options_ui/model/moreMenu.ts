@@ -5,13 +5,14 @@ import { sentence } from './phrases.ts'
 /**
  * A stored list's More menu: what its offline copy offers beyond the buttons
  * beside it. A profile list's tile offers the list refreshed first, a retry of
- * the works that failed, a download without refreshing, and its removal. This
+ * the works that failed, a download without refreshing, and its removal;
+ * Marked for Later's also offers to retry the removals that failed. This
  * review offers only the two that work from what its window holds: no one
  * listing is behind it to refresh, and opening the review is what replaces it.
  */
 
 /** What More can hold, in the order it holds them. */
-export type MoreItemKind = 'refresh-first' | 'retry' | 'download-cached' | 'remove'
+export type MoreItemKind = 'refresh-first' | 'retry' | 'retry-removals' | 'download-cached' | 'remove'
 
 /**
  * What More offers for a copy: the works a retry asks for again, a cached one
@@ -37,6 +38,16 @@ export interface MoreMenuInput extends MoreCounts {
   off: string | null
   /** Why refreshing first is off, where the list gives its own reason; `off` without one. */
   refreshOff?: string | null
+  /**
+   * Marked for Later's alone: how many works on it carry a read mark, which
+   * Retry Failed Removals would take off. Undefined for every other list.
+   */
+  removals?: number
+  /**
+   * Why retrying removals is off: its own run. It works on AO3's list rather
+   * than on the copy, so another list's job (`off`) leaves it on.
+   */
+  removalsOff?: string | null
 }
 
 export interface MoreItem {
@@ -51,12 +62,14 @@ export interface MoreMenu {
 }
 
 /** The menu, or null with nothing in it to offer. Removing a copy starts no job, so another's never turns it off. */
-export function moreMenu({ refresh, remove, retry, cached, off, refreshOff }: MoreMenuInput): MoreMenu | null {
+export function moreMenu({ refresh, remove, retry, cached, off, refreshOff, removals, removalsOff }: MoreMenuInput): MoreMenu | null {
   const items: MoreItem[] = []
   if (refresh)
     items.push({ kind: 'refresh-first', off: refreshOff ?? off })
   if (retry)
     items.push({ kind: 'retry', off })
+  if (removals)
+    items.push({ kind: 'retry-removals', off: removalsOff ?? null })
   if (cached)
     items.push({ kind: 'download-cached', off })
   if (remove)
@@ -64,6 +77,6 @@ export function moreMenu({ refresh, remove, retry, cached, off, refreshOff }: Mo
   if (!items.length)
     return null
 
-  const purposes = [refresh && 'refresh the list first', 'retry failed works', 'download without refreshing', remove && 'remove']
+  const purposes = [refresh && 'refresh the list first', 'retry failed works', removals !== undefined && 'retry failed removals', 'download without refreshing', remove && 'remove']
   return { title: sentence(purposes.filter(Boolean).join(', ')), items }
 }

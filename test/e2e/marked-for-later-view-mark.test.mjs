@@ -14,6 +14,8 @@ const RESULTS = '.AO3E--search-view--results > li.blurb'
 const KEPT = ['901', '902', '903']
 /** The work the reader marks read. */
 const TAKEN = '902'
+/** The history entry standing for {@link TAKEN} where AO3 has deleted it. */
+const READING = '41742037436'
 
 /** The reader's own Marked for Later, signed in as `me`, with the token a mark is sent with. */
 const TO_READ_PAGE = `<!doctype html>
@@ -57,7 +59,7 @@ describe('marking a work read from the Marked for Later view', { skip }, () => {
     await browser?.close()
   })
 
-  const open = async (workMarks) => {
+  const open = async (workMarks, extra = {}) => {
     const requests = []
     const tab = await openTab(browser, {
       seed: {
@@ -65,11 +67,12 @@ describe('marking a work read from the Marked for Later view', { skip }, () => {
         'option.markForLaterToolbar': false,
         'option.workMarks': workMarks,
         ...keptCopy(),
+        ...extra,
       },
       route: (url) => {
         if (url.pathname === '/users/me/readings')
           return TO_READ_PAGE
-        if (url.pathname === `/works/${TAKEN}/mark_as_read` || url.pathname === '/')
+        if (url.pathname === `/works/${TAKEN}/mark_as_read` || url.pathname === `/users/me/readings/${READING}` || url.pathname === '/')
           return '<!doctype html><title>Archive</title>'
         return null
       },
@@ -115,6 +118,33 @@ describe('marking a work read from the Marked for Later view', { skip }, () => {
         await until('the work to leave the view', async () => !(await shownIds(tab)).includes(TAKEN))
         assert.deepEqual(await shownIds(tab), KEPT.filter(id => id !== TAKEN))
         await until('the work to come off the copy', async () => !storedListIds((await stored(tab, 'cache.searchLists'))?.[KEY]).includes(TAKEN))
+        assert.ok((await toastTypes(tab)).includes('success'), 'the reader is told it worked')
+      }
+      finally {
+        await tab.close()
+      }
+    })
+  }
+
+  /**
+   * A work AO3 deleted has no page to mark read, so it comes off by its
+   * history entry, as the list's own Delete from History button takes it off;
+   * one whose entry isn't known comes off this device alone.
+   */
+  for (const { name, record, path } of [
+    { name: 'by its history entry', record: { reading: READING }, path: `/users/me/readings/${READING}` },
+    { name: 'here alone, with no history entry known', record: {}, path: null },
+  ]) {
+    test(`a work AO3 deleted comes off ${name}`, async () => {
+      const { tab, requests } = await open({ enabled: false, marks: createDefaultMarks() }, {
+        'cache.deletedWorks': { [Number(TAKEN).toString(36)]: { at: Date.now(), ...record } },
+      })
+      try {
+        await takeOffFromClock(tab)
+        await until('the work to leave the view', async () => !(await shownIds(tab)).includes(TAKEN))
+        await until('the work to come off the copy', async () => !storedListIds((await stored(tab, 'cache.searchLists'))?.[KEY]).includes(TAKEN))
+        const asked = requests.map(url => new URL(url).pathname).filter(p => p.startsWith('/works/') || p.startsWith('/users/me/readings/'))
+        assert.deepEqual(asked, path ? [path] : [])
         assert.ok((await toastTypes(tab)).includes('success'), 'the reader is told it worked')
       }
       finally {

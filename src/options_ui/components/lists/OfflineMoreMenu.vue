@@ -34,15 +34,19 @@ const props = withDefaults(defineProps<{
   refresh?: boolean
   /** Offer to remove the copy. */
   remove?: boolean
-}>(), { refresh: false, remove: false })
+  /** Marked for Later's alone: how many works marked read are still on it, for Retry Failed Removals. */
+  removals?: number
+  /** Why Retry Failed Removals is off: its own run. */
+  removalsOff?: string | null
+}>(), { refresh: false, remove: false, removals: undefined, removalsOff: null })
 
-const { refreshAndCache, cacheWorks, downloadCached, deleteList } = useSiteExport()
+const { refreshAndCache, cacheWorks, downloadCached, deleteList, retryRemovals } = useSiteExport()
 
 const menu = computed(() => moreMenu(props))
 
-/** Where an item that is off has its reason said. */
+/** Where an item that is off has its reason said; Retry Failed Removals says its reason in its tooltip alone. */
 function reasonId(item: MoreItem): string | undefined {
-  if (!item.off)
+  if (!item.off || item.kind === 'retry-removals')
     return undefined
   return item.kind === 'refresh-first' ? props.refreshOffId ?? props.offId : props.offId
 }
@@ -53,6 +57,7 @@ type JobItem = Exclude<MoreItemKind, 'remove'>
 const JOBS: Record<JobItem, { name: string, start: (row: SiteExportListRow) => unknown }> = {
   'refresh-first': { name: 'Refresh the list first', start: refreshAndCache },
   'retry': { name: 'Retry failed works now', start: row => cacheWorks(row, { retryNow: true }) },
+  'retry-removals': { name: 'Retry Failed Removals', start: () => retryRemovals() },
   'download-cached': { name: 'Download without refreshing', start: downloadCached },
 }
 
@@ -124,6 +129,10 @@ const ARMED = '!bg-armed !text-armed-fg [&>*]:!text-armed-fg'
           <span v-else-if="item.kind === 'retry'" :class="NOTE">
             Skip the retry delay on the {{ retry.toLocaleString() }}
             {{ retry === 1 ? 'work' : 'works' }} that failed to cache.
+          </span>
+          <span v-else-if="item.kind === 'retry-removals'" :class="NOTE">
+            Ask AO3 again to take off the {{ (removals ?? 0).toLocaleString() }}
+            {{ removals === 1 ? 'work' : 'works' }} marked read that {{ removals === 1 ? 'is' : 'are' }} still on the list.
           </span>
           <span v-else :class="NOTE">
             Download already-cached works without checking for updates. Fastest option.

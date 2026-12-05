@@ -66,6 +66,20 @@ describe('a More menu', () => {
     assert.deepEqual(review({ off: OFF }).items, [{ kind: 'retry', off: OFF }, { kind: 'download-cached', off: OFF }])
   })
 
+  test('Marked for Later\'s offers to retry its removals only while works on it are marked read', () => {
+    assert.deepEqual(kinds(tile({ removals: 3 })), ['refresh-first', 'retry', 'retry-removals', 'download-cached', 'remove'])
+    assert.deepEqual(kinds(tile({ removals: 0 })), kinds(tile()))
+    assert.equal(tile({ removals: 0 }).title, tile({ removals: 3 }).title, 'the tooltip says what the menu is for')
+    assert.notEqual(tile({ removals: 0 }).title, tile().title, 'a list with no removals to retry doesn\'t offer them')
+  })
+
+  test('retrying removals is no job on the copy, so another list\'s job leaves it on; its own run turns it off', () => {
+    const RUNNING = 'off while the works marked read are taken off'
+    const item = input => tile({ removals: 3, ...input }).items.find(entry => entry.kind === 'retry-removals')
+    assert.deepEqual(item({ off: OFF }), { kind: 'retry-removals', off: null })
+    assert.deepEqual(item({ removalsOff: RUNNING }), { kind: 'retry-removals', off: RUNNING })
+  })
+
   test('a list that can\'t be refreshed turns off refreshing first alone, with its own reason; the rest work from the copy as it is', () => {
     const needs = 'off while Work marks, under Reading, is switched off'
     assert.deepEqual(tile({ refreshOff: needs }).items, [

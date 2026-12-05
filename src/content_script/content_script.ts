@@ -7,7 +7,7 @@ import type { RunProgress } from './runProgress.ts'
 import { setMenusEnabled } from './contextTrigger.tsx'
 import { applyDarkSkin, applyRememberedDarkSkin } from './darkSkin.ts'
 import { readListLinks } from './lists/openLink.ts'
-import { serveMarkRequests } from './markForLater.ts'
+import { serveListForms } from './markForLater.ts'
 import { captureSearchBaseline, installPendingSearch } from './pendingSearch.ts'
 import { NO_RUNS, runAsked, runFinished, runProgressMarks, runStarted } from './runProgress.ts'
 import { settleSearchView } from './searchView/host.tsx'
@@ -174,7 +174,7 @@ applyRememberedDarkSkin()
 // from the options page; this is where it goes if AO3 ever stops accepting a
 // POST that arrives with no `Origin` and no `Referer`. See
 // {@link file://./markForLater.ts} for who asks and when.
-serveMarkRequests()
+serveListForms()
 
 // The "your search filters changed" prompt and its Ctrl/⌘+Enter shortcut.
 installPendingSearch()

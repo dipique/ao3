@@ -1,3 +1,4 @@
+import type { ListRunProgress } from '../../content_script/listRemovals.ts'
 import type { ChangeImportProgress } from '../../content_script/siteExport/importChanges.ts'
 import type { JobView } from './jobView.ts'
 
@@ -37,15 +38,24 @@ export const IMPORT_STOPPED = `Stopped. ${KEPT_FOR_NEXT_IMPORT}`
  * so in place of any countdown, until the request already out has finished.
  */
 export function changeImportView(progress: ChangeImportProgress | null, now: number, stopping = false): JobView {
+  return requestRunView(CHANGE_IMPORT_LABEL, progress && (stopping ? CHANGE_IMPORT_LINE.stopping : CHANGE_IMPORT_LINE[progress.step]), progress, now, stopping)
+}
+
+/**
+ * A run of requests to AO3 drawn as a job's line ({@link changeImportView}):
+ * `label` names its bar and `line` says what it is doing. Idle while
+ * `progress` is null.
+ */
+export function requestRunView(label: string, line: string | null, progress: ListRunProgress | null, now: number, stopping = false): JobView {
   const view: JobView = {
     key: null,
     name: '',
     phase: null,
-    label: CHANGE_IMPORT_LABEL,
+    label,
     state: progress ? 'running' : 'idle',
     done: progress?.done ?? 0,
     total: progress?.total ?? 0,
-    line: !progress ? '' : stopping ? CHANGE_IMPORT_LINE.stopping : CHANGE_IMPORT_LINE[progress.step],
+    line: progress ? line ?? '' : '',
     warnings: [],
     failures: { shown: [], more: 0 },
   }

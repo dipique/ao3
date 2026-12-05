@@ -5,6 +5,7 @@ import type { SiteExportListRow } from '../../composables/useSiteExport.ts'
 import type { ProfileListId, ProfileTileView } from '../../model/profileLists.ts'
 
 import { sentence, withReason } from '../../model/phrases.ts'
+import { REMOVALS_RUNNING } from '../../model/removalRetry.ts'
 
 /**
  * One of the reader's own profile lists, as a tile: what it is, its offline
@@ -25,7 +26,10 @@ const props = defineProps<{
   loading: boolean
 }>()
 
-const { refreshList, cacheWorks, downloadSite, stop, cancel, cancelForeign, foreign, resume, discard } = useSiteExport()
+const { refreshList, cacheWorks, downloadSite, stop, cancel, cancelForeign, foreign, resume, discard, removalCount, retryingRemovals } = useSiteExport()
+
+/** Marked for Later's alone: how many works on it a retry of its removals would take off. */
+const removals = computed(() => (props.tile.id === 'marked-for-later' ? removalCount.value : undefined))
 
 const { id, visible, titleHtml, subtitleHtml } = useSearchableRow(() => ({ title: props.tile.name, subtitle: props.tile.note }), () => props.tile.id)
 
@@ -138,6 +142,8 @@ function run(start: (row: SiteExportListRow) => unknown): void {
       </template>
     </SiteExportProgress>
 
+    <RemovalRetry v-if="tile.id === 'marked-for-later'" />
+
     <!-- Said where the reader is looking, beside the buttons they turn off. -->
     <p v-if="tile.refreshNeeds" class="tile__off">
       <SeverityGlyph severity="neutral" shrink-0 />
@@ -195,6 +201,8 @@ function run(start: (row: SiteExportListRow) => unknown): void {
         :off-id="offlineOffId"
         :refresh-off="tile.refreshOff"
         :refresh-off-id="refreshOffId"
+        :removals="removals"
+        :removals-off="retryingRemovals ? REMOVALS_RUNNING : null"
         refresh
         remove
       />

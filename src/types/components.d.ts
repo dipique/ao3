@@ -140,6 +140,7 @@ declare module 'vue' {
     RekaTooltipProvider: typeof import('reka-ui')['TooltipProvider']
     RekaTooltipRoot: typeof import('reka-ui')['TooltipRoot']
     RekaTooltipTrigger: typeof import('reka-ui')['TooltipTrigger']
+    RemovalRetry: typeof import('./../options_ui/components/lists/RemovalRetry.vue')['default']
     ReviewCell: typeof import('./../options_ui/components/lists/ReviewCell.vue')['default']
     RuleTimings: typeof import('./../options_ui/components/RuleTimings.vue')['default']
     SavedListItem: typeof import('./../options_ui/components/lists/SavedListItem.vue')['default']
@@ -159,5 +160,6 @@ declare module 'vue' {
     TagSuggestBox: typeof import('./../options_ui/components/basic/TagSuggestBox.vue')['default']
     Tooltip: typeof import('./../options_ui/components/basic/Tooltip.vue')['default']
     TopBar: typeof import('./../options_ui/components/shell/TopBar.vue')['default']
+    WorkProblems: typeof import('./../options_ui/components/site_export/WorkProblems.vue')['default']
   }
 }

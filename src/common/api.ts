@@ -1,4 +1,5 @@
 import type { Tag } from './data.ts'
+import type { ArchiveForm } from './markedForLater.ts'
 import type { RuleTiming } from './ruleTiming.ts'
 import type { UsagePart } from './syncCodec.ts'
 import type { AnswerRefusal } from './syncConsistency.ts'
@@ -165,10 +166,11 @@ export const api = /* @__PURE__ */ createAPI<{
   runMigrations: () => Promise<void>
 
   /**
-   * Take a work on or off Marked for Later from a tab that is already on AO3.
-   * Sent to a tab, never to the background; `undefined` where nothing answered.
+   * Post one of the forms that put a work on Marked for Later or take it off,
+   * from a tab that is already on AO3. Sent to a tab, never to the background;
+   * `undefined` where nothing answered.
    */
-  submitMark: (workId: string, save: boolean) => Promise<MarkDelegation | undefined>
+  submitListForm: (form: ArchiveForm) => Promise<MarkDelegation | undefined>
 
   // Sync + backups (all handled in the background context).
   // Void-ish actions return `true` so the message channel always sends a response.

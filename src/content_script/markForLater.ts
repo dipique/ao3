@@ -1,13 +1,16 @@
-import { api, ARCHIVE_UNAVAILABLE, archiveFetch, fetchToken, getArchiveLink, NO_ARCHIVE_TAB, ResponseStatusError } from '#common'
+import type { ArchiveForm } from '#common'
+
+import { api, ARCHIVE_UNAVAILABLE, archiveFetch, fetchToken, getArchiveLink, isListForm, markForm, NO_ARCHIVE_TAB, NOT_A_LIST_FORM, ResponseStatusError } from '#common'
 
 /**
- * The one request that changes a work's Marked for Later state on AO3.
+ * The requests that change the reader's Marked for Later list on AO3: a work's
+ * mark forms, and the Delete from History that takes a deleted work off.
  *
  * Its own module because it has two callers in different worlds: the work
  * toolbars, running on an AO3 page with a token in its head, and the options
- * page replaying what a reader marked inside a site export
- * ({@link file://./siteExport/importChanges.ts}), which has no AO3 page under it
- * at all. Marked for Later is the archive's own list rather than ours, so there
+ * page taking works off in bulk ({@link file://./listRemovals.ts}) — replaying
+ * what a reader marked inside a site export, or retrying the removals that
+ * failed — which has no AO3 page under it at all. Marked for Later is the archive's own list rather than ours, so there
  * should be exactly one place that says what asking it to change looks like —
  * the same reasoning that keeps our own marks behind three writers and no more
  * ({@link file://./workMarks.ts}).
@@ -19,8 +22,8 @@ import { api, ARCHIVE_UNAVAILABLE, archiveFetch, fetchToken, getArchiveLink, NO_
  * front of it.
  *
  * And there is a third world, for when the second one stops working:
- * {@link submitMarkViaTab} asks a tab that is already on AO3 to make the request
- * on the options page's behalf, and {@link serveMarkRequests} is the other end
+ * {@link submitFormViaTab} asks a tab that is already on AO3 to make the request
+ * on the options page's behalf, and {@link serveListForms} is the other end
  * of that, in the first world. Both halves of the delegation are here rather
  * than at either end of it, because between them they are one protocol and it is
  * this module's protocol. Nothing calls it while the direct request is accepted
@@ -69,18 +72,25 @@ export class MarkRequestError extends Error {
  * Toggle a work's Marked for Later state with the same request AO3's own
  * "Mark for Later" / "Mark as Read" buttons make: a PATCH (tunnelled through
  * POST + `_method`) to `/works/:id/mark_for_later` or `/works/:id/mark_as_read`.
+ */
+export function submitMark(workId: string, save: boolean): Promise<void> {
+  return submitForm(markForm(workId, save))
+}
+
+/**
+ * Post one of the forms AO3's own buttons post ({@link ArchiveForm}): the mark
+ * forms, or a deleted work's Delete from History.
  *
  * From an extension page there is no token in the document, so one is fetched
  * from AO3's dispenser — measured to answer extension-origin requests, with the
  * session cookie, in both browsers.
  */
-export async function submitMark(workId: string, save: boolean): Promise<void> {
-  const action = save ? 'mark_for_later' : 'mark_as_read'
+export async function submitForm(form: ArchiveForm): Promise<void> {
   // A token AO3 would not hand out is AO3's answer to this request too.
   const token = pageToken() ?? await fetchToken().catch((error: unknown) => {
     throw error instanceof ResponseStatusError ? new MarkRequestError(error.status, error.retryAfter) : error
   })
-  const res = await archiveFetch(getArchiveLink(`/works/${workId}/${action}`), {
+  const res = await archiveFetch(getArchiveLink(form.path), {
     method: 'POST',
     credentials: 'same-origin',
     // The action finishes by redirecting, and where it redirects *to* is the only
@@ -91,7 +101,7 @@ export async function submitMark(workId: string, save: boolean): Promise<void> {
     // own button does, one request further on than we used to go.
     redirect: 'follow',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
-    body: new URLSearchParams({ _method: 'patch', authenticity_token: token }).toString(),
+    body: new URLSearchParams({ _method: form.method, authenticity_token: token }).toString(),
   })
   // `fetch` settles on the headers, so the page the redirect landed on has not
   // been downloaded yet and never needs to be. Dropping it keeps this to roughly
@@ -166,7 +176,7 @@ const ARCHIVE_TABS = '*://*.archiveofourown.org/*'
  * Discarded tabs are left out at the query: they have no script running, and
  * messaging one would wake a page the reader put down.
  */
-export async function submitMarkViaTab(workId: string, save: boolean): Promise<void> {
+export async function submitFormViaTab(form: ArchiveForm): Promise<void> {
   const tabs = await browser.tabs.query({ url: ARCHIVE_TABS, discarded: false })
   const ids: number[] = []
   for (const tab of tabs) {
@@ -179,7 +189,7 @@ export async function submitMarkViaTab(workId: string, save: boolean): Promise<v
   for (const id of ids) {
     let answer
     try {
-      answer = await api.submitMark.sendToTab(id, workId, save)
+      answer = await api.submitListForm.sendToTab(id, form)
     }
     catch {
       // Nothing on the other end of that tab. Try the next.
@@ -199,14 +209,19 @@ export async function submitMarkViaTab(workId: string, save: boolean): Promise<v
  * Answer delegated requests, from a page that is on AO3 and can make them.
  *
  * Installed by the content script on every archive page, and reached only from
- * {@link submitMarkViaTab}. The answer goes back as a value rather than as a
+ * {@link submitFormViaTab}. The answer goes back as a value rather than as a
  * rejection because that is all that survives a trip between contexts, and the
  * far end has to tell a refusal apart from a tab that was never listening.
+ *
+ * Only the list's own forms are posted ({@link isListForm}): the page asking is
+ * the extension's, but the request goes out as the reader, from AO3 itself.
  */
-export function serveMarkRequests(): void {
-  api.submitMark.addListener(async (workId, save) => {
+export function serveListForms(): void {
+  api.submitListForm.addListener(async (form) => {
+    if (!isListForm(form))
+      return { ok: false, error: NOT_A_LIST_FORM }
     try {
-      await submitMark(workId, save)
+      await submitForm(form)
       return { ok: true }
     }
     catch (error) {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 
-import { NO_ARCHIVE_TAB } from '../../src/common/markedForLater.ts'
+import { markForm, NO_ARCHIVE_TAB, NOT_A_LIST_FORM } from '../../src/common/markedForLater.ts'
 import { loadModuleInPage, skipWithoutChrome } from '../siteExport/helpers.mjs'
 
 /**
@@ -93,7 +93,7 @@ describe('markForLater — delegation', { skip }, () => {
       { prepare: blank => blank.evaluate(installBrowser) },
     ))
     // The receiving half, as the content script installs it on every AO3 page.
-    await page.evaluate(() => window.MarkForLater.serveMarkRequests())
+    await page.evaluate(() => window.MarkForLater.serveListForms())
   }, { timeout: 120000 })
 
   after(async () => close?.())
@@ -120,16 +120,15 @@ describe('markForLater — delegation', { skip }, () => {
     token,
   )
 
-  const viaTab = (workId, save) => page.evaluate(
-    (id, on) => window.MarkForLater.submitMarkViaTab(id, on).then(() => null, error => error.message),
-    workId,
-    save,
+  const viaTab = form => page.evaluate(
+    f => window.MarkForLater.submitFormViaTab(f).then(() => null, error => error.message),
+    form,
   )
   const fetches = () => page.evaluate(() => window.__delegation.fetches)
 
   test('the tab makes the request, and says it worked', async () => {
     await reset()
-    assert.equal(await viaTab('11', false), null)
+    assert.equal(await viaTab(markForm('11', false)), null)
 
     const requests = await fetches()
     assert.equal(requests.length, 2, 'a token, then the request itself')
@@ -139,7 +138,7 @@ describe('markForLater — delegation', { skip }, () => {
 
   test('saving and finishing are the same request to different paths', async () => {
     await reset()
-    assert.equal(await viaTab('12', true), null)
+    assert.equal(await viaTab(markForm('12', true)), null)
     assert.match((await fetches()).at(-1).url, /\/works\/12\/mark_for_later$/)
   })
 
@@ -147,9 +146,24 @@ describe('markForLater — delegation', { skip }, () => {
    * The whole point of asking a page that is on AO3: it has the archive's own
    * token in its head, so there is nothing to go and fetch.
    */
+  test('a work AO3 deleted is taken off by its history entry, the same way', async () => {
+    await reset()
+    assert.equal(await viaTab({ path: '/users/me/readings/5', method: 'delete' }), null)
+    const request = (await fetches()).at(-1)
+    assert.match(request.url, /\/users\/me\/readings\/5$/)
+    assert.match(request.body, /_method=delete/)
+  })
+
+  /** A tab posts for the options page only what takes a work on or off the list. */
+  test('a tab asked to post any other form refuses, and AO3 hears nothing', async () => {
+    await reset()
+    assert.equal(await viaTab({ path: '/works/11', method: 'delete' }), NOT_A_LIST_FORM)
+    assert.deepEqual(await fetches(), [])
+  })
+
   test('a page with a token in its head does not go and ask for one', async () => {
     await reset({ token: 'the-page-token' })
-    assert.equal(await viaTab('11', false), null)
+    assert.equal(await viaTab(markForm('11', false)), null)
 
     const requests = await fetches()
     assert.equal(requests.length, 1)
@@ -158,7 +172,7 @@ describe('markForLater — delegation', { skip }, () => {
 
   test('a refusal comes back as what the archive said, not as a lost connection', async () => {
     await reset({ archive: 422 })
-    const said = await viaTab('11', false)
+    const said = await viaTab(markForm('11', false))
     assert.ok(said?.includes('422'), `the archive's answer, got ${said}`)
   })
 
@@ -169,7 +183,7 @@ describe('markForLater — delegation', { skip }, () => {
    */
   test('a tab told to slow down hands back the refusal itself, and how long to wait', async () => {
     await reset({ archive: 429, retryAfter: '7' })
-    const refusal = await page.evaluate(() => window.MarkForLater.submitMarkViaTab('11', false).then(
+    const refusal = await page.evaluate(() => window.MarkForLater.submitFormViaTab({ path: '/works/11/mark_as_read', method: 'patch' }).then(
       () => null,
       error => ({ status: error.status, retryAfter: error.retryAfter }),
     ))
@@ -178,7 +192,7 @@ describe('markForLater — delegation', { skip }, () => {
 
   test('with no AO3 tab open, the message says what to do about it', async () => {
     await reset({ tabs: [] })
-    assert.equal(await viaTab('11', false), NO_ARCHIVE_TAB.none)
+    assert.equal(await viaTab(markForm('11', false)), NO_ARCHIVE_TAB.none)
   })
 
   /**
@@ -188,7 +202,7 @@ describe('markForLater — delegation', { skip }, () => {
    */
   test('a tab that never answers is reported as a tab to reload', async () => {
     await reset({ listening: false })
-    assert.equal(await viaTab('11', false), NO_ARCHIVE_TAB.silent)
+    assert.equal(await viaTab(markForm('11', false)), NO_ARCHIVE_TAB.silent)
     assert.deepEqual(await fetches(), [], 'nothing reached the archive')
   })
 })
