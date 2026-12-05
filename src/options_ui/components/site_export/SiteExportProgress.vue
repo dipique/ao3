@@ -68,7 +68,7 @@ const showErrors = ref(false)
       <span min-w-0 flex-1 truncate :class="view.wait === 'pacing' ? 'quiet' : ''">
         <b v-if="view.wait === 'refused'" font-bold>{{ view.line }}</b>
         <template v-else>{{ view.line }}</template>
-        <template v-if="view.countdown"> — trying again in {{ view.countdown }}</template>
+        <template v-if="view.countdown"> — retrying in {{ view.countdown }}</template>
       </span>
       <span v-if="view.total" class="quiet" ws-nowrap text="[12px]" leading="[16px]" tabular-nums>
         {{ view.done.toLocaleString() }} / {{ view.total.toLocaleString() }}

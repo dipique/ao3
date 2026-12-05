@@ -670,7 +670,7 @@ async function settleRefresh(job: ExportJob, result: RefreshResult): Promise<voi
   if (result.truncated)
     warn(`Kept the first ${result.works.length} works — this list is longer than your "Maximum results" setting.`)
   if (result.recoveryBlocked)
-    warn('AO3 asked us to slow down before every read work outside your history could be fetched. The ones it didn’t reach kept their stored copies and will be tried again.')
+    warn('Partial succeess due to rate limiting.')
   if (result.loadedPages < result.fetchedPages)
     warn(`${result.fetchedPages - result.loadedPages} of ${result.fetchedPages} list pages could not be fetched, so the list may be incomplete.`)
 

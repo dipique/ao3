@@ -5,14 +5,14 @@
   <OptionCategory
     anchor="lists"
     title="Lists"
-    subtitle="The searches, tags and series you keep — reviewed for what’s new, and saved to read offline. Lists arrive from AO3 itself; this is where you look after them."
+    subtitle="Saved searches that enable central one-stop review, offline reading, and advanced filtering."
     icon="i-mdi-format-list-bulleted"
     jobs
   >
     <OptionSubsection
       anchor="review"
       title="Review"
-      subtitle="What’s new across the lists you track, a range of days at a time."
+      subtitle="Make sure you don't miss a thing in your tracked lists."
     >
       <OptionRowTrackedLists />
     </OptionSubsection>
@@ -21,7 +21,7 @@
       anchor="saved-lists"
       title="Saved lists"
       :strong="['Saved', 'Offline copy', 'Tracked']"
-      subtitle="One row per search, tag or series you keep. Every row is Saved: its works can be cached, and downloaded as an Offline copy to read anywhere. A Tracked list does all that too, and its new and updated works are gathered into your review. The title is yours to set — it is what the review’s “List source” filter calls the list."
+      subtitle="All your lists. Saved lists are created automatically when you search something AO3 doesn't natively support (like non-canonical tags). Tracked lists are tracked by you for personal review."
     >
       <SavedLists />
     </OptionSubsection>
@@ -29,7 +29,7 @@
     <OptionSubsection
       anchor="user-profile-lists"
       title="User profile lists"
-      subtitle="Your own profile pages: the two biggest lists you have, fetched only while you are signed in, and never tracked — what’s on them is your own doing, so “what’s new?” isn’t a question about them."
+      subtitle="AO3 built-in lists from your profile."
     >
       <ProfileLists />
     </OptionSubsection>
@@ -37,35 +37,35 @@
     <OptionSubsection
       anchor="offline-reading"
       title="Offline reading"
-      subtitle="Save a works list and the text of its works as one self-contained HTML file — readable anywhere, including a device with no extensions. Work text is held per work, not per list, so lists that share a work share one copy."
+      subtitle="Save a works list as one self-contained HTML file — readable anywhere, including mobile devices. These offline archives also include limited ability to track and export updates that can be imported from this extension (useful for travel)."
     >
       <SiteExportChanges />
       <SiteExportCache />
       <OptionRow
         anchor="cache-comments"
         title="Save comments with cached works"
-        subtitle="Cache each work's comments along with its text, and show them under the work in an offline copy. Every page of comments is one more request to AO3. Works already cached are fetched again, with their comments, the next time their list is cached."
+        subtitle="Cache work comments and under the work in an offline copy. If works have already been cached, this will trigger a re-cache."
       >
         <OptionSwitch option-id="cacheComments" />
       </OptionRow>
       <OptionRow
         anchor="opportunistic-cache"
         title="Opportunistically cache work text"
-        subtitle="Cache a work's text when you open it, from the page itself, if it's in the chosen lists. Only a page showing the entire work counts — and, with comments saved, its comments."
+        subtitle="Cache a work text when you open it if the list is tracked. Only works if the entire work is visible on the page."
       >
         <OptionOpportunisticCache />
       </OptionRow>
       <OptionRow
         anchor="opportunistic-blurbs"
         title="Opportunistically update blurbs"
-        subtitle="Bring a work's stored blurb up to date when you open the work."
+        subtitle="Update cached blurbs (tags, metadata) when you visit works."
       >
         <OptionSwitch option-id="opportunisticBlurbs" />
       </OptionRow>
       <OptionRow
         anchor="prune-orphaned-blurbs"
         title="Discard unneeded blurbs automatically"
-        subtitle="When a refresh drops a work from a stored list, or a list is deleted, forget that work's blurb straight away if no other list holds it — instead of waiting for Discard orphans. Cached work text is never touched."
+        subtitle="When a blurb is no longer needed for a tracked or cached list, delete it from cache."
       >
         <OptionSwitch option-id="pruneOrphanedBlurbs" />
       </OptionRow>

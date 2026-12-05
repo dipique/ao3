@@ -200,7 +200,7 @@ export type WaitReason = 'refused' | 'pacing'
  * other is us being polite, and only the first is worth worrying about.
  */
 export const WAIT_WORDS: Readonly<Record<WaitReason, string>> = {
-  refused: 'AO3 asked us to slow down',
+  refused: 'Rate limited',
   pacing: 'Giving AO3 a moment',
 }
 
@@ -266,7 +266,7 @@ export function archivePause(): ArchivePause | null {
 /** What a reader waiting on a pause is told: which kind it is and how long it has left. Null once it is over. */
 export function waitLine(until: number, reason: WaitReason, now: number): string | null {
   const left = until - now
-  return left > 0 ? `${WAIT_WORDS[reason]} — trying again in ${countdown(left)}` : null
+  return left > 0 ? `${WAIT_WORDS[reason]} — retrying in ${countdown(left)}` : null
 }
 
 /**

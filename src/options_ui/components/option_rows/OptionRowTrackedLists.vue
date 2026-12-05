@@ -103,7 +103,7 @@ function download(): void {
 // Pre-load, and how far the lists are read
 // ---------------------------------------------------------------------------
 
-const preloadLabel = 'Read your tracked lists from AO3 now, so the next review opens without waiting on it'
+const preloadLabel = 'Read tracked lists from AO3 now so the next review can skip the wait'
 
 /** Pre-load's reason for being off is said where Start Review's or the offline actions' is. */
 const preloadOffId = computed(() => {
@@ -139,8 +139,8 @@ watch([lists, reviewedThrough], () => void readRecordsLine(), { deep: true })
   <OptionRow
     anchor="tracked-lists"
     :options="['trackedLists']"
-    title="Tracked lists"
-    subtitle="Mark a search, an uncommon tag's works or a series as tracked, and everything new or updated across all of them is gathered into one review stream on your readings page. You look through a range of days, mark what deserves marking, then mark the range reviewed."
+    title="Reviews / Tracked lists"
+    subtitle="Subscribe to searches as 'tracked' (using the toolbar) to let you review works from all of them at once in a custom search interface with advanced filtering. Keep up in one place instead of checking all your searches individually."
   >
     <template #default="{ id }">
       <Switch :id="id" v-model="enabled" />
@@ -184,8 +184,7 @@ watch([lists, reviewedThrough], () => void readRecordsLine(), { deep: true })
                 </button>
               </div>
               <template #help>
-                The next review starts the day after. Move it back to review a range again, or forward to write off a
-                backlog you are never going to read. Clearing it starts from the day your earliest list was tracked.
+                The next review will start on the day after. You can change the date manually to re-review or skip days. Clearing makes the next review start at the earliest tracked list dates.
               </template>
             </ReviewCell>
 
@@ -204,8 +203,7 @@ watch([lists, reviewedThrough], () => void readRecordsLine(), { deep: true })
                 <span class="review__unit">works</span>
               </div>
               <template #help>
-                A range takes whole days until one more day would push it past this, so it is a target rather than a
-                limit. {{ WORKS_PER_REVIEW.min }}–{{ WORKS_PER_REVIEW.max }}.
+                Sets a target for each review page; should be sized to be a bite-sized chunk. A review will cover as many days as possible without exceeding this target (unless a single day exceeds it).{{ WORKS_PER_REVIEW.min }}–{{ WORKS_PER_REVIEW.max }}.
               </template>
             </ReviewCell>
 

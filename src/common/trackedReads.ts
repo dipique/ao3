@@ -1112,7 +1112,7 @@ export function reviewStatus(input: ReviewStatusInput): ReviewStatus {
     const total = window.complete.length + window.pending.length
     const lists = `${window.pending.length} of ${total} ${total === 1 ? 'list' : 'lists'} for ${formatRange(window.start, window.end)}`
     if (input.stopped && !input.wait && !input.elsewhere)
-      return { kind: 'pending', text: `Not yet read: ${lists} — AO3 asked us to slow down. Refresh to try again.`, lists: named(window.pending), reading: 'stopped' }
+      return { kind: 'pending', text: `Rate limited: ${lists}. Refresh to retry.`, lists: named(window.pending), reading: 'stopped' }
     const where = input.wait ? ` — ${input.wait}` : input.elsewhere ? ', in another tab' : ''
     const reading = input.wait ? 'waiting' : input.elsewhere ? 'elsewhere' : 'here'
     return { kind: 'pending', text: `Still reading ${lists}${where}`, lists: named(window.pending), reading }

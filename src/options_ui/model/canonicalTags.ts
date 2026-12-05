@@ -367,9 +367,9 @@ export const CANONICAL_NOUNS: Record<'tag' | TagType, string> = {
 
 /** Why AO3's part is missing. */
 export const CANONICAL_NOTES = {
-  refused: 'AO3 asked us to slow down',
-  failed: 'AO3’s suggestions are unavailable',
-  paced: 'Requests to AO3 are pausing for a moment',
+  refused: 'Rate limited',
+  failed: "AO3's suggestions are unavailable",
+  paced: 'Requests paused',
 } as const
 
 /** What the preview says, in place of any names, of a pattern stopped for running past its time budget. */

@@ -35,7 +35,7 @@ describe('changeImportView', () => {
     assert.ok(view.label, 'the bar is named')
   })
 
-  test('sitting out a refusal says AO3 asked us to slow down, how long is left, and keeps its count', () => {
+  test('sitting out a refusal says Rate limited, how long is left, and keeps its count', () => {
     const view = changeImportView(progress({ waitingUntil: NOW + 95_000, waitReason: 'refused' }), NOW)
 
     assert.equal(view.state, 'waiting')

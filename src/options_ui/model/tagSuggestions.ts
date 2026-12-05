@@ -114,7 +114,7 @@ export function withFailure(state: SuggestState): SuggestState {
 
 /** What the box says instead of names. */
 export const SUGGEST_NOTES = {
-  paused: 'AO3 asked us to slow down — suggestions are paused',
+  paused: 'Suggestions paused — rate limited',
   unavailable: 'Suggestions unavailable',
 } as const
 

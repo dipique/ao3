@@ -53,7 +53,7 @@ export const PROFILE_LISTS: readonly ProfileList[] = [
   {
     id: 'read-works',
     name: 'Read works',
-    note: `Works you've marked as read or given a mark; not tracked by AO3, but if enabled, the built-in "Mark as Read" button will add it to this list`,
+    note: `Works you've given a mark; not tracked natively by AO3, but if enabled, the built-in "Mark as Read" button will add it to this list`,
     empty: 'None yet. Make sure you are signed in and have marked at least one item as read',
     needs: 'None yet. This list is made from your marks',
   },

@@ -109,7 +109,7 @@ describe('jobView', () => {
     assert.equal(pacing.severity, 'neutral')
   })
 
-  test('refused: AO3 asked us to slow down, a warning, counting down in minutes', () => {
+  test('refused: Rate limited, a warning, counting down in minutes', () => {
     const refused = view({ waitingUntil: NOW + 296_000, waitReason: 'refused' })
     assert.equal(refused.state, 'waiting')
     assert.equal(refused.wait, 'refused')

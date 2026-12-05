@@ -59,7 +59,7 @@ const log = logger.child('searchView')
  * worded as a failure: nothing is wrong, we were asking too often, and the one
  * useful thing the reader can do is come back in a few minutes.
  */
-const RATE_LIMITED = 'AO3 asked us to slow down. Try again in a few minutes.'
+const RATE_LIMITED = 'Rate limited. Try again in a few minutes.'
 
 /**
  * Everything that differs between the places the search view is offered: where
@@ -1372,12 +1372,12 @@ function shortfallToast(result: ScrapeResult, completed: { blocked: boolean }): 
   // A scrape that stopped because it had found everything it came for is not
   // a scrape that fell short.
   if (completed.blocked && !result.blocked) {
-    toast('AO3 asked us to slow down before every work could be fetched. The rest will be tried again next time.', { type: 'error' })
+    toast('Failed due to rate limiting.', { type: 'error' })
   }
   else if (!result.satisfied && result.loadedPages < result.totalPages) {
     toast(result.blocked
-      ? `AO3 asked us to slow down — only ${result.loadedPages} of ${result.totalPages} pages loaded. Refresh in a few minutes for the rest.`
-      : `Loaded ${result.loadedPages} of ${result.totalPages} pages — some couldn't be fetched.`, { type: 'error' })
+      ? `Load failed due to rate limiting.`
+      : `Incomplete load: ${result.loadedPages} of ${result.totalPages} pages loaded.`, { type: 'error' })
   }
 }
 
@@ -1451,12 +1451,12 @@ async function reload(job: LoadJob, full: boolean, force: boolean): Promise<void
   if (signal.aborted)
     return
   if (loaded.blocked) {
-    toast(`AO3 asked us to slow down, so the list wasn't refreshed. It is still showing what was stored. Try again in a few minutes.`, { type: 'error' })
+    toast(`Failed due to rate limiting.`, { type: 'error' })
     return
   }
   const works = renumber(belonging(job.source, loaded.works))
   if (works.length === 0 && await snapshotSize(job.cacheKey) > 0) {
-    toast(`This list came back with no works in it, so it wasn't refreshed. It is still showing what was stored.`, { type: 'error' })
+    toast(`No works found; list unchanged.`, { type: 'error' })
     return
   }
   if (signal.aborted)
@@ -1689,13 +1689,13 @@ async function refresh(
     if (result.blocked) {
       outcome = 'blocked'
       if (!merged) {
-        toast(`AO3 asked us to slow down, so the list wasn't refreshed. It is still showing what was stored. Try again in a few minutes.`, { type: 'error' })
+        toast(`Refresh failed: rate limited.`, { type: 'error' })
         return
       }
       await persist(job.source, merged.works, { listing: topUp ? undefined : merged.listing, readAt: storedAt, distrust: !await copyTrustedButForAge(source.cacheKey, source.descriptor()) })
       putBack = null
       land(job, merged.works, { grow: true, at: storedAt })
-      toast(`AO3 asked us to slow down, so only part of the list was refreshed. The rest is still what was stored. Try again in a few minutes.`, { type: 'error' })
+      toast(`Partial refresh: rate limited.`, { type: 'error' })
       return
     }
     // Read back to the day before the copy last caught up rather than to the
@@ -1746,7 +1746,7 @@ async function refresh(
     putBack = null
     land(job, works, { grow: true })
     if (completed.blocked)
-      toast('AO3 asked us to slow down before every work could be fetched. The rest keep their stored copies and will be tried again.', { type: 'error' })
+      toast('Partial refresh due to rate limiting.', { type: 'error' })
     // A scrape that stopped because it had found everything it came for is not
     // a scrape that fell short.
     else if (!result.satisfied && result.loadedPages < result.totalPages)
@@ -2230,7 +2230,7 @@ export async function openSearchView(source: SearchSource, options: Options, opt
         const now = Date.now()
         followShared(source, show(works, now), options, now)
         if (loaded.blocked)
-          toast('AO3 asked us to slow down before the whole list could be loaded. The rest will be tried again next time.', { type: 'error' })
+          toast('Rate limited.', { type: 'error' })
         return
       }
       const { budget, result, completed } = outcome
