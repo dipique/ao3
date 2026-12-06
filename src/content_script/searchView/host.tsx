@@ -995,12 +995,14 @@ function prepare(source: SearchSource, works: Work[], options: Options, fresh: b
  * ({@link wholeRead}), or all of it from `readFrom` on; `caughtUp` that it left no gap down to where it meant to
  * stop ({@link caughtUp}). `partial` is a first read stopped part-way: it is
  * kept, never trusted, and the source's side records aren't rewritten from it.
+ * Resolves to the copy's `scrapedAt`, for {@link land} to date the view by.
  */
-async function persist(source: SearchSource, works: Work[], opts: { listing?: Work[], readAt?: number, whole?: boolean, readFrom?: number, caughtUp?: boolean, distrust?: boolean, partial?: boolean } = {}): Promise<void> {
-  await writeSnapshot(source.cacheKey, works, source.descriptor(), { scrapedAt: opts.readAt, whole: opts.whole, readFrom: opts.readFrom, caughtUp: opts.caughtUp, distrust: opts.distrust })
+async function persist(source: SearchSource, works: Work[], opts: { listing?: Work[], readAt?: number, whole?: boolean, readFrom?: number, caughtUp?: boolean, distrust?: boolean, partial?: boolean } = {}): Promise<number> {
+  const scrapedAt = await writeSnapshot(source.cacheKey, works, source.descriptor(), { scrapedAt: opts.readAt, whole: opts.whole, readFrom: opts.readFrom, caughtUp: opts.caughtUp, distrust: opts.distrust })
   // A pruned list says nothing about what the listing holds; see `belongs`.
   if (!opts.partial && (!source.belongs || opts.listing))
     await source.onPersist?.(opts.listing ?? works, { caughtUp: !!opts.caughtUp })
+  return scrapedAt
 }
 
 /**
@@ -1335,13 +1337,13 @@ function caughtUp(result: ScrapeResult, budget: Budget, completed: { blocked: bo
   return !result.blocked && !completed.blocked && (!!result.satisfied || result.loadedPages >= budget.pages)
 }
 
-/** Store the list a first walk read, with the side records the source keeps in step with its listing. */
-async function persistWalk(source: SearchSource, works: Work[], result: ScrapeResult, budget: Budget, completed: { blocked: boolean }): Promise<void> {
+/** Store the list a first walk read, with the side records the source keeps in step with its listing; resolves to the copy's `scrapedAt`, or nothing when nothing was stored. */
+async function persistWalk(source: SearchSource, works: Work[], result: ScrapeResult, budget: Budget, completed: { blocked: boolean }): Promise<number | undefined> {
   // Not persisted when the archive refused us outright: an empty scrape
   // would otherwise overwrite a perfectly good stored list with nothing,
   // and "AO3 said no" is not news about what is on the reader's list.
   if (!result.blocked || works.length)
-    await persist(source, works, { listing: result.works, whole: wholeRead(result, budget), caughtUp: caughtUp(result, budget, completed) })
+    return persist(source, works, { listing: result.works, whole: wholeRead(result, budget), caughtUp: caughtUp(result, budget, completed) })
 }
 
 /**
@@ -1406,10 +1408,10 @@ async function finishWalk(job: LoadJob, walked: Walk): Promise<void> {
     let works = applyLimit(renumber(belonging(job.source, completed.works)), limitFor(job.options))
     if (!result.blocked)
       works = await withDeleted(job.source, works, result.works, () => storedWorks(job.cacheKey))
-    await persistWalk(job.source, works, result, budget, completed)
+    const at = await persistWalk(job.source, works, result, budget, completed)
     if (!current() || closedEmpty(job.source, works, result))
       return
-    land(job, works, { grow: true })
+    land(job, works, { grow: true, at })
     if (!job.ended)
       jobs.delete(job.cacheKey)
     if (job.view) {
@@ -1461,8 +1463,8 @@ async function reload(job: LoadJob, full: boolean, force: boolean): Promise<void
   }
   if (signal.aborted)
     return
-  await persist(job.source, works, { caughtUp: true })
-  land(job, works, { force })
+  const at = await persist(job.source, works, { caughtUp: true })
+  land(job, works, { force, at })
 }
 
 /**
@@ -1736,7 +1738,7 @@ async function refresh(
     }
     // A read back to the day is whole from that day: with a tracked copy settled
     // that far, it settles the copy as a read by date would.
-    await persist(job.source, works, {
+    const at = await persist(job.source, works, {
       listing: topUp ? undefined : listing,
       whole: !topUp && (wholeRead(result, budget) || !!behind),
       readFrom: behind ? back?.since : undefined,
@@ -1744,7 +1746,7 @@ async function refresh(
     })
     outcome = 'written'
     putBack = null
-    land(job, works, { grow: true })
+    land(job, works, { grow: true, at })
     if (completed.blocked)
       toast('Partial refresh due to rate limiting.', { type: 'error' })
     // A scrape that stopped because it had found everything it came for is not
@@ -2058,7 +2060,7 @@ export async function openSearchView(source: SearchSource, options: Options, opt
       if (job.ended && job.latest) {
         jobs.delete(source.cacheKey)
         view.setUpdating(false)
-        land(job, applyLimit(selected(source, job.latest.works), limitFor(options)), { grow: true })
+        land(job, applyLimit(selected(source, job.latest.works), limitFor(options)), { grow: true, at: job.latest.at })
       }
     }
 

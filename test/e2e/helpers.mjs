@@ -368,6 +368,16 @@ export function hurryTimers(delays) {
 }
 
 /**
+ * For `evaluateOnNewDocument`: a page clock no two reads of which agree, so two
+ * stamps meant to be one stamp can only match by being one.
+ */
+export function distinctNow() {
+  const real = Date.now
+  let last = 0
+  Date.now = () => (last = Math.max(real(), last + 1))
+}
+
+/**
  * How many elements matching `selector` are alive in `page` once garbage is
  * collected, whether or not they are in its document: for a test of what a page
  * lets go of. The handle the count is taken through is released before this

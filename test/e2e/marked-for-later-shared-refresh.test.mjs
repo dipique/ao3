@@ -2,11 +2,14 @@ import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 
 import { claimRefresh, REFRESH_CLAIM_TTL_MS } from '../../src/content_script/searchView/listRefresh.ts'
-import { ensureBuilt, findChrome, until } from './helpers.mjs'
-import { archiveTab, KEY, liveTitles, loadToRead, openToRead, RETRY_AFTER, runToRead, shownTitles, showsProgress, storedClaim, storedSeed, toReadPage, updatingNote, updatingStop, waitsOutRefusal } from './markedForLater.mjs'
+import { distinctNow, ensureBuilt, findChrome, until } from './helpers.mjs'
+import { archiveTab, KEY, liveTitles, loadToRead, openToRead, PER_PAGE, RETRY_AFTER, runToRead, shownTitles, showsProgress, storedClaim, storedSeed, toReadPage, updatingNote, updatingStop, waitsOutRefusal } from './markedForLater.mjs'
 import { launch, linkWrites, settled } from './trackedPages.mjs'
 
 const chromePath = findChrome()
+const storedCopy = tab => tab.evaluate(async key => (await window.browser.storage.local.get('cache.searchLists'))['cache.searchLists']?.[key] ?? null, KEY)
+const storedBlurb = (tab, id) => tab.evaluate(async key => JSON.stringify((await window.browser.storage.local.get(key))[key] ?? null), `blurb.${Number(id).toString(36)}`)
+
 const skip = chromePath ? false : 'Chrome not found (set CHROME_PATH to a Chrome/Chromium binary)'
 
 /**
@@ -33,7 +36,7 @@ describe('Marked for Later: two tabs share one refresh', { skip }, () => {
    * Page 2 of the list is held back from tab A while `holding`, or refused
    * while `refusing`; `titles` is what the live list's works are called.
    */
-  const pair = async (seed = storedSeed()) => {
+  const pair = async (seed = storedSeed(), { clockA } = {}) => {
     const archive = { titles: 'Live', holding: false, refusing: false, held: [], asked: { a: [], b: [] } }
     const answer = name => (url) => {
       const page = Number(url.searchParams.get('page') ?? 1)
@@ -48,6 +51,8 @@ describe('Marked for Later: two tabs share one refresh', { skip }, () => {
     }
     const a = await archiveTab(browser, seed, answer('a'), archive.asked.a)
     const b = await archiveTab(browser, seed, answer('b'), archive.asked.b)
+    if (clockA)
+      await a.evaluateOnNewDocument(clockA)
     await loadToRead(a)
     await loadToRead(b)
     await linkWrites([a, b])
@@ -85,10 +90,11 @@ describe('Marked for Later: two tabs share one refresh', { skip }, () => {
   })
 
   test('Stop in the other tab stops the refresh, while it sits out a pause too', async () => {
-    const { a, b, archive } = await pair()
+    const { a, b, archive } = await pair(undefined, { clockA: distinctNow })
     try {
       await runToRead(a)
       await until('tab A’s first refresh to land', async () => JSON.stringify(await shownTitles(a)) === JSON.stringify(liveTitles()))
+      const readAt = (await storedCopy(a)).scrapedAt
       await runToRead(b)
 
       // Refreshed again, by the button, into a list AO3 refuses part of.
@@ -103,7 +109,11 @@ describe('Marked for Later: two tabs share one refresh', { skip }, () => {
       await until('tab A to stop', async () => await updatingNote(a) === null)
       await until('and tab B with it', async () => await updatingNote(b) === null)
       assert.equal((await storedClaim(a))?.outcome, 'cancelled')
-      assert.deepEqual(await shownTitles(a), liveTitles(), 'tab A still shows the list it had')
+      // What it read before the stop, page 1, is kept over the list it had, dated as that list was.
+      const kept = [...liveTitles('Newer').slice(0, PER_PAGE), ...liveTitles().slice(PER_PAGE)]
+      assert.equal((await storedCopy(a)).scrapedAt, readAt, 'the copy keeps the date of the list it was read over')
+      assert.ok((await storedBlurb(a, 1)).includes('Newer work 1'), 'the page read before the stop is stored')
+      assert.deepEqual(await shownTitles(a), kept, 'tab A shows the page it read over the list it had')
       assert.deepEqual(archive.asked.b, [])
     }
     finally {

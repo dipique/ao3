@@ -302,8 +302,12 @@ export async function snapshotSize(key: string): Promise<number> {
  * cut short over a copy that wasn't trusted for more than its age, which then
  * never caught up. `readFrom` is the first day a whole read covered, for one
  * that read back only that far.
+ *
+ * Resolves to the `scrapedAt` the copy was stored with. A page that shows the
+ * read dates it by that, not by a second read of the clock: a later check
+ * that the copy is still the one it read over compares the two.
  */
-export async function writeSnapshot(key: string, works: Work[], descriptor: SnapshotDescriptor, opts: { scrapedAt?: number, whole?: boolean, caughtUp?: boolean, distrust?: boolean, readFrom?: number } = {}): Promise<void> {
+export async function writeSnapshot(key: string, works: Work[], descriptor: SnapshotDescriptor, opts: { scrapedAt?: number, whole?: boolean, caughtUp?: boolean, distrust?: boolean, readFrom?: number } = {}): Promise<number> {
   // A tracked list's copy is read by date, and a whole read merges into it
   // rather than replacing what it has read. Asked first, so nothing waits
   // between reading the stored lists and writing them back.
@@ -352,6 +356,7 @@ export async function writeSnapshot(key: string, works: Work[], descriptor: Snap
 
   if (previous && typeof previous.ids === 'string')
     await pruneIfWanted(key, unpackOrderedIds(previous.ids), unpackOrderedIds(list.ids), lists)
+  return list.scrapedAt
 }
 
 /**
