@@ -355,9 +355,9 @@ const HIDE_WRAPPER_CLASS = `${ADDON_CLASS}--hide-works--wrapper`
  * rule, which the hiding decoration says better wherever it can say it at all.
  */
 const DROP_REASONS: Record<StableDrop, string> = {
-  hidden: 'Now hidden by your rules or marks',
-  filtered: 'No longer matches your filters',
-  gone: 'No longer in this list',
+  hidden: 'Hidden by your rules',
+  filtered: 'No longer matches filters',
+  gone: 'No longer in list',
 }
 
 /**

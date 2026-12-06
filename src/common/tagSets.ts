@@ -16,7 +16,7 @@ import { isTagTarget, rulePriority, storedPriority } from './rules.ts'
  * ({@link applyTagSets}), so a new action is a new row rather than new code.
  */
 
-export type TagSetAction = 'consolidate' | 'deduplicate' | 'deconstruct' | 'combine' | 'transform'
+export type TagSetAction = 'consolidate' | 'deduplicate' | 'specify' | 'deconstruct' | 'combine' | 'transform'
 
 /** An output tag. Without a type of its own it takes the type of the tag it stands in for. */
 export interface TagSetOutput {
@@ -92,6 +92,16 @@ export const TAG_SET_ACTIONS: Readonly<Record<TagSetAction, TagSetActionConfig>>
     description: 'If a work has the prime tag, hide its synonyms.',
     inputs: SYNONYMS,
     outputs: { ...PRIME, triggerIfPresent: 'all' },
+    removeInputs: true,
+    addOutputs: false,
+    sidebarExclusion: 'alone',
+    ruleRetargetBehavior: 'none',
+  },
+  specify: {
+    label: 'Specify',
+    description: 'If a work has any of the specific tags, hide the general tag.',
+    inputs: { displayName: 'General tag', itemName: 'general tag', allowMultiple: false, triggerIfPresent: 'atLeastOne' },
+    outputs: { displayName: 'Specific tags', itemName: 'specific tag', allowMultiple: true, triggerIfPresent: 'atLeastOne' },
     removeInputs: true,
     addOutputs: false,
     sidebarExclusion: 'alone',

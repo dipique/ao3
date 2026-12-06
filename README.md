@@ -57,6 +57,7 @@ Some features are on out of the box: the statistics, a narrower reading column, 
 - **Tag sets** change how a work's tags are shown and matched. Each set has an action, input tags and output tags, and applies wherever a work's tags show: listings, work pages, instant search views and offline copies. Sets apply in the order you arrange them, so one set can act on tags another added. The rules see the changed tags.
   - **Consolidate**: if a work has any of the synonyms, the prime tag shows in their place. A tag can be a synonym of several primes, which splits it in two.
   - **De-duplicate**: if a work has the prime tag, its synonyms are hidden.
+  - **Specify**: if a work has any of the specific tags, the general tag is hidden — say, Tree when the work has Oak Tree or Maple Tree.
   - **Deconstruct**: if a work has the tag, its component tags show in its place.
   - **Combine**: if a work has all of the tags, the combined tags show in their place.
   - **Transform**: if a work has all of the tags, the added tags show as well.

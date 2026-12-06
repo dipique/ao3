@@ -18,13 +18,14 @@ const outputs = list => list.map(o => typeof o === 'string' ? { name: o } : o)
 
 const consolidate = (prime, ...synonyms) => ({ action: 'consolidate', inputs: synonyms, outputs: [{ name: prime }] })
 const deduplicate = (prime, ...synonyms) => ({ action: 'deduplicate', inputs: synonyms, outputs: [{ name: prime }] })
+const specify = (general, ...specifics) => ({ action: 'specify', inputs: [general], outputs: outputs(specifics) })
 const deconstruct = (tag, ...parts) => ({ action: 'deconstruct', inputs: [tag], outputs: outputs(parts) })
 const combine = (inputs, results) => ({ action: 'combine', inputs, outputs: outputs(results) })
 const transform = (inputs, added) => ({ action: 'transform', inputs, outputs: outputs(added) })
 
 const BLOOD = consolidate('Blood', 'Blood & Violence', 'Gore')
 const VIOLENCE = consolidate('Violence', 'Blood & Violence')
-const { consolidate: CONSOLIDATE, deconstruct: DECONSTRUCT, combine: COMBINE } = TAG_SET_ACTIONS
+const { consolidate: CONSOLIDATE, specify: SPECIFY, deconstruct: DECONSTRUCT, combine: COMBINE } = TAG_SET_ACTIONS
 
 describe('archiveNamesFor', () => {
   test('a Consolidate prime expands into itself and its synonyms', () => {
@@ -46,9 +47,10 @@ describe('archiveNamesFor', () => {
     assert.deepEqual(archiveNamesFor('Gore', index), ['Gore', 'Guts', 'Viscera'])
   })
 
-  test('outputs of De-duplicate, Combine and Transform sets go alone', () => {
-    const index = on([deduplicate('Angst', 'Sad'), combine(['Hurt', 'Comfort'], ['H/C']), transform(['Fluff'], ['Soft'])])
+  test('outputs of De-duplicate, Specify, Combine and Transform sets go alone', () => {
+    const index = on([deduplicate('Angst', 'Sad'), specify('Tree', 'Oak Tree'), combine(['Hurt', 'Comfort'], ['H/C']), transform(['Fluff'], ['Soft'])])
     assert.deepEqual(archiveNamesFor('Angst', index), ['Angst'])
+    assert.deepEqual(archiveNamesFor('Oak Tree', index), ['Oak Tree'])
     assert.deepEqual(archiveNamesFor('H/C', index), ['H/C'])
     assert.deepEqual(archiveNamesFor('Soft', index), ['Soft'])
   })
@@ -89,9 +91,10 @@ describe('alwaysReplacedBy and replacedRuleNote', () => {
     assert.deepEqual(alwaysReplacedBy(rule('Hurt'), on([combine(['Hurt'], ['Pain'])])), ['Pain'])
   })
 
-  test('tags De-duplicate and Transform sets can leave on a work are not marked', () => {
-    const index = on([deduplicate('Angst', 'Sad'), transform(['Fluff'], ['Soft'])])
+  test('tags De-duplicate, Specify and Transform sets can leave on a work are not marked', () => {
+    const index = on([deduplicate('Angst', 'Sad'), specify('Tree', 'Oak Tree'), transform(['Fluff'], ['Soft'])])
     assert.deepEqual(alwaysReplacedBy(rule('Sad'), index), [])
+    assert.deepEqual(alwaysReplacedBy(rule('Tree'), index), [])
     assert.deepEqual(alwaysReplacedBy(rule('Fluff'), index), [])
   })
 
@@ -129,6 +132,7 @@ describe('retargetConflicts', () => {
   test('for an action that doesn\'t, finds none', () => {
     assert.deepEqual(retargetConflicts(rules, deconstruct('Gore', 'Red', 'Wet')), [])
     assert.deepEqual(retargetConflicts(rules, deduplicate('Blood', 'Gore')), [])
+    assert.deepEqual(retargetConflicts(rules, specify('Gore', 'Red Gore')), [])
   })
 })
 
@@ -182,6 +186,7 @@ describe('validateSets', () => {
       VIOLENCE,
       consolidate('blood', 'Guts'),
       deduplicate('Angst', 'Sad'),
+      specify('Tree', 'Oak Tree', 'Maple Tree'),
       deconstruct('Harry/Draco', { name: 'Harry', type: 'C' }, 'Draco'),
       combine(['Hurt', 'Comfort'], [{ name: 'H/C', type: 'R' }]),
       transform(['Fluff', 'Humor'], ['Crack', 'Soft']),
@@ -201,6 +206,7 @@ describe('validateSets', () => {
   test('refuses more than one tag in a list that holds one', () => {
     assert.deepEqual(problems([deconstruct('Blood', 'Red')].map(s => ({ ...s, inputs: ['Blood', 'Gore'] }))), [[0, SET_PROBLEMS.tooMany(DECONSTRUCT.inputs)]])
     assert.deepEqual(problems([{ ...BLOOD, outputs: outputs(['Blood', 'Red']) }]), [[0, SET_PROBLEMS.tooMany(CONSOLIDATE.outputs)]])
+    assert.deepEqual(problems([{ ...specify('Tree', 'Oak Tree'), inputs: ['Tree', 'Plant'] }]), [[0, SET_PROBLEMS.tooMany(SPECIFY.inputs)]])
   })
 
   test('refuses a tag listed twice, or in both lists', () => {

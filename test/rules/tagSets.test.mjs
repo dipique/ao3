@@ -15,6 +15,7 @@ const outputs = list => list.map(o => typeof o === 'string' ? { name: o } : o)
 
 const consolidate = (prime, ...synonyms) => ({ action: 'consolidate', inputs: synonyms, outputs: [{ name: prime }] })
 const deduplicate = (prime, ...synonyms) => ({ action: 'deduplicate', inputs: synonyms, outputs: [{ name: prime }] })
+const specify = (general, ...specifics) => ({ action: 'specify', inputs: [general], outputs: outputs(specifics) })
 const deconstruct = (tag, ...parts) => ({ action: 'deconstruct', inputs: [tag], outputs: outputs(parts) })
 const combine = (inputs, results) => ({ action: 'combine', inputs, outputs: outputs(results) })
 const transform = (inputs, added) => ({ action: 'transform', inputs, outputs: outputs(added) })
@@ -158,6 +159,43 @@ describe('applyTagSets: deduplicate', () => {
   test('without the prime, nothing changes', () => {
     const tags = [{ name: 'Gore', type: 'F' }, { name: 'Guts', type: 'F' }]
     assert.deepEqual(applyTagSets(tags, index), tags)
+  })
+})
+
+describe('applyTagSets: specify', () => {
+  const TREE = specify('Tree', 'Oak Tree', 'Maple Tree')
+
+  test('with a specific tag on the work, the general tag is removed', () => {
+    const tags = [{ name: 'Tree', type: 'F' }, { name: 'Fluff', type: 'F' }, { name: 'Oak Tree', type: 'F' }]
+    assert.deepEqual(applyTagSets(tags, on([TREE])), [
+      { name: 'Fluff', type: 'F' },
+      { name: 'Oak Tree', type: 'F', originals: ['Tree', 'Oak Tree'] },
+    ])
+  })
+
+  test('with several specific tags, each stands for the general tag', () => {
+    const tags = [{ name: 'Maple Tree', type: 'F' }, { name: 'Tree', type: 'F' }, { name: 'Oak Tree', type: 'F' }]
+    assert.deepEqual(applyTagSets(tags, on([TREE])), [
+      { name: 'Maple Tree', type: 'F', originals: ['Maple Tree', 'Tree'] },
+      { name: 'Oak Tree', type: 'F', originals: ['Tree', 'Oak Tree'] },
+    ])
+  })
+
+  test('reads as a De-duplicate set for each specific tag', () => {
+    const asDeduplicate = on([deduplicate('Oak Tree', 'Tree'), deduplicate('Maple Tree', 'Tree')])
+    for (const tags of [
+      [{ name: 'Tree', type: 'F' }, { name: 'Oak Tree', type: 'F' }],
+      [{ name: 'Maple Tree', type: 'F' }, { name: 'Tree', type: 'F' }, { name: 'Oak Tree', type: 'F' }],
+      [{ name: 'Tree', type: 'F' }, { name: 'Birch Tree', type: 'F' }],
+    ])
+      assert.deepEqual(applyTagSets(tags, on([TREE])), applyTagSets(tags, asDeduplicate))
+  })
+
+  test('without a specific tag, or without the general tag, nothing changes', () => {
+    const general = [{ name: 'Tree', type: 'F' }, { name: 'Fluff', type: 'F' }]
+    const specific = [{ name: 'Oak Tree', type: 'F' }]
+    assert.deepEqual(applyTagSets(general, on([TREE])), general)
+    assert.deepEqual(applyTagSets(specific, on([TREE])), specific)
   })
 })
 
