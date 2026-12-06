@@ -61,6 +61,14 @@
     </OptionSubsection>
 
     <OptionSubsection
+      anchor="blurb-display-test"
+      title="Blurb display test"
+      subtitle="See what your rules, tag sets and other settings do to one work's blurb. Switch each off to tell their effects apart, edit the blurb to try other tags, or dock it to keep it in view while you change settings."
+    >
+      <BlurbTest />
+    </OptionSubsection>
+
+    <OptionSubsection
       anchor="instant-search-views"
       title="Instant search views"
       subtitle="Load a whole listing into one page you can sort and filter instantly — by tag, fandom, rating, length, kudos and more — instead of paging through twenty works at a time."

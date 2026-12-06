@@ -1,3 +1,4 @@
+import type { BlurbFields } from './blurbFields.ts'
 import type { DeletedWork } from './deletedWorks.ts'
 import type { RuleTiming } from './ruleTiming.ts'
 import type { ReviewBasis } from './trackedLists.ts'
@@ -194,6 +195,16 @@ export interface TrackedReviewCache extends ReviewBasis {
   retired: string
 }
 
+/**
+ * The blurb the options page's blurb display test shows, as loaded or as the
+ * reader last edited it. `v` is the shape's version: a record of another is
+ * dropped rather than read.
+ */
+export interface BlurbTestRecord {
+  v: number
+  fields: BlurbFields
+}
+
 export interface Cache {
   chapterDates: { [workId: string]: string[] }
   /**
@@ -248,6 +259,8 @@ export interface Cache {
   trackedReadClaim: ReadClaim
   /** The latest passes of the rules over a set of works, oldest first (see {@link RuleTiming}). */
   ruleTimings: RuleTiming[]
+  /** The blurb the options page's blurb display test shows, kept until another is loaded over it (see {@link BlurbTestRecord}). */
+  blurbTest: BlurbTestRecord | null
 }
 
 export const cache = createStorage<Cache>({
@@ -268,6 +281,7 @@ export const cache = createStorage<Cache>({
     trackedReview: { start: 0, end: -1, computedAt: 0, reviewedThrough: 0, listsSig: '', target: 0, sources: {}, days: {}, failed: [], pending: [], retired: '' },
     trackedReadClaim: { by: '', at: 0 },
     ruleTimings: [],
+    blurbTest: null,
   },
 })
 

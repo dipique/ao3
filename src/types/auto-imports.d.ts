@@ -133,6 +133,7 @@ declare global {
   const useActiveElement: typeof import('@vueuse/core').useActiveElement
   const useAddNav: typeof import('../options_ui/composables/useNav').useAddNav
   const useAddSubsection: typeof import('../options_ui/composables/useNav').useAddSubsection
+  const useAllOptions: typeof import('../options_ui/composables/useOptions').useAllOptions
   const useAnchorKey: typeof import('../options_ui/composables/useAnchors').useAnchorKey
   const useAnimate: typeof import('@vueuse/core').useAnimate
   const useArrayDifference: typeof import('@vueuse/core').useArrayDifference
@@ -154,6 +155,7 @@ declare global {
   const useBase64: typeof import('@vueuse/core').useBase64
   const useBattery: typeof import('@vueuse/core').useBattery
   const useBluetooth: typeof import('@vueuse/core').useBluetooth
+  const useBlurbTest: typeof import('../options_ui/composables/useBlurbTest').useBlurbTest
   const useBreakpoints: typeof import('@vueuse/core').useBreakpoints
   const useBroadcastChannel: typeof import('@vueuse/core').useBroadcastChannel
   const useBrowserLocation: typeof import('@vueuse/core').useBrowserLocation
@@ -351,6 +353,9 @@ declare global {
   // @ts-ignore
   export type { AnchorKind, Anchor } from '../options_ui/composables/useAnchors'
   import('../options_ui/composables/useAnchors')
+  // @ts-ignore
+  export type { LoadNote } from '../options_ui/composables/useBlurbTest'
+  import('../options_ui/composables/useBlurbTest')
   // @ts-ignore
   export type { KnownPool } from '../options_ui/composables/useKnownTags'
   import('../options_ui/composables/useKnownTags')

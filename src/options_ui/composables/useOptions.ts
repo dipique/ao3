@@ -80,6 +80,15 @@ export function useOption<K extends options.Id>(id: K): Options[K] extends objec
   return isReactive(val) ? toRefs(val) as any : toRef(allOptions, id) as any
 }
 
+/**
+ * Every option as this page holds it, edits not yet written included: for a
+ * view of what the options do together. Read it; change an option through
+ * {@link useOption}.
+ */
+export function useAllOptions(): Readonly<Options> {
+  return allOptions
+}
+
 /** The rules settings that give a rule its priority when it sets none of its own. */
 export function useRulePriorityDefaults(): ComputedRef<RulePriorityDefaults> {
   const { alwaysShowPriority } = useOption('rules')

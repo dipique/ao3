@@ -272,6 +272,10 @@ export default {
     'sr-only',
     ...MARK_ICON_NAMES.map(markIconClassName),
   ],
+  // A double negation in a script (`!!muted`) reads to the extractor as a
+  // utility marked important twice, which writes CSS the build can't parse.
+  // No utility is ever written that way.
+  blocklist: [/^!!/],
   presets: [
     presetWind3(),
     presetAttributify({ strict: false }),

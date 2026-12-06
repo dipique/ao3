@@ -148,7 +148,7 @@ describe('options UI — the rail, #hash jumps and the settings search', { skip 
     assert.deepEqual(await options.shownCategories(), ['search'])
     assert.deepEqual((await categoriesOnRail()).filter(c => c.current).map(c => c.id), ['search'])
     const subsections = await subsectionsOnRail()
-    assert.deepEqual(subsections.map(s => s.id), ['filter-defaults', 'customize-search-results', 'instant-search-views'])
+    assert.deepEqual(subsections.map(s => s.id), ['filter-defaults', 'customize-search-results', 'blurb-display-test', 'instant-search-views'])
     assert.ok(subsections.every(s => s.name), 'each sub-section is named')
   })
 
@@ -358,7 +358,7 @@ describe('options UI — the rail marks the sub-section being read', { skip }, (
     const options = await session.open({ hash: '#search', viewport: VIEWPORT })
     try {
       const ids = (await options.railItems()).filter(item => item.kind === 'subsection').map(item => item.id)
-      assert.deepEqual(ids, ['filter-defaults', 'customize-search-results', 'instant-search-views'])
+      assert.deepEqual(ids, ['filter-defaults', 'customize-search-results', 'blurb-display-test', 'instant-search-views'])
       await until('the first to be marked, above them all', () => markedIs(options, 'filter-defaults'))
 
       for (const [i, id] of ids.entries()) {
