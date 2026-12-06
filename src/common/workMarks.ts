@@ -29,13 +29,14 @@
  * always produces the same string, so the sync engine's hash-based change
  * detection doesn't see a write that changed nothing.
  *
- * Everything here is pure (no browser APIs, and the one import is the equally
- * pure icon-name list) so it can be unit-tested headlessly with `node --test`.
+ * Everything here is pure (no browser APIs, and imports as pure as itself) so
+ * it can be unit-tested headlessly with `node --test`.
  */
 
 import type { HideMode } from './rules.ts'
 
 import { DEFAULT_MARK_ICON } from './markIcons.ts'
+import { rebaseFields, rebaseOrder, sameValue } from './rebase.ts'
 import { clampPriority, MAX_PRIORITY } from './rules.ts'
 
 /** A mark's id — the key it lives under in {@link WorkMarks.marks}. */
@@ -989,6 +990,182 @@ export function offeredMarkIds(marks: Record<MarkId, MarkConfig>, carries: (id: 
 /** Which marks a work carries, in table order. */
 export function marksForWork(marks: Record<MarkId, MarkConfig>, workId: string): MarkId[] {
   return localMarkIds(marks).filter(id => workHasMark(marks, id, workId))
+}
+
+// ---------------------------------------------------------------------------
+// Merging two browsers' tables.
+// ---------------------------------------------------------------------------
+
+/** What a mark is, apart from the works it holds. */
+function markSettings(config: MarkConfig | undefined): Partial<MarkConfig> {
+  if (!config)
+    return {}
+  const { items, progress, ...settings } = config
+  return settings
+}
+
+/**
+ * Every marked work's state in one table, as a string to compare: which marks
+ * it carries, and its progress under each.
+ */
+function workStates(marks: Record<MarkId, MarkConfig>): Map<string, string> {
+  const carried = new Map<string, unknown[]>()
+  for (const id of Object.keys(marks).filter(id => markIsLocal(marks, id)).sort()) {
+    const progress = markProgress(marks, id)
+    for (const workId of markItems(marks, id)) {
+      const entry = progress.get(workId)
+      const state = carried.get(workId) ?? []
+      state.push(entry ? [id, entry.chapter, entry.waitUntil ?? null] : [id])
+      carried.set(workId, state)
+    }
+  }
+  return new Map([...carried].map(([workId, state]) => [workId, JSON.stringify(state)]))
+}
+
+/** The works whose marks or progress differ between two tables. */
+function worksChanged(base: Record<MarkId, MarkConfig>, local: Record<MarkId, MarkConfig>): Set<string> {
+  const was = workStates(base)
+  const now = workStates(local)
+  const changed = new Set<string>()
+  for (const workId of new Set([...was.keys(), ...now.keys()])) {
+    if (was.get(workId) !== now.get(workId))
+      changed.add(workId)
+  }
+  return changed
+}
+
+function sameSet(a: Set<string>, b: Set<string>): boolean {
+  return a.size === b.size && [...a].every(value => b.has(value))
+}
+
+function sameProgress(a: Map<string, WorkProgress>, b: Map<string, WorkProgress>): boolean {
+  return a.size === b.size && [...a].every(([workId, entry]) => sameValue(entry, b.get(workId)))
+}
+
+/**
+ * The `workMarks` option of a browser holding edits it hasn't synced, merged
+ * with an incoming copy: `local`'s changes since `base`, the option as both
+ * last agreed on it, replayed over `remote`.
+ *
+ * - The option's own fields, and each mark's settings, merge field by field:
+ *   one `local` changed is `local`'s, any other is `remote`'s.
+ * - A mark only one side holds is kept where that side added it, and gone
+ *   where the other side removed it, unless `local` has changed its settings
+ *   or marked works with it since.
+ * - The order the marks are shown in is {@link rebaseOrder}'s wherever each
+ *   mark's own place, merged as one of its settings, would leave two marks in
+ *   one place: a mark added or moved on each side.
+ * - Which works carry which marks merges **per work, not per mark**: a work
+ *   whose marks or progress `local` changed is, under every mark, as `local`
+ *   has it, and every other work is as `remote` has it. Merging each mark's
+ *   set on its own would leave a work one browser moved to Ongoing and the
+ *   other to a verdict carrying both, which {@link markClears} forbids. Each
+ *   work ending as one browser really had it can't.
+ *
+ * A side that changed nothing gives way to the other whole. Short of that, a
+ * mark's packed strings are `remote`'s own (or `local`'s) wherever the merge
+ * left its works as that side has them, so a string this build can't read to
+ * its end is passed on whole unless a work under that mark comes from the
+ * other side.
+ */
+export function rebaseMarks(base: WorkMarks, local: WorkMarks, remote: WorkMarks): WorkMarks {
+  if (sameValue(local, base))
+    return remote
+  if (sameValue(remote, base))
+    return local
+
+  const was = base.marks ?? {}
+  const here = local.marks ?? {}
+  const there = remote.marks ?? {}
+  const changed = worksChanged(was, here)
+
+  const marks: Record<MarkId, MarkConfig> = {}
+  for (const id of new Set([...Object.keys(there), ...Object.keys(here)])) {
+    const mine = here[id]
+    const theirs = there[id]
+    let settings: Partial<MarkConfig>
+    let holdsWorks: boolean
+    if (mine && theirs) {
+      settings = rebaseFields(markSettings(was[id]), markSettings(mine), markSettings(theirs))
+      holdsWorks = markIsLocal(here, id) === markIsLocal(was, id) ? markIsLocal(there, id) : markIsLocal(here, id)
+    }
+    else if (mine) {
+      const marksSince = [...markItems(here, id)].some(workId => changed.has(workId))
+      if (was[id] && !marksSince && sameValue(markSettings(mine), markSettings(was[id])))
+        continue
+      settings = markSettings(mine)
+      holdsWorks = markIsLocal(here, id)
+    }
+    else {
+      if (was[id])
+        continue
+      settings = markSettings(theirs)
+      holdsWorks = markIsLocal(there, id)
+    }
+
+    const config = { ...settings } as MarkConfig
+    if (holdsWorks)
+      Object.assign(config, rebaseMembers(id, here, there, changed))
+    marks[id] = config
+  }
+
+  return { ...rebaseFields(base, local, remote, ['marks']), marks: placed(marks, was, here, there) }
+}
+
+/**
+ * The merged table with every mark in a place of its own: as it is where its
+ * places are all one side's, and otherwise numbered afresh in the merged order.
+ */
+function placed(
+  merged: Record<MarkId, MarkConfig>,
+  base: Record<MarkId, MarkConfig>,
+  local: Record<MarkId, MarkConfig>,
+  remote: Record<MarkId, MarkConfig>,
+): Record<MarkId, MarkConfig> {
+  if (samePlaces(merged, local) || samePlaces(merged, remote))
+    return merged
+  const order = rebaseOrder(markIds(base), markIds(local), markIds(remote))
+  return renumbered(merged, order.filter(id => markIsReorderable(merged, id)))
+}
+
+function samePlaces(a: Record<MarkId, MarkConfig>, b: Record<MarkId, MarkConfig>): boolean {
+  const ids = Object.keys(a)
+  return ids.length === Object.keys(b).length && ids.every(id => b[id] && a[id]!.order === b[id].order)
+}
+
+/** One mark's works and their progress: `local`'s for the works `changed` there, `remote`'s for the rest. */
+function rebaseMembers(
+  id: MarkId,
+  local: Record<MarkId, MarkConfig>,
+  remote: Record<MarkId, MarkConfig>,
+  changed: Set<string>,
+): Pick<MarkConfig, 'items' | 'progress'> {
+  const sides = [
+    { from: remote, members: markItems(remote, id), progress: markProgress(remote, id), takes: (workId: string) => !changed.has(workId) },
+    { from: local, members: markItems(local, id), progress: markProgress(local, id), takes: (workId: string) => changed.has(workId) },
+  ]
+  const members = new Set<string>()
+  const progress = new Map<string, WorkProgress>()
+  for (const side of sides) {
+    for (const workId of side.members) {
+      if (!side.takes(workId))
+        continue
+      members.add(workId)
+      const entry = side.progress.get(workId)
+      if (entry)
+        progress.set(workId, entry)
+    }
+  }
+
+  const asStored = sides.filter(side => markIsLocal(side.from, id) && sameSet(members, side.members))
+  const whole = asStored.find(side => sameProgress(progress, side.progress))
+  const out: Pick<MarkConfig, 'items' | 'progress'> = { items: asStored[0] ? asStored[0].from[id]!.items : packIds(members) }
+  const packed = whole
+    ? whole.from[id]!.progress
+    : progress.size > 0 || sides.some(side => typeof side.from[id]?.progress === 'string') ? packProgress(progress) : undefined
+  if (packed !== undefined)
+    out.progress = packed
+  return out
 }
 
 // ---------------------------------------------------------------------------

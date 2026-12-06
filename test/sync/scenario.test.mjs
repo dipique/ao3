@@ -9,8 +9,10 @@ import { describe, test } from 'node:test'
 import { SYNC_CONSISTENCY_WAIT_MS } from '../../src/common/constants.ts'
 import { OPTION_DEFAULTS } from '../../src/common/optionDefaults.ts'
 import { addressOf, planRetitle, planStopTracking, planTrack, planTrackSearch } from '../../src/common/savedLists.ts'
-import { decode, MANIFEST_KEY, SYNC_SCHEMA_VERSION } from '../../src/common/syncCodec.ts'
+import { decode, MANIFEST_KEY, pruneToSynced, SYNC_SCHEMA_VERSION } from '../../src/common/syncCodec.ts'
+import { ALARM_PUSH } from '../../src/common/syncCore.ts'
 import { HELD_BACKUP_NOTE } from '../../src/common/syncMessages.ts'
+import { markItems, marksForWork, setMark } from '../../src/common/workMarks.ts'
 import { syncStatusView, YOURS } from '../../src/options_ui/model/syncStatus.ts'
 import { createCloud, createDevice, createLegacyDevice, markedWorks, marksFixture, range, rulesFixture, textReplacementsFixture, trackedListsFixture } from './harness.mjs'
 
@@ -89,6 +91,559 @@ describe('sync scenarios', () => {
     assert.equal(markedWorks(fresh.options).size, 60)
     assert.deepEqual(fresh.backups.map(b => b.kind), ['pre-sync'])
     assert.equal(cloud.manifest().g, before.g, 'the adopting browser pushed nothing')
+  })
+
+  describe('the settings a browser keeps as the ones it agreed on', () => {
+    const synced = browser => pruneToSynced(browser.options, OPTION_DEFAULTS)
+
+    test('every agreement keeps them: an upload, a copy taken, an update taken', async () => {
+      const cloud = createCloud()
+      const laptop = mainBrowser(cloud)
+      assert.equal(laptop.meta.base, null)
+      await laptop.enableSync()
+      await cloud.run()
+      assert.deepEqual(laptop.meta.base, { v: SYNC_SCHEMA_VERSION, settings: synced(laptop) })
+
+      const desktop = createDevice(cloud, 'desktop')
+      await desktop.enableSync()
+      await cloud.run()
+      assert.deepEqual(desktop.meta.base.settings, synced(laptop))
+
+      await laptop.edit({ wordsPerMinute: 350 })
+      assert.equal(laptop.meta.base.settings.wordsPerMinute, undefined, 'an edit not yet sent is no part of what was agreed on')
+      await cloud.run()
+      assert.equal(laptop.meta.base.settings.wordsPerMinute, 350)
+      assert.deepEqual(desktop.meta.base.settings, synced(laptop))
+      assert.deepEqual(desktop.meta.base.settings, synced(desktop))
+    })
+
+    test('turning sync off forgets them, and turning it on agrees afresh', async () => {
+      const { cloud, browsers: [laptop] } = await inSync('laptop')
+      await laptop.disableSync()
+      assert.equal(laptop.meta.base, null)
+      await laptop.enableSync()
+      await cloud.run()
+      assert.deepEqual(laptop.meta.base.settings, synced(laptop))
+    })
+
+    test('forgetting the synced copy forgets them', async () => {
+      const { browsers: [laptop] } = await inSync('laptop')
+      await laptop.engine.clearSyncedData()
+      await laptop.settle()
+      assert.equal(laptop.meta.base, null)
+    })
+
+    test('a browser updated from a build that kept none keeps what it holds, once it has read the synced copy as the one it agreed on', async () => {
+      const cloud = createCloud()
+      const laptop = mainBrowser(cloud, 'laptop', { bases: false })
+      await laptop.enableSync()
+      await cloud.run()
+      assert.equal(laptop.meta.base, null)
+
+      await laptop.restart({ bases: true })
+      assert.equal(laptop.meta.base, null, 'its settings alone don\'t say what they were agreed as')
+      await laptop.restart({ init: true })
+      assert.deepEqual(laptop.meta.base, { v: SYNC_SCHEMA_VERSION, settings: synced(laptop) })
+    })
+
+    test('one updated with an unsent edit it then undoes keeps what it holds as its upload finds nothing to send', async () => {
+      const cloud = createCloud()
+      const laptop = mainBrowser(cloud, 'laptop', { bases: false })
+      await laptop.enableSync()
+      await cloud.run()
+      await laptop.edit({ wordsPerMinute: 350 })
+      await laptop.restart({ bases: true })
+      await laptop.edit({ wordsPerMinute: 200 })
+      assert.equal(laptop.meta.base, null)
+
+      await cloud.run()
+      assert.equal(laptop.meta.dirty, false)
+      assert.deepEqual(laptop.meta.base, { v: SYNC_SCHEMA_VERSION, settings: synced(laptop) })
+    })
+
+    test('a synced copy that isn\'t the upload it agreed with tells it nothing', async () => {
+      const { browsers: [laptop] } = await inSync('laptop')
+      // The synced copy is an upload of the same generation that lost to the one this browser agreed with.
+      await laptop.setMeta({ base: null, meta: { ...laptop.meta.meta, w: `~${laptop.meta.meta.w}` } })
+      await laptop.restart({ init: true })
+      assert.equal(laptop.meta.base, null)
+    })
+
+    test('a browser back from a build that kept none doesn\'t merge against what it kept before', async () => {
+      const { cloud, browsers: [laptop, desktop] } = await inSync('laptop', 'desktop')
+      await desktop.restart({ bases: false })
+      await laptop.edit({ darkSkin: true })
+      await cloud.run()
+      desktop.peer.online = false
+      await desktop.edit({ wordsPerMinute: 350 })
+      await desktop.restart({ bases: true })
+      assert.equal(desktop.meta.base.settings.darkSkin, undefined, 'precondition: what it keeps is from before the update it took')
+
+      await laptop.edit({ darkSkin: false, showTotalTime: false })
+      await cloud.run()
+      desktop.peer.online = true
+      await cloud.run()
+      assert.equal(desktop.options.wordsPerMinute, 200, 'replaced')
+      assert.equal(desktop.options.darkSkin, false)
+      assert.deepEqual(desktop.meta.base.settings, synced(desktop))
+      assert.deepEqual(synced(laptop), synced(desktop))
+    })
+
+    test('turning sync on again over a copy that differs forgets them while it asks', async () => {
+      const { browsers: [, desktop] } = await inSync('laptop', 'desktop')
+      desktop.peer.online = false
+      await desktop.edit({ wordsPerMinute: 350 })
+      await desktop.enableSync()
+      assert.equal(desktop.meta.pause?.reason, 'first-sync')
+      assert.equal(desktop.meta.base, null)
+    })
+
+    describe('an update whose migration reshapes the settings', () => {
+      /** What the update's migration does to the rules: every one gains a field. */
+      const reshaped = options => ({ rules: { ...options.rules, filters: options.rules.filters.map(filter => ({ ...filter, scope: 'all' })) } })
+      const behaviorOf = (browser, value) => browser.options.rules.filters.find(filter => filter.value === value)?.behavior
+
+      /** The browser's worker starts on the new build, its migration runs, and it reads the synced copy. */
+      async function update(browser) {
+        await browser.restart({ version: SYNC_SCHEMA_VERSION + 1, bases: true })
+        await browser.edit(reshaped(browser.options))
+        await browser.engine.init()
+        await browser.settle()
+      }
+
+      for (const bases of [true, false]) {
+        test(`reaching the second browser after the first has edited since: nothing the first removed comes back (${bases ? 'both kept' : 'neither kept'} their agreed settings before it)`, async () => {
+          const cloud = createCloud()
+          const laptop = mainBrowser(cloud, 'laptop', { bases })
+          await laptop.enableSync()
+          await cloud.run()
+          const desktop = createDevice(cloud, 'desktop', { bases })
+          await desktop.enableSync()
+          await cloud.run()
+          desktop.peer.online = false
+
+          await update(laptop)
+          await cloud.run()
+          const rules = laptop.options.rules
+          await laptop.edit({ rules: { ...rules, filters: rules.filters.filter(filter => filter.value !== 'Tag 3').map(filter => filter.value === 'Tag 4' ? { ...filter, behavior: 'show' } : filter) } })
+          await cloud.run()
+
+          await desktop.restart({ version: SYNC_SCHEMA_VERSION + 1, bases: true })
+          assert.notEqual(desktop.meta.base?.v, SYNC_SCHEMA_VERSION + 1, 'nothing is kept as agreed on at the new version before the migration has run')
+          await desktop.edit(reshaped(desktop.options))
+          desktop.peer.online = true
+          await desktop.engine.init()
+          await cloud.run()
+
+          for (const browser of [laptop, desktop]) {
+            assert.equal(browser.options.rules.filters.some(filter => filter.value === 'Tag 3'), false, `${browser.name}: the rule removed stays removed`)
+            assert.equal(behaviorOf(browser, 'Tag 4'), 'show', `${browser.name}: the rule edited stays edited`)
+            assert.equal(browser.options.rules.filters.length, 39, browser.name)
+          }
+        })
+      }
+    })
+
+    test('one updated with unsent edits keeps none until it next agrees', async () => {
+      const cloud = createCloud()
+      const laptop = mainBrowser(cloud, 'laptop', { bases: false })
+      await laptop.enableSync()
+      await cloud.run()
+      laptop.peer.online = false
+      await laptop.edit({ wordsPerMinute: 350 })
+
+      await laptop.restart({ bases: true })
+      assert.equal(laptop.meta.base, null)
+
+      laptop.peer.online = true
+      await cloud.run()
+      assert.deepEqual(laptop.meta.base.settings, synced(laptop))
+      assert.equal(laptop.meta.base.settings.wordsPerMinute, 350)
+    })
+  })
+
+  describe('edits made on two browsers between syncs', () => {
+    const rule = value => ({ target: 'freeform', value, matcher: 'exact', behavior: 'hide' })
+    const ruleValues = options => options.rules.filters.map(filter => filter.value)
+    const withRule = value => options => ({ rules: { ...options.rules, filters: [...options.rules.filters, rule(value)] } })
+    const withoutRule = value => options => ({ rules: { ...options.rules, filters: options.rules.filters.filter(filter => filter.value !== value) } })
+    const marking = (workId, mark) => options => ({ workMarks: { ...options.workMarks, marks: setMark(options.workMarks.marks, workId, mark, true) } })
+    const synced = browser => pruneToSynced(browser.options, OPTION_DEFAULTS)
+
+    /** The settings the cloud holds. */
+    async function inCloud(cloud) {
+      const copy = await decode(Object.fromEntries(cloud.server))
+      assert.equal(copy.ok, true, 'the cloud holds a whole copy')
+      return copy.options
+    }
+
+    /**
+     * `first` makes an edit that is uploaded while `second` is cut off;
+     * `second` makes one of its own, unsent, and then meets the upload. Each
+     * edit is made from the browser's settings as they then are.
+     */
+    async function meets(cloud, [first, second], firstEdit, secondEdit) {
+      second.peer.online = false
+      await first.edit(firstEdit(first.options))
+      await cloud.run()
+      await second.edit(secondEdit(second.options))
+      second.peer.online = true
+      await cloud.run()
+    }
+
+    /** Every browser holds what the cloud holds, with nothing unsent and nothing asked. */
+    async function assertSettled(cloud, browsers) {
+      const copy = await inCloud(cloud)
+      for (const browser of browsers) {
+        assert.deepEqual(synced(browser), copy, `${browser.name} holds the cloud's copy`)
+        assert.equal(browser.meta.dirty, false, `${browser.name} has nothing unsent`)
+        assert.equal(browser.meta.pause, null, `${browser.name} asks nothing`)
+      }
+    }
+
+    test('a rule added on each: both browsers end with both, and so does the cloud', async () => {
+      const { cloud, browsers: [laptop, desktop] } = await inSync('laptop', 'desktop')
+      await meets(cloud, [laptop, desktop], withRule('From the laptop'), withRule('From the desktop'))
+
+      for (const browser of [laptop, desktop]) {
+        assert.equal(browser.options.rules.filters.length, 42, browser.name)
+        assert.deepEqual(ruleValues(browser.options).slice(-2), ['From the laptop', 'From the desktop'], browser.name)
+      }
+      assert.equal((await inCloud(cloud)).rules.filters.length, 42)
+      await assertSettled(cloud, [laptop, desktop])
+    })
+
+    test('different works marked on each: every mark is on both', async () => {
+      const { cloud, browsers: [laptop, desktop] } = await inSync('laptop', 'desktop')
+      await meets(cloud, [laptop, desktop], marking('5000', 'favorite'), marking('6000', 'read'))
+
+      for (const browser of [laptop, desktop]) {
+        assert.equal(markedWorks(browser.options).size, 62, browser.name)
+        assert.deepEqual(marksForWork(browser.options.workMarks.marks, '5000'), ['favorite'], browser.name)
+        assert.deepEqual(marksForWork(browser.options.workMarks.marks, '6000'), ['read'], browser.name)
+      }
+      await assertSettled(cloud, [laptop, desktop])
+    })
+
+    test('a rule removed on one, which the other never touched, is gone from both', async () => {
+      const { cloud, browsers: [laptop, desktop] } = await inSync('laptop', 'desktop')
+      await meets(cloud, [laptop, desktop], withoutRule('Tag 3'), withRule('From the desktop'))
+      for (const browser of [laptop, desktop]) {
+        assert.equal(ruleValues(browser.options).includes('Tag 3'), false, browser.name)
+        assert.equal(ruleValues(browser.options).includes('From the desktop'), true, browser.name)
+        assert.equal(browser.options.rules.filters.length, 40, browser.name)
+      }
+      await assertSettled(cloud, [laptop, desktop])
+    })
+
+    test('a rule removed by the browser holding unsent edits does not come back from the other\'s copy', async () => {
+      const { cloud, browsers: [laptop, desktop] } = await inSync('laptop', 'desktop')
+      await meets(cloud, [laptop, desktop], withRule('From the laptop'), withoutRule('Tag 5'))
+      for (const browser of [laptop, desktop]) {
+        assert.equal(ruleValues(browser.options).includes('Tag 5'), false, browser.name)
+        assert.equal(ruleValues(browser.options).includes('From the laptop'), true, browser.name)
+      }
+      await assertSettled(cloud, [laptop, desktop])
+    })
+
+    test('the same work marked differently on each: both end with the mark of the browser that uploads second', async () => {
+      const { cloud, browsers: [laptop, desktop] } = await inSync('laptop', 'desktop')
+      await meets(cloud, [laptop, desktop], marking('7000', 'favorite'), marking('7000', 'gross'))
+      for (const browser of [laptop, desktop])
+        assert.deepEqual(marksForWork(browser.options.workMarks.marks, '7000'), ['gross'], browser.name)
+      await assertSettled(cloud, [laptop, desktop])
+    })
+
+    test('a different setting changed on each: both changes are on both', async () => {
+      const { cloud, browsers: [laptop, desktop] } = await inSync('laptop', 'desktop')
+      await meets(cloud, [laptop, desktop], () => ({ darkSkin: true }), () => ({ wordsPerMinute: 350 }))
+      for (const browser of [laptop, desktop]) {
+        assert.equal(browser.options.darkSkin, true, browser.name)
+        assert.equal(browser.options.wordsPerMinute, 350, browser.name)
+      }
+      await assertSettled(cloud, [laptop, desktop])
+    })
+
+    test('the same edit made on each sends nothing more', async () => {
+      const { cloud, browsers: [laptop, desktop] } = await inSync('laptop', 'desktop')
+      desktop.peer.online = false
+      await laptop.edit({ wordsPerMinute: 350 })
+      await cloud.run()
+      const uploaded = cloud.manifest()
+      await desktop.edit({ wordsPerMinute: 350 })
+      assert.equal(desktop.meta.dirty, true, 'precondition: the desktop holds an unsent edit')
+      desktop.peer.online = true
+      await cloud.run()
+
+      assert.deepEqual(cloud.manifest(), uploaded, 'the laptop\'s upload is still the copy')
+      assert.equal(desktop.meta.meta.g, uploaded.g)
+      await assertSettled(cloud, [laptop, desktop])
+    })
+
+    test('unsent edits meeting a copy that removes most of the rules: the update is held with nothing merged, and taking it replaces', async () => {
+      const { cloud, browsers: [laptop, desktop] } = await inSync('laptop', 'desktop')
+      await meets(cloud, [laptop, desktop], () => ({ rules: rulesFixture(5), darkSkin: true }), () => ({ wordsPerMinute: 350 }))
+
+      assert.equal(desktop.meta.pause?.reason, 'held')
+      assert.deepEqual(desktop.meta.pause.loss.rules, { removed: 35, of: 40 })
+      assert.equal(desktop.options.rules.filters.length, 40, 'nothing applied')
+      assert.equal(desktop.options.darkSkin, false, 'nothing merged')
+      assert.equal(desktop.options.wordsPerMinute, 350)
+      assert.equal(laptop.options.wordsPerMinute, 200, 'nothing sent')
+
+      assert.equal(await desktop.resolveHeld('accept'), true)
+      await cloud.run()
+      assert.equal(desktop.options.rules.filters.length, 5)
+      assert.equal(desktop.options.darkSkin, true)
+      assert.equal(desktop.options.wordsPerMinute, 200, 'taking the synced settings replaces this browser\'s own, which were backed up as it asked')
+      assert.equal(desktop.backups.at(-1).options.wordsPerMinute, 350)
+      await assertSettled(cloud, [laptop, desktop])
+    })
+
+    test('a browser with unsent edits and no settings kept as agreed on is replaced, and keeps them from then on', async () => {
+      const cloud = createCloud()
+      const laptop = mainBrowser(cloud)
+      await laptop.enableSync()
+      await cloud.run()
+      const desktop = createDevice(cloud, 'desktop', { bases: false })
+      await desktop.enableSync()
+      await cloud.run()
+
+      desktop.peer.online = false
+      await laptop.edit({ darkSkin: true })
+      await cloud.run()
+      await desktop.edit({ wordsPerMinute: 350 })
+      await desktop.restart({ bases: true })
+      assert.equal(desktop.meta.base, null, 'precondition: updated while it held an unsent edit')
+      desktop.peer.online = true
+      await cloud.run()
+
+      assert.equal(desktop.options.wordsPerMinute, 200, 'replaced')
+      assert.equal(desktop.options.darkSkin, true)
+      assert.deepEqual(desktop.meta.base.settings, synced(desktop))
+      await assertSettled(cloud, [laptop, desktop])
+    })
+
+    test('settings kept as agreed on that are not the ones agreed on are not merged against', async () => {
+      const { cloud, browsers: [laptop, desktop] } = await inSync('laptop', 'desktop')
+      desktop.peer.online = false
+      await laptop.edit(withoutRule('Tag 3')(laptop.options))
+      await cloud.run()
+      // Against these, the laptop's copy lacking Tag 3 would read as the desktop having added it.
+      await desktop.setMeta({ base: { v: SYNC_SCHEMA_VERSION, settings: pruneToSynced({ ...desktop.options, ...withoutRule('Tag 3')(desktop.options) }, OPTION_DEFAULTS) } })
+      await desktop.edit({ wordsPerMinute: 350 })
+      desktop.peer.online = true
+      await cloud.run()
+
+      assert.equal(ruleValues(desktop.options).includes('Tag 3'), false)
+      assert.equal(desktop.options.wordsPerMinute, 200, 'replaced, as a browser with none kept is')
+      assert.deepEqual(desktop.meta.base.settings, synced(desktop))
+      await assertSettled(cloud, [laptop, desktop])
+    })
+
+    test('an upload that another browser\'s lands over as it is written: the edits are merged into the next', async () => {
+      const { cloud, browsers: [laptop, desktop] } = await inSync('laptop', 'desktop')
+      await laptop.edit(withRule('From the laptop')(laptop.options))
+      await laptop.react()
+      await desktop.edit(withRule('From the desktop')(desktop.options))
+      desktop.whileUploading(() => {
+        for (const [key, value] of Object.entries(laptop.synced))
+          desktop.peer.view.set(key, value)
+      })
+      await desktop.react()
+      assert.equal(desktop.meta.meta.w, laptop.meta.meta.w, 'precondition: the desktop took the laptop\'s upload, its own having lost')
+      assert.deepEqual(ruleValues(desktop.options).slice(-2), ['From the laptop', 'From the desktop'])
+      assert.equal(desktop.meta.dirty, true)
+
+      await cloud.run()
+      for (const browser of [laptop, desktop])
+        assert.deepEqual(ruleValues(browser.options).slice(-2), ['From the laptop', 'From the desktop'], browser.name)
+      await assertSettled(cloud, [laptop, desktop])
+    })
+
+    test('three browsers, each with an edit: all three edits reach all three', async () => {
+      const { cloud, browsers: [laptop, desktop, tablet] } = await inSync('laptop', 'desktop', 'tablet')
+      desktop.peer.online = false
+      tablet.peer.online = false
+      await laptop.edit(withRule('From the laptop')(laptop.options))
+      await cloud.run()
+      await desktop.edit(marking('5000', 'favorite')(desktop.options))
+      await tablet.edit({ ...withRule('From the tablet')(tablet.options), wordsPerMinute: 350 })
+      desktop.peer.online = true
+      await cloud.run()
+      tablet.peer.online = true
+      await cloud.run()
+
+      for (const browser of [laptop, desktop, tablet]) {
+        assert.deepEqual(ruleValues(browser.options).slice(-2), ['From the laptop', 'From the tablet'], browser.name)
+        assert.equal(markItems(browser.options.workMarks.marks, 'favorite').has('5000'), true, browser.name)
+        assert.equal(browser.options.wordsPerMinute, 350, browser.name)
+      }
+      await assertSettled(cloud, [laptop, desktop, tablet])
+    })
+
+    test('a browser closed with an unsent edit merges it as it starts', async () => {
+      const { cloud, browsers: [laptop, desktop] } = await inSync('laptop', 'desktop')
+      desktop.peer.online = false
+      await laptop.edit(withRule('From the laptop')(laptop.options))
+      await cloud.run()
+      await desktop.edit(withRule('From the desktop')(desktop.options))
+      desktop.peer.online = true
+      cloud.deliver()
+      await desktop.restart({ init: true })
+      assert.deepEqual(ruleValues(desktop.options).slice(-2), ['From the laptop', 'From the desktop'])
+
+      await cloud.run()
+      await assertSettled(cloud, [laptop, desktop])
+      assert.equal(laptop.options.rules.filters.length, 42)
+    })
+
+    test('an upload due as the other browser\'s arrives, the same setting changed on each: this browser\'s is sent next', async () => {
+      const { cloud, browsers: [laptop, desktop] } = await inSync('laptop', 'desktop')
+      await laptop.edit({ wordsPerMinute: 330 })
+      await laptop.react()
+      await desktop.edit({ wordsPerMinute: 350 })
+      for (const [key, value] of Object.entries(laptop.synced))
+        desktop.peer.view.set(key, value)
+      await desktop.react()
+      assert.equal(desktop.meta.meta.w, laptop.meta.meta.w, 'precondition: the desktop took the laptop\'s upload in place of sending its own')
+      assert.equal(desktop.options.wordsPerMinute, 350)
+      assert.equal(desktop.alarms.includes(ALARM_PUSH), true, 'its own is still due')
+
+      await cloud.run()
+      assert.equal(laptop.options.wordsPerMinute, 350)
+      await assertSettled(cloud, [laptop, desktop])
+    })
+
+    test('a copy another browser started replaces a browser that emptied its settings unsent', async () => {
+      const { cloud, browsers: [laptop, desktop] } = await inSync('laptop', 'desktop')
+      const first = cloud.manifest().i
+      desktop.peer.online = false
+      await desktop.edit(Object.fromEntries(Object.keys(MAIN).map(key => [key, OPTION_DEFAULTS[key]])))
+      assert.deepEqual(synced(desktop), {}, 'precondition: the desktop holds nothing beyond defaults')
+
+      // The laptop clears the synced copy and seeds another, then uploads to it once more.
+      await laptop.disableSync()
+      await laptop.engine.clearSyncedData()
+      await laptop.settle()
+      await laptop.enableSync()
+      await cloud.run()
+      await laptop.edit({ wordsPerMinute: 330 })
+      await cloud.run()
+      assert.notEqual(cloud.manifest().i, first, 'precondition: the laptop\'s copy is one of its own')
+      assert.ok(cloud.manifest().g > desktop.meta.meta.g, 'precondition: and past the upload the desktop agreed with')
+
+      desktop.peer.online = true
+      await cloud.run()
+      assert.equal(desktop.options.rules.filters.length, 40)
+      assert.equal(desktop.options.wordsPerMinute, 330)
+      assert.equal(desktop.meta.meta.i, cloud.manifest().i)
+      await assertSettled(cloud, [laptop, desktop])
+    })
+
+    test('many rules added unsent meet a small update: none is taken for one the update removes', async () => {
+      const { cloud, browsers: [laptop, desktop] } = await inSync('laptop', 'desktop')
+      const twenty = options => ({ rules: { ...options.rules, filters: [...options.rules.filters, ...Array.from({ length: 20 }, (_, index) => rule(`Mine ${index}`))] } })
+      await meets(cloud, [laptop, desktop], () => ({ wordsPerMinute: 330 }), twenty)
+
+      assert.equal(desktop.meta.pause, null)
+      for (const browser of [laptop, desktop])
+        assert.equal(browser.options.rules.filters.length, 60, browser.name)
+      await assertSettled(cloud, [laptop, desktop])
+    })
+
+    test('a held update is asked about as taking it would leave this browser: its unsent rules count among those removed', async () => {
+      const { cloud, browsers: [laptop, desktop] } = await inSync('laptop', 'desktop')
+      const ten = options => ({ rules: { ...options.rules, filters: [...options.rules.filters, ...Array.from({ length: 10 }, (_, index) => rule(`Mine ${index}`))] } })
+      await meets(cloud, [laptop, desktop], () => ({ rules: rulesFixture(5) }), ten)
+
+      assert.equal(desktop.meta.pause?.reason, 'held')
+      assert.deepEqual(desktop.meta.pause.loss.rules, { removed: 45, of: 50 })
+      assert.equal(await desktop.resolveHeld('accept'), true)
+      assert.equal(desktop.options.rules.filters.length, 5)
+    })
+
+    test('the same edit made on each leaves nothing unsent once the update is taken', async () => {
+      const { cloud, browsers: [laptop, desktop] } = await inSync('laptop', 'desktop')
+      desktop.peer.online = false
+      await laptop.edit({ wordsPerMinute: 350 })
+      await cloud.run()
+      await desktop.edit({ wordsPerMinute: 350 })
+      desktop.peer.online = true
+      cloud.deliver()
+      await desktop.settle()
+      assert.equal(desktop.meta.dirty, false)
+      assert.equal(desktop.meta.dirtySince, 0)
+    })
+
+    test('unsent edits kept through a merge are unsent since they were made, not since the merge', async () => {
+      const { cloud, browsers: [laptop, desktop] } = await inSync('laptop', 'desktop')
+      desktop.peer.online = false
+      await desktop.edit({ wordsPerMinute: 350 })
+      const since = desktop.meta.dirtySince
+      assert.ok(since > 0, 'precondition')
+      desktop.advance(4 * 60_000)
+      await laptop.edit({ darkSkin: true })
+      await cloud.run()
+      desktop.peer.online = true
+      cloud.deliver()
+      await desktop.settle()
+      assert.equal(desktop.options.darkSkin, true, 'precondition: merged')
+      assert.equal(desktop.meta.dirtySince, since)
+    })
+
+    test('an edit made as an update is being taken is sent after it', async () => {
+      const { cloud, browsers: [laptop, desktop] } = await inSync('laptop', 'desktop')
+      await laptop.edit({ darkSkin: true })
+      await laptop.react()
+      // Past midnight, taking the update writes the day's backup first: the edit lands as it is written.
+      desktop.advance(2 * 86_400_000)
+      let edited
+      desktop.whileBackingUp(() => {
+        edited = desktop.edit({ wordsPerMinute: 350 })
+      })
+      cloud.deliver()
+      await desktop.settle()
+      await edited
+      assert.equal(desktop.options.darkSkin, true, 'precondition: the update was taken')
+      assert.equal(desktop.options.wordsPerMinute, 350)
+      assert.equal(desktop.meta.dirty, true)
+
+      await cloud.run()
+      assert.equal(laptop.options.wordsPerMinute, 350)
+      await assertSettled(cloud, [laptop, desktop])
+    })
+
+    describe('beside a build that replaces', () => {
+      async function withOldDesktop() {
+        const cloud = createCloud()
+        const laptop = mainBrowser(cloud)
+        await laptop.enableSync()
+        await cloud.run()
+        const desktop = createDevice(cloud, 'desktop', { bases: false })
+        await desktop.enableSync()
+        await cloud.run()
+        return { cloud, laptop, desktop }
+      }
+
+      test('its own unsent edit is replaced, and the two still end alike', async () => {
+        const { cloud, laptop, desktop } = await withOldDesktop()
+        await meets(cloud, [laptop, desktop], withRule('From the laptop'), () => ({ wordsPerMinute: 350 }))
+        assert.equal(desktop.options.wordsPerMinute, 200)
+        assert.equal(laptop.options.rules.filters.length, 41)
+        await assertSettled(cloud, [laptop, desktop])
+      })
+
+      test('the edits a newer build merged reach it as an update', async () => {
+        const { cloud, laptop, desktop } = await withOldDesktop()
+        await meets(cloud, [desktop, laptop], () => ({ wordsPerMinute: 350 }), withRule('From the laptop'))
+        for (const browser of [laptop, desktop]) {
+          assert.equal(browser.options.wordsPerMinute, 350, browser.name)
+          assert.equal(browser.options.rules.filters.length, 41, browser.name)
+        }
+        await assertSettled(cloud, [laptop, desktop])
+      })
+    })
   })
 
   describe('how full the synced storage is', () => {

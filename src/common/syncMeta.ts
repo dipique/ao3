@@ -1,4 +1,5 @@
 import type { BackupSummary } from './api.ts'
+import type { Options } from './options.ts'
 import type { Inconsistency } from './syncConsistency.ts'
 import type { LocalMeta } from './syncDecide.ts'
 import type { PullLoss } from './syncGuard.ts'
@@ -50,12 +51,23 @@ export type SyncPause
     | { reason: 'older-cloud', remoteVersion: number }
 
 /**
+ * The synced settings a browser agreed with, pruned as an upload prunes them,
+ * and the sync version of the build that kept them. A build at another sync
+ * version may hold the same settings in another shape, so they are compared
+ * against only at the version they were kept at.
+ */
+export interface AgreedSettings {
+  v: number
+  settings: Partial<Options>
+}
+
+/**
  * Device-local sync/backup state and settings. Deliberately kept **out** of the
  * `options` store so it can never leak into the synced payload (and so toggling
  * sync on one device never propagates to others). Lives in `storage.local` under
  * the `sync.` prefix.
  *
- * The noisy engine-internal keys (`meta`, `dirty`, `dirtySince`, `deviceId`) are
+ * The noisy engine-internal keys (`meta`, `base`, `dirty`, `dirtySince`, `deviceId`) are
  * in `ignoredEvents` so the options UI's listener only wakes for user-facing
  * fields (the enabled toggles, last-error, last-sync time, a pause).
  */
@@ -82,6 +94,15 @@ export interface SyncMeta {
    * agreed upload's line: the *Keep* it comes from (see {@link LocalMeta}).
    */
   meta: LocalMeta
+  /**
+   * The synced settings {@link meta} agrees with: what its hash is the hash
+   * of. A pull merges this browser's unsent edits against them
+   * (`syncMerge.ts`). `null` where this browser agrees with nothing, or last
+   * agreed on a build that kept none. Settings that don't hash to the agreed
+   * hash are not the agreement's, and are not used; nor are ones kept at
+   * another sync version.
+   */
+  base: AgreedSettings | null
   /** A local option change is pending push. */
   dirty: boolean
   /** Epoch ms the current dirty streak started (for the max-wait push ceiling). */
@@ -122,7 +143,7 @@ export const syncMeta = createStorage<SyncMeta>({
   area: 'local',
   name: 'SyncMeta',
   prefix: 'sync.',
-  ignoredEvents: ['meta', 'dirty', 'dirtySince', 'deviceId', 'lastBackupDate', 'backups', 'reloadAttemptedFor'],
+  ignoredEvents: ['meta', 'base', 'dirty', 'dirtySince', 'deviceId', 'lastBackupDate', 'backups', 'reloadAttemptedFor'],
   defaults: SYNC_META_DEFAULTS,
 })
 

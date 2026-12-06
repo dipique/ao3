@@ -1,7 +1,6 @@
 import type { Options } from './options.ts'
 
-import { canonicalStringify } from './syncCodec.ts'
-import { trackedKey } from './trackedLists.ts'
+import { replacementKey, ruleKey, trackedListKey } from './syncKeys.ts'
 import { countIds, localMarkIds, markedWorkIds } from './workMarks.ts'
 
 /**
@@ -68,25 +67,16 @@ function lossOf(current: Set<string>, incoming: Set<string>): CollectionLoss {
   return { removed, of: current.size }
 }
 
-/** A rule is what it matches; its behaviour, colour and priority are edits to it. */
 function ruleKeys(options: Options): Set<string> {
-  return new Set((options.rules?.filters ?? []).map(rule => canonicalStringify([rule.target, rule.value, rule.pseud ?? null, rule.matcher])))
+  return new Set((options.rules?.filters ?? []).map(ruleKey))
 }
 
-/** A replacement is what it finds; what it replaces that with is an edit to it. */
 function replacementKeys(options: Options): Set<string> {
-  return new Set((options.textReplacements?.rules ?? []).map(rule => rule.find))
+  return new Set((options.textReplacements?.rules ?? []).map(replacementKey))
 }
 
-/**
- * A tracked list is its id. Its title, its tracking date and even its query are
- * edits to it: refining a list replaces its query and view filter and keeps its
- * id, so a pull that refined every list has lost none of them. An entry with no
- * usable id (storage nothing has repaired) falls back to its query.
- */
 function trackedListKeys(options: Options): Set<string> {
-  return new Set((options.trackedLists?.lists ?? []).map(entry =>
-    typeof entry.id === 'string' && entry.id ? `#${entry.id}` : `@${trackedKey(entry) ?? ''}`))
+  return new Set((options.trackedLists?.lists ?? []).map(trackedListKey))
 }
 
 function lostMarks(current: Options, incoming: Options): string[] {

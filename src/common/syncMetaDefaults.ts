@@ -13,6 +13,7 @@ export const SYNC_META_DEFAULTS: SyncMeta = {
   backups: null,
 
   meta: { g: 0, h: '', w: '' },
+  base: null,
   dirty: false,
   dirtySince: 0,
   deviceId: '',

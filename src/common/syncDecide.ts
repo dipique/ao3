@@ -86,8 +86,9 @@ export function decidePush(local: LocalMeta, remote: Manifest | null, localHash:
   if (!hasLocalChanges)
     return remote && isRemoteNewer(remote, local) ? 'pull' : 'noop'
 
-  // We have unpushed local changes, but if the cloud advanced under us, adopt it
-  // first (higher generation wins; the local change survives in a backup).
+  // Unpushed local changes, and the cloud advanced under them: take its copy
+  // first. The pull merges the changes into it where it can, and they go out
+  // as the next upload; where it can't, the copy replaces them.
   if (remote && isRemoteNewer(remote, local))
     return 'pull'
 

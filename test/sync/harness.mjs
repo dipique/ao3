@@ -2,10 +2,12 @@
 // real sync engines (src/common/syncCore.ts) each over its own fake storage, and
 // a scripted stand-in for an outdated build. Not a test file itself.
 
+import assert from 'node:assert/strict'
+
 import { createBackupStore } from '../../src/common/backupStore.ts'
 import { OPTION_DEFAULTS } from '../../src/common/optionDefaults.ts'
 import { createSavedListsReconciler } from '../../src/common/savedLists.ts'
-import { decode, encode, MANIFEST_KEY } from '../../src/common/syncCodec.ts'
+import { canonicalStringify, decode, encode, hash, MANIFEST_KEY, pruneToSynced } from '../../src/common/syncCodec.ts'
 import { ALARM_CONSISTENCY, ALARM_PUSH, createSyncEngine } from '../../src/common/syncCore.ts'
 import { SYNC_META_DEFAULTS } from '../../src/common/syncMetaDefaults.ts'
 import { createDefaultMarks, localMarkIds, markItems, packIds } from '../../src/common/workMarks.ts'
@@ -122,12 +124,16 @@ export function createCloud() {
  * the line an upload carries, on a copy, writes neither, and keeps neither
  * with its agreement. `restart({ version, ids: true })` updates it.
  *
+ * `bases: false` is a build that keeps no copy of the settings it agreed on,
+ * and so replaces its unsent edits with whatever it pulls.
+ * `restart({ bases: true })` updates it.
+ *
  * The engine and the backups read one clock, which stands still until
  * `advance` moves it; each backup is taken a millisecond after the last. The push's and the read retry's alarms fire at the next
  * round, as if their minute had passed; the consistency check's fires once
  * the clock reaches it.
  */
-export function createDevice(cloud, name, { options = {}, meta = {}, version, online = true, savedLists = true, stored = {}, failBackups = false, ids = true } = {}) {
+export function createDevice(cloud, name, { options = {}, meta = {}, version, online = true, savedLists = true, stored = {}, failBackups = false, ids = true, bases = true } = {}) {
   let opts = clone({ ...OPTION_DEFAULTS, ...options })
   let searchLists = clone(stored)
   const state = { ...clone(SYNC_META_DEFAULTS), ...clone(meta) }
@@ -143,6 +149,16 @@ export function createDevice(cloud, name, { options = {}, meta = {}, version, on
   let engine
   let keepsSavedLists = savedLists
   let knowsIds = ids
+  let keepsBases = bases
+  /**
+   * The base isn't one the engine wrote with the agreement it holds: a test
+   * wrote it (`setMeta`), or a build that keeps none moved the agreement on
+   * and left it behind. It is then no part of what the engine answers for,
+   * until the engine writes one.
+   */
+  let strayBase = false
+  /** Run once, just after the next upload is written. */
+  let onUpload = null
   let planner = Promise.resolve()
 
   /** `value` as a build that knows no copy's ID has it: a manifest, or an agreement, without one or a line. */
@@ -174,6 +190,9 @@ export function createDevice(cloud, name, { options = {}, meta = {}, version, on
         peer.outbox.push([key, clone(value)])
         changes[key] = { newValue: clone(value) }
       }
+      const during = onUpload
+      onUpload = null
+      during?.()
       // storage.sync fires onChanged on the writing browser too.
       queueMicrotask(() => engine.onStorageChanged(changes, 'sync'))
     },
@@ -208,7 +227,15 @@ export function createDevice(cloud, name, { options = {}, meta = {}, version, on
     prePull: savedLists ? reconcile : undefined,
     meta: {
       get: async keys => Object.fromEntries(keys.map(key => [key, clone(state[key])])),
-      set: async (update) => { Object.assign(state, clone('meta' in update ? { ...update, meta: asItKnows(update.meta) } : update)) },
+      async set(update) {
+        const { base, ...rest } = update
+        const kept = keepsBases ? update : rest
+        if ('base' in kept)
+          strayBase = false
+        else if ('meta' in kept && state.base !== null)
+          strayBase = true
+        Object.assign(state, clone('meta' in kept ? { ...kept, meta: asItKnows(kept.meta) } : kept))
+      },
     },
     sync,
     alarms: {
@@ -256,6 +283,22 @@ export function createDevice(cloud, name, { options = {}, meta = {}, version, on
     const run = reconciler()
     planner = run.catch(() => {})
     return run
+  }
+
+  /**
+   * What holds of its sync state whenever it is at rest. The settings it keeps
+   * as agreed on are the ones its agreement's hash is of. And while it syncs
+   * with nothing in the way, settings that differ from the agreed ones are
+   * marked unsent, and settings marked unsent have their upload due.
+   */
+  function assertAtRest() {
+    const { base, meta: agreed, enabled, dirty, pause, staleBuild, inconsistent } = state
+    if (base !== null && !strayBase)
+      assert.equal(hash(canonicalStringify(base.settings)), agreed.h, `${name} keeps a base that isn't the settings it agreed on`)
+    if (enabled && !pause && !staleBuild && agreed.g > 0 && hash(canonicalStringify(pruneToSynced(opts, OPTION_DEFAULTS))) !== agreed.h)
+      assert.equal(dirty, true, `${name} holds settings it hasn't sent and isn't marked as holding them`)
+    if (enabled && !pause && !staleBuild && !inconsistent && dirty)
+      assert.equal(alarms.has(ALARM_PUSH), true, `${name} holds settings it hasn't sent with no upload due`)
   }
 
   engine = createSyncEngine(deps)
@@ -314,6 +357,7 @@ export function createDevice(cloud, name, { options = {}, meta = {}, version, on
         await engine.idle()
         await planner
       }
+      assertAtRest()
     },
 
     /** A search view stores a list, as `cache.searchLists[key]`. */
@@ -370,11 +414,21 @@ export function createDevice(cloud, name, { options = {}, meta = {}, version, on
     /** Write device-local sync state directly, as the background does outside the engine. */
     async setMeta(update) {
       Object.assign(state, clone(update))
+      if ('base' in update)
+        strayBase = true
     },
 
     /** From now on, every backup it has to write fails, as `failBackups` has them fail from the start. */
     breakBackups() {
       backupsFail = true
+    },
+
+    /**
+     * Runs `fn` just after its next upload is written, before the engine reads
+     * it back: another browser's upload reaching it in between, say.
+     */
+    whileUploading(fn) {
+      onUpload = fn
     },
 
     /** Runs `fn` as its next backup is written: something that happens while the engine is partway through what took it. */
@@ -416,14 +470,17 @@ export function createDevice(cloud, name, { options = {}, meta = {}, version, on
      * the migration's planner run, ahead of the engine's reconciliation with the
      * cloud, as an install runs them. Without `migrate`, the engine gets there
      * first. It can bring the synced copy's ID (`ids`), finding its agreement
-     * with none.
+     * with none, and the keeping of the settings agreed on (`bases`), finding
+     * none kept.
      */
-    async restart({ version: nextVersion, init = false, savedLists: keeps, migrate = false, ids: nextIds } = {}) {
+    async restart({ version: nextVersion, init = false, savedLists: keeps, migrate = false, ids: nextIds, bases: nextBases } = {}) {
       alarms = new Map()
       if (nextVersion !== undefined)
         deps.version = nextVersion
       if (nextIds !== undefined)
         knowsIds = nextIds
+      if (nextBases !== undefined)
+        keepsBases = nextBases
       if (keeps !== undefined) {
         keepsSavedLists = keeps
         deps.prePull = keeps ? reconcile : undefined

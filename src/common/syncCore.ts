@@ -5,12 +5,13 @@ import type { Options } from './options.ts'
 import type { Manifest, UsagePart } from './syncCodec.ts'
 import type { CopyFound, Inconsistency } from './syncConsistency.ts'
 import type { Question } from './syncDecide.ts'
-import type { SyncMeta, SyncPause } from './syncMeta.ts'
+import type { AgreedSettings, SyncMeta, SyncPause } from './syncMeta.ts'
 
 import { buildLocalUpdate, canonicalStringify, decode, diffChunks, diffOptions, encode, hash, lineOf, MANIFEST_KEY, pruneToSynced, QUOTA_BYTES, splitUsage, SYNC_SCHEMA_VERSION } from './syncCodec.ts'
 import { answerRefusal, checkCopy, foundOf, nextInconsistency, ownCopyReplaces, recheckIn } from './syncConsistency.ts'
 import { decideFirstPull, decidePull, decidePush, questionGone, refuseUnbacked, uploadId, uploadLine, weighCopy, writerToken } from './syncDecide.ts'
 import { assessPull } from './syncGuard.ts'
+import { mergeSynced } from './syncMerge.ts'
 
 /**
  * Replication engine: keeps the canonical `option.*` working copy in
@@ -224,7 +225,7 @@ export function createSyncEngine(deps: SyncDeps) {
       const keys = Object.keys(items).filter(k => k === MANIFEST_KEY || isChunkKey(k))
       if (keys.length)
         await sync.remove(keys)
-      await meta.set({ meta: { g: 0, h: '', w: '' }, dirty: false, dirtySince: 0, lastError: '', lastSyncAt: 0 })
+      await meta.set({ meta: { g: 0, h: '', w: '' }, base: null, dirty: false, dirtySince: 0, lastError: '', lastSyncAt: 0 })
       await noteCopy(NONE)
     })
   }
@@ -409,8 +410,10 @@ export function createSyncEngine(deps: SyncDeps) {
       return
     }
     if (decision === 'noop') {
-      if (localHash === agreed.h)
+      if (localHash === agreed.h) {
         await meta.set({ dirty: false, dirtySince: 0 })
+        await seedBase(remote)
+      }
       return
     }
     if (decision === 'pull') {
@@ -447,6 +450,7 @@ export function createSyncEngine(deps: SyncDeps) {
       // The synced copy is this browser's own now, whole.
       await meta.set({
         meta: { g: newGen, h: localHash, w: token, ...(id ? { i: id } : {}), ...line },
+        base: { v: version(), settings: pruned },
         dirty: false,
         dirtySince: 0,
         lastError: '',
@@ -473,7 +477,7 @@ export function createSyncEngine(deps: SyncDeps) {
    * its turn.
    */
   async function pull({ acceptLoss = false, firstBackup, daily = true, items: read }: { acceptLoss?: boolean, firstBackup?: BackupRecord, daily?: boolean, items?: Record<string, unknown> } = {}): Promise<void> {
-    const { enabled, meta: agreed, pause, staleBuild, inconsistent, lastError } = await meta.get(['enabled', 'meta', 'pause', 'staleBuild', 'inconsistent', 'lastError'])
+    const { enabled, meta: agreed, base, pause, staleBuild, inconsistent, lastError, dirtySince } = await meta.get(['enabled', 'meta', 'base', 'pause', 'staleBuild', 'inconsistent', 'lastError', 'dirtySince'])
     if (!enabled || staleBuild)
       return
 
@@ -509,6 +513,7 @@ export function createSyncEngine(deps: SyncDeps) {
         if ((await meta.get(['dirty'])).dirty)
           await scheduleAlarm()
       }
+      await seedBase(remote)
       return
     }
     // The copy already asked about: nothing new to assess until something newer
@@ -549,7 +554,7 @@ export function createSyncEngine(deps: SyncDeps) {
     const current = await deps.readOptions()
     // `remote.k` tells us which options the writing device knew about, so a device
     // on an older build can't silently reset (and wipe) ones it has never heard of.
-    const desired = buildLocalUpdate(result.options, defaults, current, remote?.k)
+    const incoming = buildLocalUpdate(result.options, defaults, current, remote?.k)
 
     // Nothing agreed yet, as after turning sync on, or a copy another browser
     // started under an ID of its own, or one that never saw the Keep this
@@ -582,13 +587,28 @@ export function createSyncEngine(deps: SyncDeps) {
       }
     }
 
+    // An update to the copy agreed with, reaching a browser that holds edits
+    // it hasn't sent: they are replayed over it, against the settings both
+    // agreed on (see syncMerge.ts), where the update alone would replace them.
+    // A browser keeping none it can use is replaced. A copy the reader was
+    // asked about and took replaces, as the question said it would.
+    const mine = weight.weigh === 'update' && !acceptLoss && hashOf(pruneToSynced(current, defaults)) !== agreed.h
+      ? agreedSettings(base, agreed.h)
+      : null
+    const desired = mine ? mergeSynced({ base: mine, local: current, remote: incoming, defaults }) : incoming
+
     // An update that would take away a large share of the rules, marked works or
     // text replacements waits for the reader — see syncGuard.ts for why no key
     // list or version can make that call. Nothing is applied and the agreement
     // doesn't move, so this browser's pushes wait too. Accepting it replaces
     // every setting here, so they're backed up as it's held.
-    const loss = acceptLoss ? null : assessPull(current, desired)
-    if (loss) {
+    //
+    // Whether to hold is judged on what the pull would leave here, unsent edits
+    // kept. What the reader is asked about is what accepting would: the copy
+    // alone, which takes those edits too.
+    const held = acceptLoss ? null : assessPull(current, desired)
+    if (held) {
+      const loss = assessPull(current, incoming) ?? held
       const backup = await backUp('sync-held')
       await meta.set({ pause: { reason: 'held', g: remote!.g, w: remote!.w, loss, at: now(), ...backup }, ...readErrorGone(lastError) })
       logger.warn('holding back a sync update that would remove', loss)
@@ -604,21 +624,30 @@ export function createSyncEngine(deps: SyncDeps) {
     if (Object.keys(update).length)
       await deps.writeOptions(update)
 
-    // Agree on what this browser now holds, not on the payload's own hash. The
-    // two differ whenever the payload carries something this build can't
-    // reproduce — options it doesn't know, or ones a writer on an older build
-    // left out — and treating that difference as a local edit is how a browser
-    // that had just adopted a copy used to push it straight back, claiming
+    // Agree on the copy as this browser holds it, not on the payload's own
+    // hash. The two differ whenever the payload carries something this build
+    // can't reproduce — options it doesn't know, or ones a writer on an older
+    // build left out — and a browser that took that difference for a local
+    // edit would push a copy it had just adopted straight back, claiming
     // defaults for everything the copy lacked.
+    //
+    // It is the copy that is agreed on, not what this browser holds once the
+    // pull has written: what differs then is still unsent, and goes out as the
+    // next upload. That is the edits a merge kept, and an edit the reader made
+    // while the pull was at work.
+    const agreedOn = pruneToSynced(incoming, defaults)
+    const kept = hashOf(pruneToSynced(await deps.readOptions(), defaults)) !== hashOf(agreedOn)
     await meta.set({
-      meta: { g: remote!.g, h: await currentHash(), w: remote!.w, ...(weight.id ? { i: weight.id } : {}), ...lineOf(remote!) },
-      dirty: false,
-      dirtySince: 0,
+      meta: { g: remote!.g, h: hashOf(agreedOn), w: remote!.w, ...(weight.id ? { i: weight.id } : {}), ...lineOf(remote!) },
+      base: { v: version(), settings: agreedOn },
+      ...(kept ? { dirty: true, dirtySince: dirtySince || now() } : { dirty: false, dirtySince: 0 }),
       lastError: '',
       lastSyncAt: now(),
       ...(isQuestion(pause) ? { pause: null } : {}),
     })
-    logger.log('pull ok, gen', remote!.g)
+    if (kept)
+      await scheduleAlarm()
+    logger.log(kept ? 'pull ok, with edits still to send, gen' : 'pull ok, gen', remote!.g)
   }
 
   async function enable(): Promise<SetSyncResult> {
@@ -628,7 +657,7 @@ export function createSyncEngine(deps: SyncDeps) {
     // this browser stays: it seeds under it, or takes the ID of whichever copy
     // it joins, and keeps it over a copy that has none.
     const { meta: { i } } = await meta.get(['meta'])
-    await meta.set({ enabled: true, meta: { g: 0, h: '', w: '', ...(i ? { i } : {}) }, lastError: '', pause: null })
+    await meta.set({ enabled: true, meta: { g: 0, h: '', w: '', ...(i ? { i } : {}) }, base: null, lastError: '', pause: null })
     await noteCopy(NONE)
 
     const remote = await readManifest()
@@ -664,7 +693,7 @@ export function createSyncEngine(deps: SyncDeps) {
     await alarms.clear(ALARM_PULL_RETRY)
     await noteCopy(NONE)
     const { meta: agreed } = await meta.get(['meta'])
-    await meta.set({ enabled: false, dirty: false, dirtySince: 0, pause: null, meta: { ...agreed, i: newCopyId(await getDeviceId()) } })
+    await meta.set({ enabled: false, dirty: false, dirtySince: 0, pause: null, meta: { ...agreed, i: newCopyId(await getDeviceId()) }, base: null })
     // Cloud data is intentionally left intact — clearing would wipe other devices.
     return { ok: true }
   }
@@ -768,8 +797,40 @@ export function createSyncEngine(deps: SyncDeps) {
     logger.warn('sync paused', next)
   }
 
+  /**
+   * Keep this browser's settings as the ones it agreed on, where it keeps none
+   * it can use and they are exactly those: they hash to the agreement's own,
+   * and `copy`, the synced copy as just read, is the upload agreed with, at
+   * this build's sync version. A browser updated from a build that kept none
+   * gets its first this way.
+   *
+   * The copy is what says the settings are in this version's shape. Settings
+   * an update's migration has yet to reshape still hash to an agreement made
+   * before it, and kept as agreed on at this version, they would make the
+   * migration read as this browser's own edits, replayed over whatever another
+   * browser has changed since. The copy agreed with before an update that
+   * reshapes is at an older sync version, and a newer one is another upload.
+   */
+  async function seedBase(copy: Manifest | null): Promise<void> {
+    const { meta: agreed, base } = await meta.get(['meta', 'base'])
+    if (!copy || copy.v !== version() || copy.g !== agreed.g || copy.w !== agreed.w || agreedSettings(base, agreed.h))
+      return
+    const held = pruneToSynced(await deps.readOptions(), defaults)
+    if (hashOf(held) === agreed.h)
+      await meta.set({ base: { v: version(), settings: held } })
+  }
+
+  /**
+   * The settings kept as agreed on, where they can be merged against: they
+   * hash to `agreedHash`, the agreement's own, and were kept at the sync
+   * version this build speaks.
+   */
+  function agreedSettings(base: AgreedSettings | null, agreedHash: string): Partial<Options> | null {
+    return base && base.v === version() && hashOf(base.settings) === agreedHash ? base.settings : null
+  }
+
   async function currentHash(): Promise<string> {
-    return hash(canonicalStringify(pruneToSynced(await deps.readOptions(), defaults)))
+    return hashOf(pruneToSynced(await deps.readOptions(), defaults))
   }
 
   async function readManifest(): Promise<Manifest | null> {
@@ -805,6 +866,11 @@ export function createSyncEngine(deps: SyncDeps) {
 }
 
 export type SyncEngine = ReturnType<typeof createSyncEngine>
+
+/** The hash an agreement keeps of pruned settings. */
+function hashOf(pruned: Partial<Options>): string {
+  return hash(canonicalStringify(pruned))
+}
 
 /**
  * The error an earlier build kept once its retries of a copy it couldn't read
