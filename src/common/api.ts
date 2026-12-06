@@ -7,79 +7,135 @@ import type { toast } from './toast/toast.tsx'
 
 import { isContextInvalidatedError, isExtensionContextValid } from './extensionContext.ts'
 
-type Callback<Fn extends (...args: any) => Promise<any>> = (...args: Parameters<Fn>) => Promise<Awaited<ReturnType<Fn>> | void>
+/**
+ * What a receiver sends back for every message it handles. Wrapped, so a
+ * handler's `undefined` or `false` is still an answer, and its error is told
+ * apart from a value. The key is not `ok`: some values carry an `ok` of their
+ * own, and a bare reply from a background on the previous build must not be
+ * read as an envelope.
+ */
+type Reply
+  = | { ao3eReply: 'value', value: unknown }
+    | { ao3eReply: 'error', name: string, message: string }
+
+/** A handler in another context failed; its message is the handler's own. */
+export class ApiError extends Error {
+  override name = 'ApiError'
+}
+
+/** The method a message asks for and its arguments, where it is a request this receiver has a handler for. */
+function requestFor(handlers: ReadonlyMap<string, unknown>, message: unknown): [string, unknown[]] | undefined {
+  if (!message || typeof message !== 'object' || Array.isArray(message))
+    return undefined
+  for (const [method, args] of Object.entries(message)) {
+    if (handlers.has(method) && Array.isArray(args))
+      return [method, args]
+  }
+  return undefined
+}
+
+/**
+ * The reply to `message` from `handlers`, or undefined when it is not theirs to
+ * answer. Never rejects: a handler's error is logged here, where its stack is,
+ * and only its name and message go back.
+ */
+export function answer(handlers: ReadonlyMap<string, (...args: any[]) => Promise<unknown>>, message: unknown): Promise<Reply> | undefined {
+  const request = requestFor(handlers, message)
+  if (!request)
+    return undefined
+  const [method, args] = request
+  return (async (): Promise<Reply> => {
+    try {
+      return { ao3eReply: 'value', value: await handlers.get(method)!(...args) }
+    }
+    catch (error) {
+      console.error(`[api] ${method} failed`, error)
+      return error instanceof Error
+        ? { ao3eReply: 'error', name: error.name, message: error.message }
+        : { ao3eReply: 'error', name: 'Error', message: String(error) }
+    }
+  })()
+}
+
+function isReply(response: unknown): response is Reply {
+  if (!response || typeof response !== 'object')
+    return false
+  const kind = (response as { ao3eReply?: unknown }).ao3eReply
+  return kind === 'value' || kind === 'error'
+}
+
+/**
+ * What a sender makes of a response: the value, a thrown {@link ApiError}, or
+ * undefined where nothing answered. Anything that is not an envelope is a bare
+ * reply from a background on the previous build, and is taken as it is.
+ */
+export function unwrap(response: unknown): unknown {
+  if (!isReply(response))
+    return response
+  if (response.ao3eReply === 'error')
+    throw new ApiError(response.message)
+  return response.value
+}
+
+type Handler = (...args: any[]) => Promise<unknown>
+
+/** This context's handlers, one per method, all answered by one `onMessage` listener. */
+const handlers = new Map<string, Handler>()
+let listening = false
+
+/**
+ * Hold the channel only for a message this context has a handler for, so one
+ * no handler here knows is answered with nothing at once. Chrome takes no
+ * promise from a listener, hence `true` and `sendResponse`.
+ */
+function listen(): void {
+  if (listening)
+    return
+  listening = true
+  browser.runtime.onMessage.addListener((message: unknown, _sender, sendResponse: (response: unknown) => void) => {
+    const reply = answer(handlers, message)
+    if (!reply)
+      return false
+    void reply.then(sendResponse)
+    return true
+  })
+}
 
 class APIMethod<Name extends string, Fn extends (...args: any) => Promise<any>> {
-  #callbacks: Array<Callback<Fn>> = []
-  #boundCallback: typeof APIMethod.prototype.callback
   private readonly name: Name
 
   constructor(name: Name) {
     this.name = name
-    this.#boundCallback = this.callback.bind(this)
   }
 
-  async sendToBackground(...args: Parameters<Fn>): Promise<Awaited<ReturnType<Fn>>> {
+  async sendToBackground(...args: Parameters<Fn>): Promise<Awaited<ReturnType<Fn>> | undefined> {
     // An orphaned content script has nothing to send to — see
     // {@link file://./extensionContext.ts}. Resolving undefined keeps a stale
-    // tab quiet; every caller already copes with a message going unanswered.
+    // tab quiet, as nothing answering does.
     if (!isExtensionContextValid())
-      return undefined as Awaited<ReturnType<Fn>>
+      return undefined
+    let response: unknown
     try {
-      return await browser.runtime.sendMessage({ [this.name]: args })
+      response = await browser.runtime.sendMessage({ [this.name]: args })
     }
     catch (error) {
       if (!isContextInvalidatedError(error))
         throw error
-      return undefined as Awaited<ReturnType<Fn>>
+      return undefined
     }
+    return unwrap(response) as Awaited<ReturnType<Fn>> | undefined
   }
 
-  async sendToTab(frame: { tabId: number, frameId: number }, ...args: Parameters<Fn>): Promise<Awaited<ReturnType<Fn>>>
-  async sendToTab(tabId: number, ...args: Parameters<Fn>): Promise<Awaited<ReturnType<Fn>>>
-  async sendToTab(tabIdOrFrame: number | { tabId: number, frameId: number }, ...args: Parameters<Fn>): Promise<Awaited<ReturnType<Fn>>> {
-    const tabId = typeof tabIdOrFrame === 'number' ? tabIdOrFrame : tabIdOrFrame.tabId
-    const frameId = typeof tabIdOrFrame === 'number' ? undefined : tabIdOrFrame.frameId
-
-    return await browser.tabs.sendMessage(tabId, { [this.name]: args }, { frameId })
+  /** Rejects where the tab has nothing listening, so a caller can try another tab. */
+  async sendToTab(tabId: number, ...args: Parameters<Fn>): Promise<Awaited<ReturnType<Fn>> | undefined> {
+    return unwrap(await browser.tabs.sendMessage(tabId, { [this.name]: args })) as Awaited<ReturnType<Fn>> | undefined
   }
 
-  addListener(cb: Callback<Fn>): void {
-    this.#callbacks.push(cb)
-    this.attachCallback()
-  }
-
-  removeListener(cb: Callback<Fn>): void {
-    this.#callbacks = this.#callbacks.filter(c => c !== cb)
-    this.attachCallback()
-  }
-
-  hasListener(cb: Callback<Fn>): boolean {
-    return this.#callbacks.includes(cb)
-  }
-
-  private attachCallback() {
-    if (this.#callbacks.length && !browser.runtime.onMessage.hasListener(this.#boundCallback))
-      browser.runtime.onMessage.addListener(this.#boundCallback)
-    else if (!this.#callbacks.length && browser.runtime.onMessage.hasListener(this.#boundCallback))
-      browser.runtime.onMessage.removeListener(this.#boundCallback)
-  }
-
-  private callback(msg: any, _sender: browser.runtime.MessageSender, sendResponse: (response?: any) => void): boolean {
-    // Chrome doesn't support promise responses, refactor when https://issues.chromium.org/issues/40753031 is fixed
-    void (async () => {
-      if (msg && typeof msg === 'object' && this.name in msg) {
-        const data = msg[this.name] as Parameters<Fn>
-        for (const callback of this.#callbacks) {
-          const result = await callback(...data)
-          if (result) {
-            sendResponse(result)
-            return
-          }
-        }
-      }
-    })()
-    return true
+  addListener(handler: Fn): void {
+    if (handlers.has(this.name))
+      throw new Error(`${this.name} already has a handler in this context`)
+    handlers.set(this.name, handler)
+    listen()
   }
 }
 
@@ -129,7 +185,7 @@ export interface SyncUsage {
 /**
  * What turning sync on did. Refused when the cloud copy was written at a higher
  * sync version than this build speaks: this build can't safely read it or write
- * over it. (Always an object, so the message always gets an answer.)
+ * over it.
  */
 export type SetSyncResult
   = | { ok: true }
@@ -160,26 +216,23 @@ export interface SyncStatus {
 }
 
 export const api = /* @__PURE__ */ createAPI<{
-  getTag: (linkUrl: string) => Promise<Tag>
+  getTag: (linkUrl: string) => Promise<Tag | undefined>
   toast: (...args: Parameters<typeof toast>) => Promise<void>
   openOptionsPage: () => Promise<void>
   runMigrations: () => Promise<void>
 
   /**
    * Post one of the forms that put a work on Marked for Later or take it off,
-   * from a tab that is already on AO3. Sent to a tab, never to the background;
-   * `undefined` where nothing answered.
+   * from a tab that is already on AO3. Sent to a tab, never to the background.
    */
-  submitListForm: (form: ArchiveForm) => Promise<MarkDelegation | undefined>
+  submitListForm: (form: ArchiveForm) => Promise<MarkDelegation>
 
-  // Sync + backups (all handled in the background context).
-  // Void-ish actions return `true` so the message channel always sends a response.
   setSyncEnabled: (enabled: boolean) => Promise<SetSyncResult>
   /**
    * Answer what sync asks: a sync update held back by the deletion guard, or
    * which settings to keep as sync turned on over synced settings that differ
-   * (`accept` uses the synced ones). Always answers (`resolved: false` when
-   * nothing was asked, or the answer was refused).
+   * (`accept` uses the synced ones). `resolved: false` when nothing was asked,
+   * or the answer was refused.
    */
   resolveHeldSync: (choice: 'accept' | 'keep') => Promise<HeldAnswer>
   /**
@@ -190,12 +243,12 @@ export const api = /* @__PURE__ */ createAPI<{
   replaceSyncedCopy: () => Promise<{ replaced: boolean }>
   /** Which build the background is running, for the options page to compare with its own. */
   getBuildInfo: () => Promise<{ buildId: string, syncVersion: number }>
-  clearSyncedData: () => Promise<boolean>
+  clearSyncedData: () => Promise<void>
   getSyncUsage: () => Promise<SyncUsage>
   getSyncStatus: () => Promise<SyncStatus>
   listBackups: () => Promise<BackupSummary[]>
-  restoreBackup: (key: string) => Promise<boolean>
+  restoreBackup: (key: string) => Promise<void>
 
   /** Add one pass of the rules to the stored record of them. */
-  recordRuleTiming: (entry: RuleTiming) => Promise<boolean>
+  recordRuleTiming: (entry: RuleTiming) => Promise<void>
 }>()

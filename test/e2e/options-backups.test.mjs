@@ -143,7 +143,7 @@ describe('options UI — backups', { skip }, () => {
     }
   })
 
-  test('a restore that fails says so', async () => {
+  test('a restore that can\'t be sent says so', async () => {
     const backups = [backup('daily', MINUTE)]
     const options = await open({ listBackups: backups, restoreBackup: 'fail' })
     try {
@@ -152,6 +152,22 @@ describe('options UI — backups', { skip }, () => {
       await options.press(button)
       await until('the failure to be said', async () => (await toastTypes(options.page)).includes('error'))
       assert.equal(await armed(button), false)
+      assert.equal(await button.evaluate(el => el.disabled || el.dataset.restoring !== undefined), false, 'ready to be pressed again')
+    }
+    finally {
+      await options.close()
+    }
+  })
+
+  test('a restore the background answers with an error says so at once, and releases the button', async () => {
+    const backups = [backup('daily', MINUTE)]
+    const options = await open({ listBackups: backups, restoreBackup: 'throws' })
+    try {
+      const button = await restoreButton(options, backups[0].key)
+      await options.press(button)
+      await options.press(button)
+      await until('the failure to be said', async () => (await toastTypes(options.page)).includes('error'))
+      assert.deepEqual(await options.sent('restoreBackup'), [[backups[0].key]])
       assert.equal(await button.evaluate(el => el.disabled || el.dataset.restoring !== undefined), false, 'ready to be pressed again')
     }
     finally {

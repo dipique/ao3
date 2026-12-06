@@ -72,8 +72,10 @@ if (browser.contextMenus) {
     {
       hide: menus.tag.hide,
       show: menus.tag.show,
-      async key(linkUrl: string, _parts: string[], tabId: number): Promise<MenuRuleKey> {
+      async key(linkUrl: string, _parts: string[], tabId: number): Promise<MenuRuleKey | undefined> {
         const tag = await api.getTag.sendToTab(tabId, linkUrl)
+        if (!tag)
+          return undefined
         return { ...tagKey(tag), describe: `tag "${tag.name}"` }
       },
     },
@@ -97,6 +99,7 @@ if (browser.contextMenus) {
     const rules = await options.get('rules')
     const { filters, undone } = menuClick(rules.filters, key, choice, rules)
     void api.toast.sendToTab(tab.id!, `The ${key.describe} has been ${menuVerb(choice, undone)}.`, { type: 'success' })
+      .catch(error => logger.error('Toast not shown:', error))
     await options.set({ rules: { ...rules, enabled: true, filters } })
   }
 
@@ -110,6 +113,8 @@ if (browser.contextMenus) {
       if (info.menuItemId !== pair.hide && info.menuItemId !== pair.show)
         continue
       const key = await pair.key(info.linkUrl, parts, tab.id!)
+      if (!key)
+        continue
       await applyMenuClick(info.menuItemId === pair.hide ? 'hide' : 'show', key, tab)
     }
   }
@@ -128,6 +133,8 @@ if (browser.contextMenus) {
         if (!info.menuIds.includes(pair.hide!) && !info.menuIds.includes(pair.show!))
           continue
         const key = await pair.key(info.linkUrl, parts, tab.id!)
+        if (!key)
+          continue
         const checks = menuChecks((await options.get('rules')).filters, key)
         await browser.contextMenus.update(pair.hide!, { checked: checks.hide })
         await browser.contextMenus.update(pair.show!, { checked: checks.show })

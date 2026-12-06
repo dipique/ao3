@@ -1,4 +1,5 @@
-import { api, staleBackgroundMessage, SYNC_SCHEMA_VERSION, syncMeta, syncPauseMessage, toast } from '#common'
+import { staleBackgroundMessage, SYNC_SCHEMA_VERSION, syncMeta, syncPauseMessage, toast } from '#common'
+import { openOptionsPage } from '#content_script/openOptions.ts'
 import { Unit } from '#content_script/Unit.js'
 
 /** How long a notice stays up. Long enough to read; it's shown once per tab. */
@@ -60,7 +61,7 @@ export class SyncNotice extends Unit {
       timeout: NOTICE_TIMEOUT_MS,
       action: {
         label: 'Open AO3 Enhancements options',
-        onClick: () => void api.openOptionsPage.sendToBackground(),
+        onClick: () => openOptionsPage(this.logger),
       },
     })
     this.logger.warn('Sync notice shown:', key)

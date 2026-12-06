@@ -14,11 +14,12 @@ import type { FloatingToolbar } from '#content_script/floatingToolbar.tsx'
 import type { DetachedSnapshot } from '#content_script/searchView/cache.ts'
 import type { TrackablePage } from '#content_script/tracked/createList.ts'
 
-import { ADDON_CLASS, aliasOf, alreadyTracked, api, cache, defaultTitle, describeList, describeUpdate, fillMeta, filteredKey, formatDay, getArchiveLink, isoDay, normalizeTrackedUrl, options, parseUser, planLetGo, planSaveBack, planStopTracking, planTrack, planTrackSearch, planUndoSaveBack, sameRoot, sameTitle, SAVE_BACK_UNDO_TIMEOUT, savedListAt, savedListsOf, savedListsWrite, sourceLabel, storedListRefs, tagSetIndexFor, titleAfterUpdate, titleRefusal, titleTakenBy, toast, toEpochDays, trackedKey, trackedRoot, uniqueTitle, utcToday } from '#common'
+import { ADDON_CLASS, aliasOf, alreadyTracked, cache, defaultTitle, describeList, describeUpdate, fillMeta, filteredKey, formatDay, getArchiveLink, isoDay, normalizeTrackedUrl, options, parseUser, planLetGo, planSaveBack, planStopTracking, planTrack, planTrackSearch, planUndoSaveBack, sameRoot, sameTitle, SAVE_BACK_UNDO_TIMEOUT, savedListAt, savedListsOf, savedListsWrite, sourceLabel, storedListRefs, tagSetIndexFor, titleAfterUpdate, titleRefusal, titleTakenBy, toast, toEpochDays, trackedKey, trackedRoot, uniqueTitle, utcToday } from '#common'
 import { getMenusEnabled, setMenusEnabled } from '#content_script/contextTrigger.js'
 import { extensionAlive } from '#content_script/extensionAlive.js'
 import { BUTTON_CLASS, createFloatingToolbar, ICON_CLASS, toolbarButton } from '#content_script/floatingToolbar.tsx'
 import { mutedBlurbSelector } from '#content_script/mutedUsers.ts'
+import { openOptionsPage } from '#content_script/openOptions.ts'
 import { originalTagsButton } from '#content_script/originalTagsPill.tsx'
 import { holdSearchPrompt } from '#content_script/pendingSearch.ts'
 import { detachSnapshot, pruneDetached, restoreSnapshot } from '#content_script/searchView/cache.ts'
@@ -1138,7 +1139,7 @@ export class FilterToolbar extends Unit {
     button.addEventListener('click', () => {
       if (!extensionAlive())
         return
-      void api.openOptionsPage.sendToBackground()
+      openOptionsPage(this.logger)
     })
 
     return button

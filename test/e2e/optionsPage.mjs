@@ -230,8 +230,10 @@ async function respond(request, reply) {
  * Stand in for the background: a page script, for `evaluateOnNewDocument` (in
  * `openOptions`' `prepare`). Each API message is answered from `replies`, by
  * method name: the value itself, `'never'` to leave it unanswered (as a
- * background too old to know the method does), or `'fail'` to reject it (as a
- * method that throws). A method with no reply is answered with nothing.
+ * background too old to know the method does), `'throws'` to answer with the
+ * error a handler that throws is answered with, or `'fail'` to reject the send
+ * (as a message that can't be delivered). A method with no reply is answered
+ * with nothing.
  *
  * The replies stay in `window.__replies`, for a test to change one between
  * messages, and every message is recorded ({@link OptionsPage.sent}).
@@ -247,6 +249,8 @@ export function scriptBackground(replies) {
       return new Promise(() => {})
     if (reply === 'fail')
       return Promise.reject(new Error(`${name} failed`))
+    if (reply === 'throws')
+      return Promise.resolve({ ao3eReply: 'error', name: 'Error', message: `${name} threw` })
     return Promise.resolve(reply)
   }
 }

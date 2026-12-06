@@ -69,17 +69,11 @@ api.getBuildInfo.addListener(async () => ({ buildId: process.env.BUILD_ID, syncV
 api.setSyncEnabled.addListener(async enabled => setSyncEnabled(enabled))
 api.resolveHeldSync.addListener(async choice => resolveHeldSync(choice))
 api.replaceSyncedCopy.addListener(async () => ({ replaced: await replaceSyncedCopy() }))
-api.clearSyncedData.addListener(async () => {
-  await clearSyncedData()
-  return true
-})
+api.clearSyncedData.addListener(async () => clearSyncedData())
 api.getSyncUsage.addListener(async () => getSyncUsage())
 api.getSyncStatus.addListener(async () => getSyncStatus())
 api.listBackups.addListener(async () => listBackups())
-api.restoreBackup.addListener(async (key) => {
-  await restoreBackup(key)
-  return true
-})
+api.restoreBackup.addListener(async key => restoreBackup(key))
 
 // One append at a time: each reads the list the one before it wrote.
 let ruleTimingWrites = Promise.resolve()
@@ -88,7 +82,6 @@ api.recordRuleTiming.addListener(async (entry) => {
     .then(async () => cache.set({ ruleTimings: appendRuleTiming(await cache.get('ruleTimings'), entry) }))
     .catch(error => console.error('[ruleTiming] not recorded', error))
   await ruleTimingWrites
-  return true
 })
 
 async function runMigrations() {
