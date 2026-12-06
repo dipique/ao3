@@ -8,6 +8,7 @@ const SWITCH_ROWS = {
   'show-full-work': { key: 'option.showFullWork', hash: '#work-text' },
   'show-comments': { key: 'option.showComments', hash: '#work-text' },
   'opportunistic-blurbs': { key: 'option.opportunisticBlurbs', hash: '#offline-reading' },
+  'cache-state-button': { key: 'option.cacheStateButton', hash: '#offline-reading' },
 }
 const CACHE_ROW = 'opportunistic-cache'
 

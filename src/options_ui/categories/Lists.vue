@@ -63,6 +63,13 @@
         <OptionSwitch option-id="opportunisticBlurbs" />
       </OptionRow>
       <OptionRow
+        anchor="cache-state-button"
+        title="Cache button beside titles"
+        subtitle="A download icon before each work's title shows whether its blurb and text are cached. Click it to cache the blurb, again to cache the text, and again to remove both."
+      >
+        <OptionSwitch option-id="cacheStateButton" />
+      </OptionRow>
+      <OptionRow
         anchor="prune-orphaned-blurbs"
         title="Discard unneeded blurbs automatically"
         subtitle="When a blurb is no longer needed for a tracked or cached list, delete it from cache."

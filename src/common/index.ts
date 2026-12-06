@@ -76,6 +76,8 @@ export * from './utils.ts'
 
 export * from './wordCount.ts'
 
+export * from './workCache.ts'
+
 export * from './workId.ts'
 
 export * from './workMarks.ts'

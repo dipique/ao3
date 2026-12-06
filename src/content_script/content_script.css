@@ -1484,10 +1484,12 @@ body.AO3E--peek-hidden li[data-ao3e-hidden-by] > .AO3E--hide-works--wrapper[data
 }
 
 /* The one-click Mark for later button beside a title: Marked for Later's icon,
-   outlined, sized like the indicators. The padding widens the tap target and the
-   negative margin keeps it from widening the line. `!important` against AO3's
-   own button styles. */
-.AO3E--mark-for-later {
+   outlined, sized like the indicators — and the cache button before a title,
+   drawn the same way. The padding widens the tap target and the negative margin
+   keeps it from widening the line. `!important` against AO3's own button
+   styles. */
+.AO3E--mark-for-later,
+.AO3E--cache-state {
   display: inline-flex !important;
   align-items: center;
   padding: 0.25em !important;
@@ -1504,24 +1506,41 @@ body.AO3E--peek-hidden li[data-ao3e-hidden-by] > .AO3E--hide-works--wrapper[data
 }
 
 .AO3E--mark-for-later:hover,
-.AO3E--mark-for-later:focus-visible {
+.AO3E--mark-for-later:focus-visible,
+.AO3E--cache-state:hover,
+.AO3E--cache-state:focus-visible {
   opacity: 1;
 }
 
-.AO3E--mark-for-later:focus-visible {
+.AO3E--mark-for-later:focus-visible,
+.AO3E--cache-state:focus-visible {
   outline: 2px solid currentColor !important;
   outline-offset: -2px;
 }
 
-.AO3E--mark-for-later:disabled {
+.AO3E--mark-for-later:disabled,
+.AO3E--cache-state:disabled {
   opacity: 0.3;
   cursor: progress;
 }
 
-.AO3E--mark-for-later > svg {
+.AO3E--mark-for-later > svg,
+.AO3E--cache-state > svg {
   width: max(0.75em, 1rem) !important;
   height: max(0.75em, 1rem) !important;
   top: 0 !important;
+}
+
+/* Before the title rather than after it, in the heading's own colour: it says
+   what is kept, not something about the work. Uncached is the faintest. */
+.AO3E--cache-state {
+  margin: -0.25em calc(0.15em - 0.25em) -0.25em -0.25em !important;
+  color: inherit !important;
+  opacity: 0.6;
+}
+
+.AO3E--cache-state[data-ao3e-state='none']:not(:hover, :focus-visible, :disabled) {
+  opacity: 0.35;
 }
 
 /* An icon with no drawn outline, traced from its filled shape. */

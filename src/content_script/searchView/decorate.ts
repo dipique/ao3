@@ -5,6 +5,7 @@ import { ruleMatchesTag } from '#common'
 import { pruneDetachedTriggers } from '#content_script/contextTrigger.js'
 import { FACET_TAG_TYPES } from '#content_script/filterTarget.js'
 import { ApplyTagSets, undoTagSets } from '#content_script/units/ApplyTagSets.ts'
+import { CacheStateButton } from '#content_script/units/CacheStateButton.tsx'
 import { CompletionToolbar } from '#content_script/units/CompletionToolbar.tsx'
 import { FandomToolbar } from '#content_script/units/FandomToolbar.tsx'
 import { FilterSeriesToolbar, FilterWorkToolbar } from '#content_script/units/FilterEntityToolbars.tsx'
@@ -30,13 +31,14 @@ import type { FacetKey } from './engine.ts'
  * has applied the tag sets to its tags; Stats adds the kudos/hits
  * ratio, reading time and thousands separators; the highlight units colour
  * favourite tags/authors/works/series, and HideFilters takes the muted ones out
- * of each blurb's tag list.
+ * of each blurb's tag list. CacheStateButton goes first, so the blurb it copies
+ * to keep on a press is the one before any of the others decorated it.
  *
  * The view mounts every blurb but decorates each at most once (see its
  * `decorated` set), which is what keeps HideWorks — the one unit here that
  * rewrites a blurb rather than adding to it — from wrapping the same work twice.
  */
-const BLURB_UNITS = [ApplyTagSets, HideWorks, Stats, HighlightTags, HideFilters, HighlightAuthors, HighlightWorks, HighlightSeries] as typeof Unit[]
+const BLURB_UNITS = [CacheStateButton, ApplyTagSets, HideWorks, Stats, HighlightTags, HideFilters, HighlightAuthors, HighlightWorks, HighlightSeries] as typeof Unit[]
 
 /**
  * Context-menu toolbars — units that keep a shared registry of every decorated

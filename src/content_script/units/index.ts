@@ -2,6 +2,7 @@ import type { Unit } from '#content_script/Unit.js'
 
 import { ApplyTagSets } from './ApplyTagSets.ts'
 import { AutoExcludeHidden } from './AutoExcludeHidden.ts'
+import { CacheStateButton } from './CacheStateButton.tsx'
 import { CacheWorkPage } from './CacheWorkPage.ts'
 import { CaptureMarkButtons } from './CaptureMarkButtons.ts'
 import { CollapsibleDashboard } from './CollapsibleDashboard.ts'
@@ -51,6 +52,8 @@ export const UNITS = [
   // Before TextReplace: these copy the work's summary as the author wrote it.
   KeepMarkedForLater,
   UpdateWorkBlurb,
+  // Before TextReplace too: it copies each blurb as AO3 drew it, to keep on a press.
+  CacheStateButton,
   // Before TextReplace, which may rewrite a tag's text, and before every unit
   // that reads tag links: the tags it adds are ordinary tag links to them.
   ApplyTagSets,

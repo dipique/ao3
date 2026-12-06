@@ -46,6 +46,7 @@ export const OPTION_DEFAULTS: Options = {
   cacheComments: false,
   opportunisticCache: null,
   opportunisticBlurbs: false,
+  cacheStateButton: false,
 
   compressSearchUrls: false,
   tagToolbar: false,

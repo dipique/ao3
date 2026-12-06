@@ -76,6 +76,11 @@ export function workPageUrl(workId: string, { comments = false, page = 1 }: Work
 export interface CacheWorkTextOptions {
   /** Save every page of the work's comments with it. */
   comments?: boolean
+  /**
+   * How long each request waits out AO3 asking us to slow down. A caching run
+   * has nobody watching it, so it waits the longest ({@link PATIENCE}.bulk).
+   */
+  patience?: number
 }
 
 /**
@@ -94,7 +99,7 @@ export async function cacheWorkText(work: WorkFreshness, signal?: AbortSignal, o
   try {
     // Nobody is watching a caching run, so it waits out a rate limit rather
     // than coming back to ask the reader for permission to carry on.
-    res = await fetchWithRetry(workPageUrl(workId, { comments }), signal, PATIENCE.bulk)
+    res = await fetchWithRetry(workPageUrl(workId, { comments }), signal, opts.patience ?? PATIENCE.bulk)
   }
   catch (err) {
     // An aborted run leaves the entry exactly as it was: the reader stopped us,
@@ -143,7 +148,7 @@ export async function keepWorkPage(work: WorkFreshness, doc: Document, signal?: 
     return fail(workId, gated ? 'restricted' : 'error', noticeText(doc) ?? 'The page held no work text')
   }
 
-  const gathered = comments ? await fetchCommentPages(workId, doc, signal) : null
+  const gathered = comments ? await fetchCommentPages(workId, doc, signal, opts.patience ?? PATIENCE.bulk) : null
   if (gathered?.rateLimited)
     return { workId, failure: null, rateLimited: true }
 
@@ -175,13 +180,13 @@ interface CommentPages {
  * that can't be had. A page refused for rate limiting is reported as such, so
  * the work goes back in the queue as it would had its first page been refused.
  */
-async function fetchCommentPages(workId: string, first: Document, signal?: AbortSignal): Promise<CommentPages> {
+async function fetchCommentPages(workId: string, first: Document, signal: AbortSignal | undefined, patience: number): Promise<CommentPages> {
   const pages = [first]
   const count = commentPageCount(first)
   for (let page = 2; page <= count; page++) {
     let res: Response
     try {
-      res = await fetchWithRetry(workPageUrl(workId, { comments: true, page }), signal, PATIENCE.bulk)
+      res = await fetchWithRetry(workPageUrl(workId, { comments: true, page }), signal, patience)
     }
     catch (err) {
       if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError'))

@@ -140,6 +140,13 @@ export interface Options {
    * page, when one is stored. Off by default.
    */
   opportunisticBlurbs: boolean
+  /**
+   * A download icon beside each work's title, on listings and the work's own
+   * page, showing how much of the work is cached: nothing, its blurb, or its
+   * blurb and text. Each press keeps the blurb, then the text, then forgets
+   * both. Off by default.
+   */
+  cacheStateButton: boolean
 
   compressSearchUrls: boolean
   tagToolbar: boolean
