@@ -22,6 +22,8 @@
 
 import type { Day, NormalizedTrackedUrl, TrackedFilter, TrackedKind, TrackedList, TrackedListsOption, TrackedMeta, TrackedQuery, TrackedType } from './trackedLists.ts'
 
+import { isPlainObject } from './keyedStore.ts'
+import { listReadAt } from './listStore.ts'
 import { copyDateFilter, dateFilterOf, defaultTitle, entrySignature, fillMeta, isListId, newTrackedListId, normalizeTrackedUrl, parseArchiveUrl, queryOf, requery, sameTitle, startDay, titleAfterUpdate, titleTakenBy, trackedKey, trackedMeta, uniqueTitle, wholeNumber, withQueryOf } from './trackedLists.ts'
 
 /** One saved list: its identity, and what it searches. */
@@ -163,7 +165,7 @@ export function filteredListing(href: string): FilteredListing | null {
  * and through {@link planDateFilterSplit} for the stored lists'.
  */
 export function splitDateFilter<D>(descriptor: D): D {
-  if (!isObject(descriptor) || descriptor.sourceId !== FILTERED_LISTING_SOURCE_ID || typeof descriptor.listUrl !== 'string')
+  if (!isPlainObject(descriptor) || descriptor.sourceId !== FILTERED_LISTING_SOURCE_ID || typeof descriptor.listUrl !== 'string')
     return descriptor
   const dateFilter = dateFilterOf(descriptor.listUrl)
   const url = parseArchiveUrl(descriptor.listUrl)
@@ -174,18 +176,18 @@ export function splitDateFilter<D>(descriptor: D): D {
 }
 
 /**
- * `cache.searchLists` with every copy's descriptor split as
+ * The stored lists, by key, with every copy's descriptor split as
  * {@link splitDateFilter} splits it: the migration for filtered listings'
  * copies whose address holds their date filter. The same object when no copy
  * needs it, so running it on its own output changes nothing. Keys, works and
  * read times are untouched.
  */
 export function planDateFilterSplit<L>(searchLists: { [key: string]: L }): { [key: string]: L } {
-  if (!isObject(searchLists))
+  if (!isPlainObject(searchLists))
     return searchLists
   let out: { [key: string]: L } | null = null
   for (const [key, list] of Object.entries(searchLists)) {
-    if (!isObject(list))
+    if (!isPlainObject(list))
       continue
     const descriptor = splitDateFilter(list.descriptor)
     if (descriptor !== list.descriptor) {
@@ -210,7 +212,7 @@ export function storedListMeta(url: string, label: string): TrackedMeta {
 
 /** How far a stored list's dated part (`StoredList.dated`, as storage holds it) is complete; undefined when it has none, or a malformed one. */
 export function copySettled(dated: unknown): CopySettled | undefined {
-  if (!isObject(dated))
+  if (!isPlainObject(dated))
     return undefined
   const from = wholeNumber(dated.from)
   const through = wholeNumber(dated.through)
@@ -219,24 +221,24 @@ export function copySettled(dated: unknown): CopySettled | undefined {
 }
 
 /**
- * The stored lists as the planner reads them, from `cache.searchLists` as
- * storage holds it: each one's key and when it was read, and its descriptor's
+ * The stored lists as the planner reads them, from the lists by key as
+ * storage holds them: each one's key and when it was read, and its descriptor's
  * source, address and label where it has them. Anything that isn't a list is
  * left out.
  */
 export function storedListRefs(searchLists: unknown): StoredListRef[] {
-  if (!isObject(searchLists))
+  if (!isPlainObject(searchLists))
     return []
   const refs: StoredListRef[] = []
   for (const [key, list] of Object.entries(searchLists)) {
-    if (!isObject(list))
+    if (!isPlainObject(list))
       continue
-    const ref: StoredListRef = { key, scrapedAt: typeof list.scrapedAt === 'number' ? list.scrapedAt : 0 }
+    const ref: StoredListRef = { key, scrapedAt: listReadAt(list) }
     const settled = copySettled(list.dated)
     if (settled)
       ref.settled = settled
     const descriptor = list.descriptor
-    if (isObject(descriptor)) {
+    if (isPlainObject(descriptor)) {
       for (const field of ['sourceId', 'listUrl', 'label'] as const) {
         if (typeof descriptor[field] === 'string')
           ref[field] = descriptor[field]
@@ -965,6 +967,13 @@ export interface ListingRefilePlan {
    * keyed by a copy's key, and for anything else that names one.
    */
   moves: [string, string][]
+  /**
+   * Each key an earlier refile left behind when it stopped part-way, as
+   * `[the key, its listing's address]`, the copy being at the address
+   * already: for {@link settleKeys} to make of every such store, after the
+   * moves, and for anything else that names one.
+   */
+  settled: [string, string][]
 }
 
 /**
@@ -989,12 +998,23 @@ export interface ListingRefilePlan {
  *   made one stay two at one address, as lists a sync brings together do; so do
  *   lists that were one search before.
  *
+ * - **A refile that stopped part-way.** A copy is refiled by storing it at its
+ *   address and then removing it from its old key, and what else is kept under
+ *   its key follows in calls of its own. Stopped between two of those, the
+ *   copy is at its address with something still under the old key: the same
+ *   copy again, read from the same address at the same time, or one of
+ *   `others`, the keys of everything else kept by a copy's key (what a list
+ *   failed to find, a stopped export job) under which no copy is stored. Each
+ *   such key is settled.
+ *
  * Copies join lists by the address each list's URL gives, so merging loses no
  * list its copy, and moving one changes no list's. Running it on its own output
  * changes nothing.
  */
-export function planListingRefile(state: ListState, searchLists: unknown): ListingRefilePlan {
-  return { state: mergeNumbered(state), moves: refiledCopies(storedListRefs(searchLists)) }
+export function planListingRefile(state: ListState, searchLists: unknown, others: readonly string[] = []): ListingRefilePlan {
+  const stored = storedListRefs(searchLists)
+  const moves = refiledCopies(stored)
+  return { state: mergeNumbered(state), moves, settled: settledKeys(stored, moves, others) }
 }
 
 /**
@@ -1014,13 +1034,63 @@ export function moveKeys<T>(store: { [key: string]: T }, moves: readonly (readon
   return out
 }
 
-/** The moves {@link planListingRefile} makes of the stored lists. */
-function refiledCopies(stored: readonly StoredListRef[]): [string, string][] {
-  const taken = new Set(stored.map(copy => copy.key))
-  const astray = stored.flatMap((copy) => {
+/**
+ * `store` with each entry under a settled key put under its address where that
+ * holds none, and dropped where it holds one: for every store keyed by a
+ * copy's key. The same object when no settled key holds anything.
+ */
+export function settleKeys<T>(store: { [key: string]: T }, settled: readonly (readonly [string, string])[]): { [key: string]: T } {
+  const present = settled.filter(([from]) => Object.hasOwn(store, from))
+  if (!present.length)
+    return store
+  const out = { ...store }
+  for (const [from, to] of present) {
+    if (!Object.hasOwn(out, to))
+      out[to] = store[from]!
+    delete out[from]
+  }
+  return out
+}
+
+/**
+ * `job`, a stopped site export job as storage holds it, naming the key its
+ * copy went to in `refiled`, each `[the key a copy was under, the key it is
+ * under now]`. Handed back as it is where it names none of them, or is no job
+ * on a copy.
+ */
+export function refiledJob<J>(job: J, refiled: readonly (readonly [string, string])[]): J {
+  const to = isPlainObject(job) ? refiled.find(([from]) => from === job.cacheKey)?.[1] : undefined
+  return to === undefined ? job : { ...job, cacheKey: to }
+}
+
+/** Each filtered listing's copy stored under a key that is not its listing's address, with that address. */
+function astrayCopies(stored: readonly StoredListRef[]): { copy: StoredListRef, address: string }[] {
+  return stored.flatMap((copy) => {
     const address = copy.sourceId === FILTERED_LISTING_SOURCE_ID ? filteredListing(copy.listUrl ?? '')?.key : undefined
     return address && address !== copy.key ? [{ copy, address }] : []
   })
+}
+
+/** The keys {@link planListingRefile} settles, once `moves` are made. */
+function settledKeys(stored: readonly StoredListRef[], moves: readonly (readonly [string, string])[], others: readonly string[]): [string, string][] {
+  const byKey = new Map(stored.map(copy => [copy.key, copy]))
+  const twice = astrayCopies(stored).flatMap(({ copy, address }): [string, string][] => {
+    const there = byKey.get(address)
+    return there && there.sourceId === copy.sourceId && there.listUrl === copy.listUrl && there.scrapedAt === copy.scrapedAt ? [[copy.key, address]] : []
+  })
+  const held = new Set([...byKey.keys(), ...moves.map(([, to]) => to)])
+  const prefix = `${FILTERED_LISTING_SOURCE_ID}:`
+  const left = [...new Set(others)].flatMap((key): [string, string][] => {
+    const address = !byKey.has(key) && key.startsWith(prefix) ? filteredListing(key.slice(prefix.length))?.key : undefined
+    return address && address !== key && held.has(address) ? [[key, address]] : []
+  })
+  return [...twice, ...left]
+}
+
+/** The moves {@link planListingRefile} makes of the stored lists. */
+function refiledCopies(stored: readonly StoredListRef[]): [string, string][] {
+  const taken = new Set(stored.map(copy => copy.key))
+  const astray = astrayCopies(stored)
   const moving = new Set<StoredListRef>()
   for (const { copy, address } of [...astray].sort(newestFirst)) {
     if (!taken.has(address)) {
@@ -1142,10 +1212,6 @@ function sourceOf(copy: StoredListRef): string {
     return copy.sourceId
   const colon = copy.key.indexOf(':')
   return colon < 0 ? copy.key : copy.key.slice(0, colon)
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 /** Every saved list's record, and the record each entry with none yet will have: what titles and new ids are unique among. */

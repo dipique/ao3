@@ -5,12 +5,13 @@
 
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { isDeepStrictEqual } from 'node:util'
 
 import { SYNC_CONSISTENCY_WAIT_MS } from '../../src/common/constants.ts'
 import { OPTION_DEFAULTS } from '../../src/common/optionDefaults.ts'
 import { addressOf, planRetitle, planStopTracking, planTrack, planTrackSearch } from '../../src/common/savedLists.ts'
 import { decode, MANIFEST_KEY, pruneToSynced, SYNC_SCHEMA_VERSION } from '../../src/common/syncCodec.ts'
-import { ALARM_PUSH } from '../../src/common/syncCore.ts'
+import { ALARM_PULL_RETRY, ALARM_PUSH } from '../../src/common/syncCore.ts'
 import { HELD_BACKUP_NOTE } from '../../src/common/syncMessages.ts'
 import { markItems, marksForWork, setMark } from '../../src/common/workMarks.ts'
 import { syncStatusView, YOURS } from '../../src/options_ui/model/syncStatus.ts'
@@ -259,6 +260,179 @@ describe('sync scenarios', () => {
       await cloud.run()
       assert.deepEqual(laptop.meta.base.settings, synced(laptop))
       assert.equal(laptop.meta.base.settings.wordsPerMinute, 350)
+    })
+  })
+
+  test('an update taken whole leaves no upload due', async () => {
+    const { cloud, browsers: [laptop, desktop] } = await inSync('laptop', 'desktop')
+    await laptop.edit({ wordsPerMinute: 350 })
+    await laptop.react()
+    cloud.deliver()
+    await desktop.settle()
+    assert.equal(desktop.options.wordsPerMinute, 350, 'precondition: taken')
+    assert.equal(desktop.alarms.includes(ALARM_PUSH), false)
+  })
+
+  describe('the copies a browser keeps to merge against', () => {
+    const synced = browser => pruneToSynced(browser.options, OPTION_DEFAULTS)
+    /** The copies a browser keeps, latest first. */
+    const keptBy = browser => browser.meta.fork.copies
+
+    test('a pull keeps the copy taken: what it held, and its settings', async () => {
+      const { cloud, browsers: [laptop, desktop] } = await inSync('laptop', 'desktop')
+      assert.deepEqual(keptBy(desktop), [{ c: cloud.manifest().c, settings: synced(laptop) }])
+      assert.equal(desktop.meta.fork.v, SYNC_SCHEMA_VERSION)
+      const first = keptBy(desktop)[0]
+
+      await laptop.edit({ wordsPerMinute: 350 })
+      await cloud.run()
+      assert.deepEqual(keptBy(desktop), [{ c: cloud.manifest().c, settings: synced(laptop) }, first], 'each copy taken is kept, ahead of the ones before')
+      assert.equal(keptBy(desktop)[0].settings.wordsPerMinute, 350)
+    })
+
+    test('an upload is kept as well, and says what each copy kept before it held', async () => {
+      const { cloud, browsers: [laptop, desktop] } = await inSync('laptop', 'desktop')
+      for (const wordsPerMinute of [350, 360]) {
+        const before = keptBy(desktop)
+        await desktop.edit({ wordsPerMinute })
+        await cloud.run()
+        assert.match(cloud.manifest().w, /^desktop-/, 'precondition: the desktop\'s upload')
+        assert.deepEqual(cloud.manifest().f, before.map(copy => copy.c))
+        assert.deepEqual(keptBy(desktop), [{ c: cloud.manifest().c, settings: synced(desktop) }, ...before])
+      }
+      assert.deepEqual(keptBy(laptop)[0], keptBy(desktop)[0], 'the laptop took each')
+    })
+
+    test('a browser that started the copy keeps its own upload', async () => {
+      const cloud = createCloud()
+      const laptop = mainBrowser(cloud)
+      await laptop.enableSync()
+      await cloud.run()
+      const seed = cloud.manifest()
+      assert.equal(seed.f, undefined, 'it kept nothing before')
+      const first = { c: seed.c, settings: synced(laptop) }
+      assert.deepEqual(keptBy(laptop), [first])
+
+      await laptop.edit({ wordsPerMinute: 350 })
+      await cloud.run()
+      assert.deepEqual(cloud.manifest().f, [seed.c])
+      assert.deepEqual(keptBy(laptop)[1], first)
+    })
+
+    test('no more are kept than the latest few', async () => {
+      const { cloud, browsers: [laptop, desktop] } = await inSync('laptop', 'desktop')
+      for (let n = 1; n <= 10; n++) {
+        await laptop.edit({ wordsPerMinute: 300 + n })
+        await cloud.run()
+      }
+      for (const browser of [laptop, desktop]) {
+        assert.equal(keptBy(browser).length, 8, browser.name)
+        assert.deepEqual(keptBy(browser).map(copy => copy.settings.wordsPerMinute), [310, 309, 308, 307, 306, 305, 304, 303], browser.name)
+      }
+      assert.equal(cloud.manifest().f.length, 7, 'and an upload names those kept beside it')
+    })
+
+    test('turning sync off and clearing the synced copy each forget them', async () => {
+      const { browsers: [laptop, desktop] } = await inSync('laptop', 'desktop')
+      await desktop.disableSync()
+      assert.equal(desktop.meta.fork, null)
+      await laptop.engine.clearSyncedData()
+      await laptop.settle()
+      assert.equal(laptop.meta.fork, null)
+    })
+
+    test('turning sync on forgets them too, and what its settings held, before it takes or sends anything', async () => {
+      const { cloud } = await inSync('laptop')
+      const desktop = createDevice(cloud, 'desktop', { version: SYNC_SCHEMA_VERSION - 1 })
+      await desktop.setMeta({
+        fork: { v: SYNC_SCHEMA_VERSION - 1, at: 'elsewhere.1', copies: [{ c: { elsewhere: 4 }, settings: {} }] },
+        seen: { at: 'elsewhere.1', c: { elsewhere: 4 } },
+      })
+      assert.equal((await desktop.enableSync()).ok, false, 'precondition: the copy is a newer build\'s, so nothing is taken or sent')
+      assert.equal(desktop.meta.fork, null)
+      assert.equal(desktop.meta.seen, null)
+    })
+
+    test('a Keep starts from itself', async () => {
+      const { cloud, browsers: [laptop, desktop] } = await inSync('laptop', 'desktop')
+      assert.notEqual(desktop.meta.fork, null, 'precondition: the desktop has taken a copy')
+      await laptop.edit({ rules: rulesFixture(3) })
+      await cloud.run()
+      assert.equal(desktop.meta.pause?.reason, 'held', 'precondition: the desktop is asked')
+
+      assert.equal(await desktop.resolveHeld('keep'), true)
+      const kept = desktop.synced[MANIFEST_KEY]
+      assert.match(kept.w, /^desktop-/, 'precondition: its Keep upload')
+      assert.equal(kept.f, undefined)
+      assert.deepEqual(keptBy(desktop), [{ c: kept.c, settings: synced(desktop) }])
+      assert.equal(kept.c[desktop.meta.deviceId], kept.g, 'it counts as the desktop\'s own upload, though the settings are the ones it agreed on')
+    })
+
+    test('a copy taken over a Keep leaves the ones kept before it behind', async () => {
+      const { cloud, browsers: [laptop, desktop] } = await inSync('laptop', 'desktop')
+      await laptop.edit({ rules: rulesFixture(3) })
+      await cloud.run()
+      assert.equal(await desktop.resolveHeld('keep'), true)
+      await cloud.run()
+      assert.match(laptop.meta.meta.w, /^desktop-/, 'precondition: the laptop took the Keep')
+      assert.deepEqual(keptBy(laptop), [{ c: cloud.manifest().c, settings: synced(desktop) }])
+    })
+
+    test('a browser updated from a build that kept none keeps the settings it agreed on', async () => {
+      const cloud = createCloud()
+      const laptop = mainBrowser(cloud)
+      await laptop.enableSync()
+      await cloud.run()
+      const desktop = createDevice(cloud, 'desktop', { forks: false })
+      await desktop.enableSync()
+      await cloud.run()
+      const taken = cloud.manifest()
+      const then = synced(desktop)
+      assert.equal(desktop.meta.fork, null, 'precondition: none kept')
+
+      await desktop.restart({ forks: true })
+      await desktop.edit({ wordsPerMinute: 350 })
+      await cloud.run()
+      assert.deepEqual(cloud.manifest().f, [taken.c])
+      assert.deepEqual(keptBy(desktop)[1], { c: taken.c, settings: then })
+    })
+
+    test('a build that keeps none names none, and takes a copy that names some', async () => {
+      const cloud = createCloud()
+      const laptop = mainBrowser(cloud)
+      await laptop.enableSync()
+      await cloud.run()
+      const desktop = createDevice(cloud, 'desktop', { forks: false })
+      await desktop.enableSync()
+      await cloud.run()
+
+      await desktop.edit({ wordsPerMinute: 350 })
+      await cloud.run()
+      assert.equal(cloud.manifest().f, undefined)
+      assert.equal(laptop.options.wordsPerMinute, 350)
+
+      await laptop.edit({ wordsPerMinute: 360 })
+      await cloud.run()
+      assert.notEqual(cloud.manifest().f, undefined, 'precondition: the laptop\'s upload names some')
+      assert.equal(desktop.options.wordsPerMinute, 360)
+      assert.equal(desktop.meta.fork, null)
+    })
+
+    test('copies kept at another sync version are not named', async () => {
+      const cloud = createCloud()
+      const laptop = mainBrowser(cloud)
+      await laptop.enableSync()
+      await cloud.run()
+      await laptop.edit({ wordsPerMinute: 350 })
+      await cloud.run()
+      assert.notEqual(cloud.manifest().f, undefined, 'precondition: named at the version they were kept at')
+
+      await laptop.restart({ version: SYNC_SCHEMA_VERSION + 1 })
+      await laptop.edit({ wordsPerMinute: 360 })
+      await cloud.run()
+      assert.equal(cloud.manifest().v, SYNC_SCHEMA_VERSION + 1, 'precondition: uploaded at the new version')
+      assert.equal(cloud.manifest().f, undefined)
+      assert.deepEqual(keptBy(laptop), [{ c: cloud.manifest().c, settings: synced(laptop) }])
     })
   })
 
@@ -644,6 +818,836 @@ describe('sync scenarios', () => {
         await assertSettled(cloud, [laptop, desktop])
       })
     })
+    describe('uploads that cross', () => {
+      const upload = manifest => ({ g: manifest.g, w: manifest.w })
+      /** The rules a browser holds beyond the forty every browser starts with. */
+      const added = browser => ruleValues(browser.options).filter(value => value.startsWith('From ')).sort()
+      const ORDERS = ['laptop', 'desktop']
+
+      /**
+       * `seeder` starts the synced copy and the other browser takes it. `last`
+       * is the browser whose uploads reach the sync service last: where two
+       * cross, the service is left holding that browser's.
+       */
+      async function pair(last, settings = {}, seeder = 'laptop') {
+        const cloud = createCloud()
+        const make = name => (name === seeder ? mainBrowser(cloud, name, settings[name]) : createDevice(cloud, name, settings[name]))
+        const made = {}
+        for (const name of last === 'desktop' ? ['laptop', 'desktop'] : ['desktop', 'laptop']) {
+          made[name] = make(name)
+          await made[name].settle()
+        }
+        for (const name of seeder === 'laptop' ? ['laptop', 'desktop'] : ['desktop', 'laptop']) {
+          await made[name].enableSync()
+          await cloud.run()
+        }
+        return { cloud, laptop: made.laptop, desktop: made.desktop }
+      }
+
+      /** As `pair`, and then `seeder` uploads again and the other browser takes that. */
+      async function pairAfterUpdate(last, settings, seeder = 'laptop') {
+        const made = await pair(last, settings, seeder)
+        const [first, second] = seeder === 'laptop' ? [made.laptop, made.desktop] : [made.desktop, made.laptop]
+        await first.edit({ wordsPerMinute: 210 })
+        await made.cloud.run()
+        assert.deepEqual(upload(second.meta.meta), upload(made.cloud.manifest()), `precondition: the ${second.name} took the ${first.name}'s last upload`)
+        return made
+      }
+
+      /** `browser` has kept none of the copies its settings were made from. */
+      const keepNothing = browser => browser.setMeta({ fork: { ...browser.meta.fork, copies: [] } })
+
+      /** Each browser makes its edit and uploads it before it has heard from any other. */
+      async function uploadApart(edits) {
+        for (const [browser, edit] of edits)
+          await browser.edit(edit(browser.options))
+        for (const [browser] of edits)
+          await browser.react()
+        for (const [browser] of edits)
+          assert.match(browser.synced[MANIFEST_KEY].w, new RegExp(`^${browser.name}-`), `precondition: the ${browser.name} uploaded, having heard nothing`)
+      }
+
+      async function cross(cloud, edits) {
+        await uploadApart(edits)
+        await cloud.run()
+      }
+
+      /** Every browser, and the cloud, holds every rule in `rules` and no other added one. */
+      async function assertAllHold(cloud, browsers, rules) {
+        for (const browser of browsers)
+          assert.deepEqual(added(browser), [...rules].sort(), browser.name)
+        assert.deepEqual(added({ options: await inCloud(cloud) }), [...rules].sort(), 'the cloud')
+        await assertSettled(cloud, browsers)
+      }
+
+      for (const last of ORDERS) {
+        test(`a rule added on each of two browsers that took the same copy ends on both (the ${last}'s upload lands last)`, async () => {
+          const { cloud, laptop, desktop } = await pair(last)
+          await cross(cloud, [[laptop, withRule('From the laptop')], [desktop, withRule('From the desktop')]])
+          assert.match(cloud.manifest().w, /^desktop-/, 'the desktop, whose upload was the older, merged')
+          await assertAllHold(cloud, [laptop, desktop], ['From the laptop', 'From the desktop'])
+        })
+
+        test(`a rule added on each, where one took the other's last upload, ends on both (the ${last}'s upload lands last)`, async () => {
+          const { cloud, laptop, desktop } = await pairAfterUpdate(last)
+          await cross(cloud, [[laptop, withRule('From the laptop')], [desktop, withRule('From the desktop')]])
+          assert.match(cloud.manifest().w, /^desktop-/, 'the desktop, whose upload was the older, merged')
+          await assertAllHold(cloud, [laptop, desktop], ['From the laptop', 'From the desktop'])
+        })
+      }
+
+      test('where either can merge and the older upload lands last, the other browser uploads again for it', async () => {
+        const { cloud, laptop, desktop } = await pair('desktop')
+        await uploadApart([[laptop, withRule('From the laptop')], [desktop, withRule('From the desktop')]])
+        const first = laptop.synced[MANIFEST_KEY]
+        assert.equal(first.g, desktop.synced[MANIFEST_KEY].g, 'precondition: at one generation')
+
+        cloud.deliver()
+        await laptop.settle()
+        await desktop.settle()
+        assert.deepEqual(added(laptop), ['From the laptop'], 'nothing merged here')
+        assert.equal(laptop.meta.dirty, true, 'an upload is owed')
+        assert.deepEqual(upload(laptop.meta.meta), upload(first), 'and its agreement is where it was')
+
+        await laptop.react()
+        const again = laptop.synced[MANIFEST_KEY]
+        assert.match(again.w, /^laptop-/)
+        assert.notEqual(again.w, first.w, 'uploaded again')
+        assert.equal(again.g, first.g + 1)
+        assert.deepEqual(again.f, first.f, 'made from the same copy')
+        assert.equal(laptop.meta.dirty, false)
+
+        await cloud.run()
+        assert.match(cloud.manifest().w, /^desktop-/)
+        await assertAllHold(cloud, [laptop, desktop], ['From the laptop', 'From the desktop'])
+      })
+
+      test('a browser that kept nothing to merge against uploads again, and the one that did merges', async () => {
+        const { cloud, laptop, desktop } = await pairAfterUpdate('desktop')
+        await keepNothing(laptop)
+        await uploadApart([[laptop, withRule('From the laptop')], [desktop, withRule('From the desktop')]])
+        const first = laptop.synced[MANIFEST_KEY]
+
+        cloud.deliver()
+        await laptop.settle()
+        await desktop.settle()
+        assert.deepEqual(added(laptop), ['From the laptop'], 'nothing merged here')
+        await laptop.react()
+        const again = laptop.synced[MANIFEST_KEY]
+        assert.match(again.w, /^laptop-/)
+        assert.equal(again.g, first.g + 1, 'uploaded again')
+
+        await cloud.run()
+        assert.match(cloud.manifest().w, /^desktop-/)
+        await assertAllHold(cloud, [laptop, desktop], ['From the laptop', 'From the desktop'])
+      })
+
+      for (const away of ORDERS) {
+        test(`one browser makes many uploads while the ${away} makes one, cut off: every edit ends on both`, async () => {
+          const { cloud, laptop, desktop } = await pair('desktop')
+          const [alone, busy] = away === 'laptop' ? [laptop, desktop] : [desktop, laptop]
+          alone.peer.online = false
+          await alone.edit(withRule(`From the ${alone.name}`)(alone.options))
+          assert.equal(await alone.pushOffline(), true)
+          for (const n of [1, 2, 3]) {
+            await busy.edit(withRule(`From the ${busy.name} ${n}`)(busy.options))
+            await cloud.run()
+          }
+          alone.peer.online = true
+          await cloud.run()
+          await assertAllHold(cloud, [laptop, desktop], [`From the ${alone.name}`, ...[1, 2, 3].map(n => `From the ${busy.name} ${n}`)])
+        })
+      }
+
+      test('a copy merged from a generation behind leaves this browser\'s own generation: its next upload is past every one it made', async () => {
+        const { cloud, laptop, desktop } = await pairAfterUpdate('desktop')
+        await keepNothing(laptop)
+        laptop.peer.online = false
+        await laptop.edit(withRule('From the laptop')(laptop.options))
+        assert.equal(await laptop.pushOffline(), true)
+        for (const n of [1, 2, 3]) {
+          await desktop.edit(withRule(`From the desktop ${n}`)(desktop.options))
+          await cloud.run()
+        }
+        const mine = cloud.manifest()
+        const behind = laptop.synced[MANIFEST_KEY]
+        assert.ok(behind.g < mine.g, 'precondition: the laptop\'s upload is generations behind')
+
+        laptop.peer.online = true
+        cloud.deliver()
+        await desktop.settle()
+        assert.deepEqual({ g: desktop.meta.meta.g, w: desktop.meta.meta.w }, { g: mine.g, w: behind.w }, 'agreed with the copy, at its own generation')
+        assert.deepEqual(desktop.meta.fork.copies[1].c, behind.c, 'and keeps it')
+        assert.deepEqual(added(desktop), ['From the desktop 1', 'From the desktop 2', 'From the desktop 3', 'From the laptop'])
+
+        await cloud.run()
+        assert.equal(cloud.manifest().g, mine.g + 1)
+        assert.deepEqual(cloud.manifest().c, { ...mine.c, ...behind.c }, 'the merge holds what the two did, and no more')
+        await assertAllHold(cloud, [laptop, desktop], ['From the laptop', 'From the desktop 1', 'From the desktop 2', 'From the desktop 3'])
+      })
+
+      for (const last of ORDERS) {
+        test(`the same setting changed on each ends as one value on both, the merging browser's (the ${last}'s upload lands last)`, async () => {
+          const { cloud, laptop, desktop } = await pair(last)
+          await cross(cloud, [[laptop, () => ({ wordsPerMinute: 340 })], [desktop, () => ({ wordsPerMinute: 330 })]])
+          assert.deepEqual([laptop.options.wordsPerMinute, desktop.options.wordsPerMinute], [330, 330])
+          await assertSettled(cloud, [laptop, desktop])
+        })
+
+        test(`a rule removed on one, which the other never touched, stays removed (the ${last}'s upload lands last)`, async () => {
+          const { cloud, laptop, desktop } = await pair(last)
+          const gone = ruleValues(laptop.options)[0]
+          await cross(cloud, [[laptop, withoutRule(gone)], [desktop, withRule('From the desktop')]])
+          for (const browser of [laptop, desktop]) {
+            assert.equal(ruleValues(browser.options).includes(gone), false, browser.name)
+            assert.equal(browser.options.rules.filters.length, 40, browser.name)
+          }
+          await assertAllHold(cloud, [laptop, desktop], ['From the desktop'])
+        })
+
+        test(`a rule one browser added and the other removed, having taken it, stays removed (the ${last}'s upload lands last)`, async () => {
+          const { cloud, laptop, desktop } = await pair(last)
+          await laptop.edit(withRule('Short-lived')(laptop.options))
+          await cloud.run()
+          assert.equal(ruleValues(desktop.options).includes('Short-lived'), true, 'precondition: the desktop took it')
+
+          await cross(cloud, [[laptop, () => ({ wordsPerMinute: 340 })], [desktop, withoutRule('Short-lived')]])
+          for (const browser of [laptop, desktop]) {
+            assert.equal(ruleValues(browser.options).includes('Short-lived'), false, browser.name)
+            assert.equal(browser.options.wordsPerMinute, 340, browser.name)
+          }
+          await assertSettled(cloud, [laptop, desktop])
+        })
+
+        test(`an edit not yet sent is kept with the upload made beside the copy (the ${last}'s upload lands last)`, async () => {
+          const { cloud, laptop, desktop } = await pair(last)
+          await uploadApart([[laptop, withRule('From the laptop')], [desktop, withRule('From the desktop')]])
+          await desktop.edit({ wordsPerMinute: 350 })
+          await cloud.run()
+          for (const browser of [laptop, desktop])
+            assert.equal(browser.options.wordsPerMinute, 350, browser.name)
+          await assertAllHold(cloud, [laptop, desktop], ['From the laptop', 'From the desktop'])
+        })
+      }
+
+      describe('whichever browser started the copy', () => {
+        for (const seeder of ORDERS) {
+          for (const last of ORDERS) {
+            test(`a rule added on each ends on both (the ${seeder} started the copy, the ${last}'s upload lands last)`, async () => {
+              const { cloud, laptop, desktop } = await pair(last, {}, seeder)
+              await cross(cloud, [[laptop, withRule('From the laptop')], [desktop, withRule('From the desktop')]])
+              await assertAllHold(cloud, [laptop, desktop], ['From the laptop', 'From the desktop'])
+            })
+
+            test(`an upload made cut off, beside several of the other browser's, is merged (the ${seeder} started the copy, the ${last} was cut off)`, async () => {
+              const { cloud, laptop, desktop } = await pair('desktop', {}, seeder)
+              const [alone, busy] = last === 'laptop' ? [laptop, desktop] : [desktop, laptop]
+              alone.peer.online = false
+              await busy.edit(withRule(`From the ${busy.name} 1`)(busy.options))
+              await busy.react()
+              await busy.edit(withRule(`From the ${busy.name} 2`)(busy.options))
+              await alone.edit(withRule(`From the ${alone.name}`)(alone.options))
+              assert.equal(await alone.pushOffline(), true)
+              await busy.react()
+              cloud.deliver()
+              await busy.settle()
+              alone.peer.online = true
+              busy.peer.online = false
+              cloud.deliver()
+              await alone.settle()
+              busy.peer.online = true
+              await cloud.run()
+              await assertAllHold(cloud, [laptop, desktop], [`From the ${alone.name}`, `From the ${busy.name} 1`, `From the ${busy.name} 2`])
+            })
+          }
+
+          test(`an upload shown to the other browser before the sync service settles on that browser's own is merged once (the ${seeder} started the copy)`, async () => {
+            const { cloud, laptop, desktop } = await pairAfterUpdate('desktop', {}, seeder)
+            const [first, second] = seeder === 'laptop' ? [laptop, desktop] : [desktop, laptop]
+            await uploadApart([[first, withRule(`From the ${first.name}`)], [second, withRule(`From the ${second.name}`)]])
+            assert.equal(first.synced[MANIFEST_KEY].g, second.synced[MANIFEST_KEY].g, 'precondition: at one generation')
+
+            await second.receive(first.synced)
+            await cloud.run()
+            await assertAllHold(cloud, [laptop, desktop], ['From the laptop', 'From the desktop'])
+          })
+        }
+      })
+
+      describe('three browsers', () => {
+        const NAMES = ['laptop', 'desktop', 'tablet']
+        const JOINS = NAMES.flatMap(first => NAMES.filter(name => name !== first).map(second => [first, second, NAMES.find(name => name !== first && name !== second)]))
+
+        for (const order of JOINS) {
+          test(`that took one copy and each upload an edit: all three edits reach all three, and stay (joined in the order ${order.join(', ')})`, async () => {
+            const { cloud, browsers } = await inSync(...order)
+            await cross(cloud, browsers.map(browser => [browser, withRule(`From the ${browser.name}`)]))
+            await assertAllHold(cloud, browsers, NAMES.map(name => `From the ${name}`))
+
+            await browsers[1].edit({ wordsPerMinute: 333 })
+            await cloud.run()
+            await assertAllHold(cloud, browsers, NAMES.map(name => `From the ${name}`))
+          })
+        }
+
+        test('used in turn, with no uploads crossing: a rule one added and the next deleted stays deleted when the third uploads', async () => {
+          const { cloud, browsers: [laptop, desktop, tablet] } = await inSync('laptop', 'desktop', 'tablet')
+          await desktop.edit({ wordsPerMinute: 210 })
+          await cloud.run()
+          await laptop.edit(withRule('From the laptop')(laptop.options))
+          await cloud.run()
+          for (const browser of [laptop, desktop, tablet])
+            assert.deepEqual(added(browser), ['From the laptop'], `precondition: the ${browser.name} holds the rule`)
+
+          laptop.peer.online = false
+          await desktop.edit(withoutRule('From the laptop')(desktop.options))
+          await cloud.run()
+          assert.deepEqual(added(tablet), [], 'precondition: the tablet took the deletion')
+          await tablet.edit({ darkSkin: true })
+          await cloud.run()
+          assert.match(cloud.manifest().w, /^tablet-/, 'precondition: the tablet uploaded last')
+
+          laptop.peer.online = true
+          await cloud.run()
+          await assertAllHold(cloud, [laptop, desktop, tablet], [])
+        })
+
+        test('used in turn, with no uploads crossing: a setting one changed and the next changed again keeps the later value', async () => {
+          const { cloud, browsers: [laptop, desktop, tablet] } = await inSync('laptop', 'desktop', 'tablet')
+          await desktop.edit({ darkSkin: true })
+          await cloud.run()
+          await laptop.edit({ wordsPerMinute: 340 })
+          await cloud.run()
+          laptop.peer.online = false
+          await desktop.edit({ wordsPerMinute: 350 })
+          await cloud.run()
+          await tablet.edit(withRule('From the tablet')(tablet.options))
+          await cloud.run()
+          laptop.peer.online = true
+          await cloud.run()
+          for (const browser of [laptop, desktop, tablet])
+            assert.equal(browser.options.wordsPerMinute, 350, browser.name)
+          await assertAllHold(cloud, [laptop, desktop, tablet], ['From the tablet'])
+        })
+
+        test('a copy merged from a generation behind, where the merge keeps nothing of this browser\'s, still reaches a browser that only looked on', async () => {
+          const { cloud, browsers: [laptop, desktop, tablet] } = await inSync('laptop', 'desktop', 'tablet')
+          await laptop.edit({ darkSkin: true })
+          await cloud.run()
+          laptop.peer.online = false
+          await laptop.edit({ ...withRule('From the laptop')(laptop.options), wordsPerMinute: 340 })
+          assert.equal(await laptop.pushOffline(), true)
+          await desktop.edit({ wordsPerMinute: 350 })
+          await cloud.run()
+          await desktop.edit({ wordsPerMinute: 340 })
+          await cloud.run()
+          assert.ok(laptop.synced[MANIFEST_KEY].g < cloud.manifest().g, 'precondition: the laptop\'s upload is a generation behind')
+
+          laptop.peer.online = true
+          await cloud.run()
+          await assertAllHold(cloud, [laptop, desktop, tablet], ['From the laptop'])
+        })
+
+        test('a copy taken at a generation behind the agreement\'s leaves the agreed generation: the next upload is past every one made', async () => {
+          const { cloud, browsers: [laptop, desktop, tablet] } = await inSync('laptop', 'desktop', 'tablet')
+          await laptop.edit({ darkSkin: true })
+          await cloud.run()
+          tablet.peer.online = false
+          laptop.peer.online = false
+          await laptop.edit(withRule('From the laptop')(laptop.options))
+          assert.equal(await laptop.pushOffline(), true)
+          for (const n of [1, 2, 3]) {
+            await desktop.edit(withRule(`From the desktop ${n}`)(desktop.options))
+            await cloud.run()
+          }
+          const high = cloud.manifest().g
+          laptop.peer.online = true
+          cloud.deliver()
+          await laptop.settle()
+          await desktop.settle()
+          const behind = cloud.manifest()
+          assert.ok(behind.g < high && behind.w.startsWith('laptop-'), 'precondition: the cloud holds the laptop\'s upload, generations behind')
+          assert.equal(desktop.meta.meta.g, high, 'precondition: the desktop merged it and kept its generation')
+
+          desktop.peer.online = false
+          tablet.peer.online = true
+          await cloud.run()
+          await tablet.edit({ wordsPerMinute: 333 })
+          await cloud.run()
+          desktop.peer.online = true
+          cloud.deliver()
+          await desktop.settle()
+          assert.ok(desktop.meta.meta.g >= high, 'the desktop\'s agreed generation has not moved back')
+          await cloud.run()
+          assert.ok(cloud.manifest().g > high, 'its next upload is past every one it made')
+          for (const browser of [laptop, desktop, tablet])
+            assert.equal(browser.options.wordsPerMinute, 333, browser.name)
+          await assertAllHold(cloud, [laptop, desktop, tablet], ['From the laptop', 'From the desktop 1', 'From the desktop 2', 'From the desktop 3'])
+        })
+      })
+
+      describe('an upload made again for the other browser to merge', () => {
+        /**
+         * Each uploads at one generation and the desktop's lands last. Either
+         * can merge the two, so the laptop, whose upload is the newer, owes
+         * its own again for the desktop to merge.
+         */
+        async function laptopOwesAnUpload() {
+          const made = await pairAfterUpdate('desktop')
+          const { cloud, laptop, desktop } = made
+          desktop.peer.online = false
+          await laptop.edit(withRule('From the laptop')(laptop.options))
+          await laptop.react()
+          await desktop.edit(withRule('From the desktop')(desktop.options))
+          assert.equal(await desktop.pushOffline(), true)
+          cloud.deliver()
+          await laptop.settle()
+          laptop.peer.online = false
+          desktop.peer.online = true
+          cloud.deliver()
+          await desktop.settle()
+          assert.match(cloud.manifest().w, /^desktop-/, 'precondition: the desktop\'s upload is the cloud\'s')
+          assert.match(desktop.meta.meta.w, /^desktop-/, 'precondition: the desktop never saw the laptop\'s')
+          return made
+        }
+
+        test('waits its turn as any upload does, and is delivered before the browsers are at rest', async () => {
+          const { cloud, laptop, desktop } = await laptopOwesAnUpload()
+          const before = laptop.synced[MANIFEST_KEY]
+          laptop.peer.online = true
+          cloud.deliver()
+          await laptop.settle()
+          assert.deepEqual(upload(laptop.synced[MANIFEST_KEY]), upload(cloud.manifest()), 'nothing sent as the copy arrives')
+          assert.notDeepEqual(upload(cloud.manifest()), upload(before), 'precondition: the copy is the desktop\'s')
+          assert.equal(laptop.meta.dirty, true)
+          assert.equal(laptop.alarms.includes(ALARM_PUSH), true)
+
+          await cloud.run()
+          await assertAllHold(cloud, [laptop, desktop], ['From the laptop', 'From the desktop'])
+        })
+
+        test('that fails is tried again when the worker next starts', async () => {
+          const { cloud, laptop, desktop } = await laptopOwesAnUpload()
+          laptop.peer.online = true
+          cloud.deliver()
+          await laptop.settle()
+          laptop.whileUploading(() => {
+            laptop.peer.view.clear()
+            for (const [key, value] of cloud.server)
+              laptop.peer.view.set(key, structuredClone(value))
+            laptop.peer.outbox.length = 0
+            throw new Error('MAX_WRITE_OPERATIONS_PER_MINUTE quota exceeded')
+          })
+          await laptop.react()
+          assert.notEqual(laptop.meta.lastError, '', 'precondition: the upload failed')
+          assert.match(cloud.manifest().w, /^desktop-/, 'precondition: nothing of the laptop\'s was sent')
+          assert.equal(laptop.meta.dirty, true, 'still owed')
+
+          await laptop.restart()
+          await cloud.run()
+          await assertAllHold(cloud, [laptop, desktop], ['From the laptop', 'From the desktop'])
+        })
+
+        test('is not written over a copy only part of which has arrived', async () => {
+          const { laptop, desktop } = await pairAfterUpdate('desktop')
+          await uploadApart([[laptop, withRule('From the laptop')], [desktop, withRule('From the desktop')]])
+          await laptop.receive({ ...laptop.synced, [MANIFEST_KEY]: desktop.synced[MANIFEST_KEY] })
+          assert.equal(laptop.synced[MANIFEST_KEY].w, desktop.synced[MANIFEST_KEY].w, 'the laptop wrote nothing over a copy it could not read whole')
+          assert.equal(laptop.meta.dirty, false, 'nor is an upload owed for it yet')
+        })
+
+        test('is sent over a copy still not whole after a few reads: nothing else would make it so', async () => {
+          const { cloud, laptop, desktop } = await pairAfterUpdate('desktop')
+          await uploadApart([[laptop, withRule('From the laptop')], [desktop, withRule('From the desktop')]])
+          // Of the desktop's upload, only the manifest reaches the service, over the laptop's parts.
+          // The desktop is away: it would send its own upload again.
+          desktop.peer.outbox = desktop.peer.outbox.filter(([key]) => key === MANIFEST_KEY)
+          cloud.deliver()
+          desktop.peer.online = false
+          assert.match(cloud.manifest().w, /^desktop-/, 'precondition: the desktop\'s manifest')
+          assert.equal((await decode(Object.fromEntries(cloud.server))).ok, false, 'precondition: over parts that aren\'t its own')
+
+          await cloud.run()
+          assert.match(cloud.manifest().w, /^laptop-/)
+          assert.deepEqual(added({ options: await inCloud(cloud) }), ['From the laptop'], 'whole again')
+
+          desktop.peer.online = true
+          await cloud.run()
+          await assertAllHold(cloud, [laptop, desktop], ['From the laptop', 'From the desktop'])
+        })
+
+        test('is not owed while the reader has a question to answer', async () => {
+          const { cloud, laptop, desktop } = await laptopOwesAnUpload()
+          await laptop.setMeta({ pause: { reason: 'held', g: 1, w: 'elsewhere.1', loss: { rules: { removed: 36, of: 41 } }, at: 0, backedUp: true } })
+          laptop.peer.online = true
+          cloud.deliver()
+          await laptop.settle()
+          assert.equal(laptop.meta.dirty, false)
+          assert.match(cloud.manifest().w, /^desktop-/)
+          assert.deepEqual(added(desktop), ['From the desktop'])
+        })
+      })
+
+      test('a merge is uploaded even where it keeps nothing of this browser\'s: its upload says both were taken', async () => {
+        const { cloud, laptop, desktop } = await pair('laptop')
+        await cross(cloud, [[laptop, () => ({ wordsPerMinute: 340 })], [desktop, () => ({ wordsPerMinute: 340 })]])
+        const copy = cloud.manifest()
+        for (const browser of [laptop, desktop])
+          assert.equal(copy.c[browser.meta.deviceId] > 0, true, `it holds an upload of the ${browser.name}'s`)
+        await assertSettled(cloud, [laptop, desktop])
+      })
+
+      test('a merge with an edit not yet sent is kept as what the two uploads came to, the edit left out', async () => {
+        const { cloud, laptop, desktop } = await pair('laptop')
+        await uploadApart([[laptop, withRule('From the laptop')], [desktop, withRule('From the desktop')]])
+        await desktop.edit({ wordsPerMinute: 340 })
+        cloud.deliver()
+        await desktop.settle()
+        assert.deepEqual(added(desktop), ['From the desktop', 'From the laptop'], 'precondition: the desktop merged')
+
+        const [merge, taken] = desktop.meta.fork.copies
+        assert.deepEqual(ruleValues(merge.settings).filter(value => value.startsWith('From ')).sort(), ['From the desktop', 'From the laptop'])
+        assert.equal(merge.settings.wordsPerMinute, undefined)
+        assert.deepEqual(merge.c, { ...taken.c, [desktop.meta.deviceId]: desktop.meta.meta.g })
+        assert.deepEqual(taken.settings, synced(laptop))
+      })
+
+      test('a browser shown its own older upload again, after merging, keeps the merge', async () => {
+        const { cloud, laptop, desktop } = await pair('laptop')
+        await uploadApart([[laptop, withRule('From the laptop')], [desktop, withRule('From the desktop')]])
+        const mine = desktop.synced
+        cloud.deliver()
+        await desktop.settle()
+        assert.deepEqual(added(desktop), ['From the desktop', 'From the laptop'], 'precondition: the desktop merged')
+
+        await desktop.receive(mine)
+        assert.deepEqual(added(desktop), ['From the desktop', 'From the laptop'])
+        await cloud.run()
+        await assertAllHold(cloud, [laptop, desktop], ['From the laptop', 'From the desktop'])
+      })
+
+      test('sync turned off and on between two uploads that cross the other browser\'s: the two end alike, or the reader is asked', async () => {
+        const { cloud, laptop, desktop } = await pair('desktop')
+        await desktop.edit({ wordsPerMinute: 301 })
+        await desktop.react()
+        await desktop.disableSync()
+        await desktop.enableSync()
+        assert.equal(desktop.meta.pause, null, 'precondition: nothing asked as it turned on over its own upload')
+        await desktop.edit({ rules: rulesFixture(5) })
+        await laptop.edit(withRule('From the laptop')(laptop.options))
+        await laptop.react()
+        await laptop.edit({ wordsPerMinute: 303 })
+        await laptop.react()
+        await cloud.run()
+        assert.ok(isDeepStrictEqual(synced(laptop), synced(desktop)) || laptop.meta.pause || desktop.meta.pause, 'at rest, apart, with nothing asked')
+      })
+
+      test('a browser that turns sync on again writes under a device ID of its own', async () => {
+        const { cloud, desktop } = await pair('desktop')
+        const before = desktop.meta.deviceId
+        await desktop.disableSync()
+        await desktop.enableSync()
+        assert.notEqual(desktop.meta.deviceId, before)
+        await desktop.edit({ wordsPerMinute: 301 })
+        await cloud.run()
+        assert.equal(cloud.manifest().w.startsWith(`${desktop.meta.deviceId}.`), true)
+      })
+
+      test('so does one that clears the synced copy', async () => {
+        const { desktop } = await pair('desktop')
+        const before = desktop.meta.deviceId
+        await desktop.engine.clearSyncedData()
+        await desktop.settle()
+        assert.notEqual(desktop.meta.deviceId, before)
+      })
+
+      test('an upload that comes due as a copy to merge arrives takes the copy first, and writes nothing over it', async () => {
+        const { cloud, laptop, desktop } = await pair('laptop')
+        desktop.peer.online = false
+        await desktop.edit(withRule('From the desktop')(desktop.options))
+        assert.equal(await desktop.pushOffline(), true)
+        await desktop.edit(withRule('From the desktop since')(desktop.options))
+        await laptop.edit(withRule('From the laptop')(laptop.options))
+        await laptop.react()
+
+        desktop.peer.online = true
+        const due = desktop.engine.onAlarm({ name: ALARM_PUSH })
+        cloud.deliver()
+        await due
+        await desktop.settle()
+        assert.match(cloud.manifest().w, /^laptop-/, 'precondition: the laptop\'s upload is the one the service holds')
+        assert.deepEqual(desktop.peer.outbox, [], 'the desktop wrote nothing over it')
+        assert.deepEqual(upload(desktop.meta.meta), upload(cloud.manifest()), 'and took it')
+        assert.deepEqual(added(desktop), ['From the desktop', 'From the desktop since', 'From the laptop'])
+
+        await cloud.run()
+        for (const browser of [laptop, desktop])
+          assert.deepEqual(added(browser), ['From the desktop', 'From the desktop since', 'From the laptop'], browser.name)
+      })
+
+      test('copies left by a build that keeps none, which moved the agreement on, are not merged against', async () => {
+        const { cloud, laptop, desktop } = await pair('desktop')
+        await laptop.edit({ darkSkin: true })
+        await cloud.run()
+        const kept = desktop.meta.fork
+        await desktop.restart({ forks: false })
+        await laptop.edit(withRule('From the laptop')(laptop.options))
+        await cloud.run()
+        assert.deepEqual(added(desktop), ['From the laptop'], 'precondition: the desktop took the rule')
+        assert.deepEqual(desktop.meta.fork, kept, 'precondition: its kept copies were left where they were')
+        await desktop.restart({ forks: true })
+
+        await cross(cloud, [[laptop, withoutRule('From the laptop')], [desktop, () => ({ wordsPerMinute: 340 })]])
+        for (const browser of [laptop, desktop])
+          assert.deepEqual(added(browser), [], `${browser.name}: the deleted rule is back`)
+      })
+
+      test('nor are ones whose count would still fit: a rule deleted since they were kept stays deleted', async () => {
+        const cloud = createCloud()
+        const old = createDevice(cloud, 'old', { options: MAIN, forks: false })
+        const current = createDevice(cloud, 'current')
+        for (const browser of [old, current]) {
+          await browser.settle()
+          await browser.enableSync()
+          await cloud.run()
+        }
+        assert.deepEqual(current.meta.fork.copies.map(copy => copy.c), [{}], 'precondition: it keeps the copy it took, which counts nothing')
+        await current.restart({ forks: false })
+        await old.edit(withRule('From the old build')(old.options))
+        await cloud.run()
+        assert.deepEqual(added(current), ['From the old build'], 'precondition: it took the rule, on a build that keeps nothing')
+        await current.restart({ forks: true })
+        const other = createDevice(cloud, 'other')
+        await other.enableSync()
+        await cloud.run()
+
+        await cross(cloud, [[other, withoutRule('From the old build')], [current, () => ({ wordsPerMinute: 340 })]])
+        for (const browser of [old, current, other]) {
+          assert.deepEqual(added(browser), [], `${browser.name}: the deleted rule is back`)
+          assert.equal(browser.options.wordsPerMinute, 340, browser.name)
+        }
+      })
+
+      test('across a sync-version change, a pull does not merge against copies kept at the old version', async () => {
+        const { cloud, laptop, desktop } = await pair('desktop')
+        await laptop.edit({ darkSkin: true })
+        await cloud.run()
+        await desktop.edit({ wordsPerMinute: 340 })
+        await cloud.run()
+        assert.match(desktop.meta.meta.w, /^desktop-/, 'precondition: the desktop took the laptop\'s upload, and has uploaded since')
+        assert.equal(desktop.meta.fork.copies.length, 3, 'precondition: and keeps each copy')
+
+        await laptop.restart({ version: SYNC_SCHEMA_VERSION + 1 })
+        await laptop.edit({ wordsPerMinute: 350 })
+        await cloud.run()
+        assert.equal(desktop.meta.pause?.reason, 'newer-version', 'precondition: the desktop waits to be updated')
+        await desktop.restart({ version: SYNC_SCHEMA_VERSION + 1, init: true })
+        await cloud.run()
+        for (const browser of [laptop, desktop])
+          assert.equal(browser.options.wordsPerMinute, 350, browser.name)
+      })
+
+      describe('a crossed upload that would remove most of this browser\'s rules', () => {
+        /** The laptop cuts its rules to five as the desktop adds one; the desktop is the one to merge. */
+        async function wiped(last) {
+          const made = await pair(last)
+          await cross(made.cloud, [[made.laptop, () => ({ rules: rulesFixture(5) })], [made.desktop, withRule('From the desktop')]])
+          return made
+        }
+
+        for (const last of ORDERS) {
+          test(`is held, with nothing merged, and taking it replaces (the ${last}'s upload lands last)`, async () => {
+            const { cloud, laptop, desktop } = await wiped(last)
+            assert.equal(desktop.meta.pause?.reason, 'held')
+            assert.deepEqual(desktop.meta.pause.loss.rules, { removed: 36, of: 41 })
+            assert.equal(desktop.options.rules.filters.length, 41, 'nothing applied')
+            assert.equal(laptop.options.rules.filters.length, 5)
+
+            assert.equal(await desktop.resolveHeld('accept'), true)
+            await cloud.run()
+            assert.equal(desktop.options.rules.filters.length, 5)
+            assert.deepEqual(added(desktop), [])
+            await assertSettled(cloud, [laptop, desktop])
+          })
+        }
+
+        test('and keeping this browser\'s settings sends them whole', async () => {
+          const { cloud, laptop, desktop } = await wiped('laptop')
+          assert.equal(desktop.meta.pause?.reason, 'held', 'precondition')
+          assert.equal(await desktop.resolveHeld('keep'), true)
+          await cloud.run()
+          for (const browser of [laptop, desktop])
+            assert.equal(browser.options.rules.filters.length, 41, browser.name)
+          await assertAllHold(cloud, [laptop, desktop], ['From the desktop'])
+        })
+      })
+
+      test('taking a held update applies the copy that is there, where this browser would have uploaded again for it', async () => {
+        const cloud = createCloud()
+        const tablet = mainBrowser(cloud, 'tablet')
+        await tablet.enableSync()
+        await cloud.run()
+        const desktop = createDevice(cloud, 'desktop')
+        const laptop = createDevice(cloud, 'laptop')
+        for (const browser of [desktop, laptop]) {
+          await browser.enableSync()
+          await cloud.run()
+        }
+        laptop.peer.online = false
+        await tablet.edit({ wordsPerMinute: 210 })
+        await cloud.run()
+        await desktop.edit({ rules: rulesFixture(5) })
+        await cloud.run()
+        assert.equal(tablet.meta.pause?.reason, 'held', 'precondition: the tablet is asked about the desktop\'s update')
+        const asked = upload(tablet.meta.pause)
+
+        await laptop.edit(withRule('From the laptop')(laptop.options))
+        assert.equal(await laptop.pushOffline(), true)
+        desktop.peer.online = false
+        laptop.peer.online = true
+        await cloud.run()
+        assert.match(cloud.manifest().w, /^laptop-/, 'precondition: the laptop\'s upload, made beside the tablet\'s, landed last')
+        assert.deepEqual(upload(tablet.meta.pause), asked, 'still asked, and nothing sent')
+
+        assert.equal(await tablet.resolveHeld('accept'), true)
+        await cloud.run()
+        assert.match(cloud.manifest().w, /^laptop-/, 'nothing of the tablet\'s sent')
+        assert.equal(tablet.meta.pause, null)
+        assert.deepEqual(synced(tablet), await inCloud(cloud))
+        assert.deepEqual(added(tablet), ['From the laptop'])
+        assert.equal(tablet.options.wordsPerMinute, 200, 'replaced, as the answer said')
+      })
+
+      for (const last of ORDERS) {
+        test(`copies kept at another sync version are not merged against: the settings agreed on are (the ${last}'s upload lands last)`, async () => {
+          const { cloud, laptop, desktop } = await pairAfterUpdate(last)
+          const kept = desktop.meta.fork
+          await desktop.setMeta({ fork: { ...kept, v: SYNC_SCHEMA_VERSION - 1, copies: kept.copies.map(copy => ({ ...copy, settings: { ...copy.settings, wordsPerMinute: 999 } })) } })
+
+          await cross(cloud, [[laptop, () => ({ wordsPerMinute: 340 })], [desktop, withRule('From the desktop')]])
+          for (const browser of [laptop, desktop])
+            assert.equal(browser.options.wordsPerMinute, 340, `${browser.name}: the desktop never changed it`)
+          await assertAllHold(cloud, [laptop, desktop], ['From the desktop'])
+        })
+
+        test(`a browser updated to a build that keeps copies to merge against merges its first crossed upload (the ${last}'s upload lands last)`, async () => {
+          const { cloud, laptop, desktop } = await pair(last, { desktop: { forks: false } })
+          assert.equal(desktop.meta.fork, null, 'precondition: none kept')
+          await desktop.restart({ forks: true })
+
+          await cross(cloud, [[laptop, withRule('From the laptop')], [desktop, withRule('From the desktop')]])
+          await assertAllHold(cloud, [laptop, desktop], ['From the laptop', 'From the desktop'])
+        })
+      }
+
+      describe('beside a build that counts no uploads', () => {
+        /** That build starts the copy, and this one takes it. */
+        async function besideOlder(older = { forks: false }) {
+          const cloud = createCloud()
+          const old = createDevice(cloud, 'old', { options: MAIN, ...older })
+          const current = createDevice(cloud, 'current')
+          for (const browser of [old, current]) {
+            await browser.settle()
+            await browser.enableSync()
+            await cloud.run()
+          }
+          return { cloud, old, current }
+        }
+
+        test('uploads that cross are settled as that build settles them: the newer replaces the other', async () => {
+          const { cloud, laptop, desktop } = await pair('laptop', { desktop: { forks: false } })
+          await cross(cloud, [[laptop, withRule('From the laptop')], [desktop, withRule('From the desktop')]])
+          await assertAllHold(cloud, [laptop, desktop], ['From the laptop'])
+        })
+
+        test('so are ones that cross where this browser took its copy from that build', async () => {
+          const cloud = createCloud()
+          const desktop = createDevice(cloud, 'desktop', { options: MAIN, forks: false })
+          const laptop = createDevice(cloud, 'laptop')
+          for (const browser of [desktop, laptop]) {
+            await browser.settle()
+            await browser.enableSync()
+            await cloud.run()
+          }
+          await cross(cloud, [[laptop, withRule('From the laptop')], [desktop, withRule('From the desktop')]])
+          await assertAllHold(cloud, [laptop, desktop], ['From the laptop'])
+        })
+
+        for (const [label, older] of [['counts no uploads', { forks: false }], ['keeps no settings as agreed on either', { bases: false }]]) {
+          test(`a rule added here and then deleted on a build that ${label}, which had taken it, stays deleted`, async () => {
+            const { cloud, old, current } = await besideOlder(older)
+            await current.edit(withRule('From the current build')(current.options))
+            await cloud.run()
+            assert.deepEqual(added(old), ['From the current build'], 'precondition: the older build took the rule')
+            await old.edit(withoutRule('From the current build')(old.options))
+            await cloud.run()
+            await assertAllHold(cloud, [old, current], [])
+          })
+
+          test(`a setting changed here can still be changed on a build that ${label}`, async () => {
+            const { cloud, old, current } = await besideOlder(older)
+            await current.edit({ wordsPerMinute: 340 })
+            await cloud.run()
+            for (const wordsPerMinute of [350, 360, 370]) {
+              await old.edit({ wordsPerMinute })
+              await cloud.run()
+              assert.deepEqual([old.options.wordsPerMinute, current.options.wordsPerMinute], [wordsPerMinute, wordsPerMinute])
+            }
+          })
+        }
+
+        test('a copy counted from a later upload of that build\'s leaves the copies kept before it behind', async () => {
+          const { cloud, old, current } = await besideOlder()
+          assert.deepEqual(current.meta.fork.copies.map(copy => copy.c), [{}], 'precondition: it keeps the copy it took, which counts nothing')
+          current.peer.online = false
+          await old.edit({ wordsPerMinute: 340 })
+          await cloud.run()
+          const later = upload(cloud.manifest())
+          const other = createDevice(cloud, 'other')
+          await other.enableSync()
+          await cloud.run()
+          await other.edit(withRule('From the other')(other.options))
+          await cloud.run()
+          assert.deepEqual(cloud.manifest().e, later, 'precondition: the copy counts from that build\'s later upload')
+
+          current.peer.online = true
+          await cloud.run()
+          assert.deepEqual(current.meta.fork.copies, [{ c: cloud.manifest().c, settings: synced(other) }])
+        })
+
+        test('an upload of that build\'s leaves this one counting from it: two on this build then merge what they upload beside each other', async () => {
+          const { cloud, old, current } = await besideOlder()
+          const other = createDevice(cloud, 'other')
+          await other.enableSync()
+          await cloud.run()
+          await old.edit({ wordsPerMinute: 340 })
+          await cloud.run()
+          assert.equal(cloud.manifest().c, undefined, 'precondition: that build\'s upload')
+
+          await cross(cloud, [[current, withRule('From the current build')], [other, withRule('From the other')]])
+          await assertAllHold(cloud, [old, current, other], ['From the current build', 'From the other'])
+        })
+      })
+
+      test('a Keep that crosses an edit replaces it: nothing is merged into settings the reader chose', async () => {
+        const { cloud, browsers: [laptop, desktop] } = await inSync('laptop', 'desktop')
+        const tablet = createDevice(cloud, 'tablet', { options: { ...MAIN, rules: rulesFixture(42), wordsPerMinute: 310 } })
+        await tablet.enableSync()
+        await cloud.run()
+        assert.equal(tablet.meta.pause?.reason, 'first-sync', 'precondition: the tablet is asked')
+
+        await laptop.edit(withRule('From the laptop')(laptop.options))
+        await laptop.react()
+        assert.equal(await tablet.resolveHeld('keep'), true)
+        await cloud.run()
+        assert.match(cloud.manifest().w, /^tablet-/, 'precondition: the Keep landed last')
+        for (const browser of [laptop, desktop]) {
+          assert.equal(browser.meta.pause, null, browser.name)
+          assert.deepEqual(synced(browser), synced(tablet), browser.name)
+        }
+        assert.deepEqual(added(laptop), [])
+      })
+    })
   })
 
   describe('how full the synced storage is', () => {
@@ -670,6 +1674,8 @@ describe('sync scenarios', () => {
       await laptop.edit({ rules: rulesFixture(41) })
       await laptop.react()
       laptop.peer.outbox = laptop.peer.outbox.filter(([key]) => key === MANIFEST_KEY)
+      cloud.deliver()
+      laptop.peer.online = false
       await cloud.run()
       assert.ok(desktop.meta.inconsistent, 'precondition: the desktop reads a partial copy')
       const usage = await desktop.engine.getUsage()
@@ -1743,14 +2749,15 @@ describe('sync scenarios', () => {
     /** Two browsers' edits, each pushed before either has received the other's; the second's lands last. */
     async function editAtOnce(cloud, [first, second]) {
       await first.edit({ wordsPerMinute: 330 })
-      await second.edit({ wordsPerMinute: 340 })
+      await second.edit({ darkSkin: true })
       await first.react()
       await second.react()
-      await cloud.run()
+      cloud.deliver()
       assert.match(cloud.manifest().w, new RegExp(`^${second.name}-`), `precondition: the ${second.name}'s edit landed last`)
+      await cloud.run()
     }
 
-    test('ordinary edits made at once stay last-writer-wins, with no question', async () => {
+    test('ordinary edits made at once are both kept, with no question', async () => {
       const cloud = createCloud()
       const desktop = createDevice(cloud, 'desktop')
       const laptop = mainBrowser(cloud)
@@ -1761,7 +2768,7 @@ describe('sync scenarios', () => {
       await editAtOnce(cloud, [desktop, laptop])
       for (const browser of [desktop, laptop]) {
         assert.equal(browser.meta.pause, null, browser.name)
-        assert.equal(browser.options.wordsPerMinute, 340, browser.name)
+        assert.deepEqual([browser.options.wordsPerMinute, browser.options.darkSkin], [330, true], browser.name)
       }
     })
 
@@ -1770,7 +2777,7 @@ describe('sync scenarios', () => {
       await editAtOnce(cloud, [desktop, laptop])
       for (const browser of [desktop, laptop]) {
         assert.equal(browser.meta.pause, null, browser.name)
-        assert.equal(browser.options.wordsPerMinute, 340, browser.name)
+        assert.deepEqual([browser.options.wordsPerMinute, browser.options.darkSkin], [330, true], browser.name)
       }
       assert.deepEqual(desktop.backups.map(b => b.kind), ['pre-sync', 'sync-declined'], 'nothing asked, nothing backed up')
     })
@@ -1915,11 +2922,18 @@ describe('sync scenarios', () => {
       await receiver.receive({ ...receiver.synced, [MANIFEST_KEY]: sender.synced[MANIFEST_KEY] })
     }
 
-    /** `sender` uploads `update`, and its parts never reach the sync service: only its manifest does, which every browser then reads. */
+    /**
+     * `sender` uploads `update`, and its parts never reach the sync service:
+     * only its manifest does, which every browser then reads. The sender is
+     * not heard from again: it would send its upload again.
+     */
     async function partsLost(cloud, sender, update) {
+      sender.peer.online = true
       await sender.edit(update)
       await sender.react()
       sender.peer.outbox = sender.peer.outbox.filter(([key]) => key === MANIFEST_KEY)
+      cloud.deliver()
+      sender.peer.online = false
       await cloud.run()
     }
 
@@ -2231,6 +3245,7 @@ describe('sync scenarios', () => {
       assert.equal(desktop.meta.inconsistent?.replaceable, true, 'precondition: offered')
 
       assert.equal(await desktop.replace(), true)
+      laptop.peer.online = true
       await cloud.run()
       const replaced = await served(cloud)
       assert.equal(replaced.ok, true, 'whole again')
@@ -2278,6 +3293,7 @@ describe('sync scenarios', () => {
 
         assert.equal(await desktop.replace(), true)
         assert.equal(await tablet.replace(), true)
+        laptop.peer.online = true
         await cloud.run()
         assert.match(cloud.manifest().w, new RegExp(`^${order[1]}-`), `precondition: the ${order[1]}'s replacement landed last`)
         if (order[1] === 'desktop') {
@@ -2300,6 +3316,7 @@ describe('sync scenarios', () => {
       desktop.advance(WAIT)
       await cloud.run()
       assert.equal(await desktop.replace(), true)
+      laptop.peer.online = true
       await cloud.run()
       for (const browser of [laptop, tablet])
         assert.equal(browser.meta.pause?.otherCopy, true, `precondition: ${browser.name} asked over the replacement`)
@@ -2386,6 +3403,8 @@ describe('sync scenarios', () => {
       assert.equal(desktop.meta.pause?.reason, 'first-sync', 'precondition: asked')
 
       // Another upload's part lands under the same manifest, which the pull has already weighed.
+      // The laptop is away: it would send its upload again.
+      laptop.peer.online = false
       const writer = createDevice(createCloud(), 'writer', { options: { wordsPerMinute: 250 } })
       await writer.enableSync()
       cloud.server.set('o0', writer.synced.o0)
@@ -2413,6 +3432,7 @@ describe('sync scenarios', () => {
       assert.equal(question?.reason, 'first-sync', 'precondition: asked')
 
       const part = cloud.server.get('o0')
+      laptop.peer.online = false
       const writer = createDevice(createCloud(), 'writer', { options: { wordsPerMinute: 250 } })
       await writer.enableSync()
       cloud.server.set('o0', writer.synced.o0)
@@ -2448,6 +3468,7 @@ describe('sync scenarios', () => {
       await partsLost(cloud, laptop, { wordsPerMinute: 250 })
       assert.equal(desktop.meta.inconsistent?.overdue, false, 'precondition: waiting on a copy at this version')
 
+      laptop.peer.online = true
       await laptop.restart({ version: SYNC_SCHEMA_VERSION + 1, init: true })
       await cloud.run()
       assert.equal(cloud.manifest().v, SYNC_SCHEMA_VERSION + 1)
@@ -2461,6 +3482,146 @@ describe('sync scenarios', () => {
       assert.equal(desktop.meta.inconsistent, null)
       assert.equal(inconsistentCallout(desktop), undefined)
       assert.equal(await desktop.replace(), false)
+    })
+
+    test('caught partway, the copy is read again shortly, though nothing more of it arrives', async () => {
+      const { cloud, browsers: [laptop, desktop] } = await inSync('laptop', 'desktop')
+      desktop.peer.online = false
+      await laptop.edit({ wordsPerMinute: 250 })
+      await cloud.run()
+      await desktop.receive({ ...desktop.synced, [MANIFEST_KEY]: cloud.manifest() })
+      assert.equal(desktop.options.wordsPerMinute, 200, 'precondition: nothing taken from a copy it can\'t read whole')
+      assert.equal(desktop.alarms.includes(ALARM_PULL_RETRY), true)
+    })
+
+    describe('its own upload, a part of which the service no longer holds as written', () => {
+      /**
+       * The laptop's upload is the copy both agree with. `spoil` hands the
+       * laptop the copy with a part changed, `mend` the copy as written, and
+       * `readAgain` lets its retry come due.
+       */
+      async function ownUploadSpoiled() {
+        const { browsers: [laptop] } = await inSync('laptop', 'desktop')
+        await laptop.edit({ wordsPerMinute: 250 })
+        await laptop.react()
+        const whole = laptop.synced
+        const part = Object.keys(whole).find(key => key !== MANIFEST_KEY)
+        const spoil = () => laptop.receive({ ...whole, [part]: [...whole[part]].reverse().join('') })
+        const mend = () => laptop.receive(whole)
+        return { laptop, spoil, mend, readAgain: () => laptop.react() }
+      }
+
+      test('is read again a few times before it is sent again', async () => {
+        const { laptop, spoil, readAgain } = await ownUploadSpoiled()
+        await spoil()
+        for (let read = 1; read <= 3; read++) {
+          assert.equal(laptop.meta.dirty, false, `after read ${read}`)
+          assert.equal(laptop.alarms.includes(ALARM_PULL_RETRY), true, `after read ${read}`)
+          await readAgain()
+        }
+        assert.equal(laptop.meta.dirty, true)
+        assert.equal(laptop.alarms.includes(ALARM_PUSH), true)
+      })
+
+      test('read whole in between, it is read again as many times afresh', async () => {
+        const { laptop, spoil, mend, readAgain } = await ownUploadSpoiled()
+        await spoil()
+        await readAgain()
+        await mend()
+        await spoil()
+        await readAgain()
+        assert.equal(laptop.meta.dirty, false)
+        assert.equal(laptop.alarms.includes(ALARM_PULL_RETRY), true)
+      })
+
+      test('is left as it is while the reader has a question to answer', async () => {
+        const { laptop, spoil } = await ownUploadSpoiled()
+        await laptop.setMeta({ pause: { reason: 'held', g: 1, w: 'elsewhere.1', loss: { rules: { removed: 36, of: 41 } }, at: 0, backedUp: true } })
+        await spoil()
+        assert.equal(laptop.meta.dirty, false)
+        assert.equal(laptop.alarms.includes(ALARM_PULL_RETRY), false)
+      })
+    })
+
+    test('its own upload, a part of which another upload has written over, is sent again whole', async () => {
+      const { cloud, browsers: [laptop, desktop] } = await inSync('laptop', 'desktop')
+      await laptop.edit({ wordsPerMinute: 250 })
+      await cloud.run()
+      const part = [...cloud.server.keys()].find(key => key !== MANIFEST_KEY)
+      cloud.server.set(part, [...cloud.server.get(part)].reverse().join(''))
+      assert.equal((await served(cloud)).ok, false, 'precondition: the synced copy can\'t be read whole')
+
+      await cloud.run()
+      const copy = await served(cloud)
+      assert.equal(copy.ok, true)
+      assert.deepEqual(copy.options, pruneToSynced(laptop.options, OPTION_DEFAULTS))
+      assert.match(cloud.manifest().w, /^laptop-/)
+      for (const browser of [laptop, desktop]) {
+        assert.equal(browser.meta.meta.w, cloud.manifest().w, browser.name)
+        assert.equal(browser.meta.inconsistent, null, browser.name)
+        assert.equal(browser.meta.dirty, false, browser.name)
+        assert.equal(browser.options.wordsPerMinute, 250, browser.name)
+      }
+    })
+
+    test('a browser that took the upload leaves it to its writer', async () => {
+      const { cloud, browsers: [laptop, desktop] } = await inSync('laptop', 'desktop')
+      await laptop.edit({ wordsPerMinute: 250 })
+      await cloud.run()
+      laptop.peer.online = false
+      const part = [...cloud.server.keys()].find(key => key !== MANIFEST_KEY)
+      cloud.server.set(part, [...cloud.server.get(part)].reverse().join(''))
+      const standing = cloud.manifest()
+
+      await cloud.run()
+      assert.deepEqual(cloud.manifest(), standing)
+      assert.equal((await served(cloud)).ok, false)
+      assert.equal(desktop.meta.dirty, false)
+      assert.deepEqual(desktop.peer.outbox, [])
+    })
+
+    describe('a browser that only took the upload', () => {
+      /** The laptop's upload, taken by the desktop, with a part changed since and the laptop away. */
+      async function tookUploadSpoiled() {
+        const { cloud, browsers: [laptop, desktop] } = await inSync('laptop', 'desktop')
+        await laptop.edit({ wordsPerMinute: 250 })
+        await cloud.run()
+        laptop.peer.online = false
+        const part = [...cloud.server.keys()].find(key => key !== MANIFEST_KEY)
+        cloud.server.set(part, [...cloud.server.get(part)].reverse().join(''))
+        return { cloud, desktop }
+      }
+
+      test('owes no upload for it, however often it reads the copy', async () => {
+        const { cloud, desktop } = await tookUploadSpoiled()
+        cloud.deliver()
+        await desktop.settle()
+        for (let read = 1; read <= 5; read++) {
+          assert.equal(desktop.meta.dirty, false, `after read ${read}`)
+          assert.equal(desktop.alarms.includes(ALARM_PUSH), false, `after read ${read}`)
+          await desktop.react()
+        }
+      })
+
+      test('sends nothing over it when an upload of its own comes due with nothing to send', async () => {
+        const { cloud, desktop } = await tookUploadSpoiled()
+        const standing = cloud.manifest()
+        await desktop.edit({ wordsPerMinute: 260 })
+        await desktop.edit({ wordsPerMinute: 250 })
+        await cloud.run()
+        assert.deepEqual(cloud.manifest(), standing)
+      })
+    })
+
+    test('its own upload, read whole, is not sent again when an upload comes due with nothing to send', async () => {
+      const { cloud, browsers: [laptop] } = await inSync('laptop', 'desktop')
+      await laptop.edit({ wordsPerMinute: 250 })
+      await cloud.run()
+      const standing = cloud.manifest()
+      await laptop.edit({ wordsPerMinute: 260 })
+      await laptop.edit({ wordsPerMinute: 250 })
+      await cloud.run()
+      assert.deepEqual(cloud.manifest(), standing)
     })
 
     test('turning sync off forgets it, and turning it on again waits afresh', async () => {

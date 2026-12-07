@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 
 import { createDefaultMarks } from '../../src/common/workMarks.ts'
-import { ensureBuilt, findChrome, storedListIds, storedLists, until } from './helpers.mjs'
-import { ARCHIVE, blurb, launch, openMenu, openTab, pickRow, stored, toastTypes, viewDrawn, visit } from './trackedPages.mjs'
+import { ensureBuilt, findChrome, storedList, storedListIds, storedLists, until } from './helpers.mjs'
+import { ARCHIVE, blurb, launch, openMenu, openTab, pickRow, toastTypes, viewDrawn, visit } from './trackedPages.mjs'
 
 const chromePath = findChrome()
 const skip = chromePath ? false : 'Chrome not found (set CHROME_PATH to a Chrome/Chromium binary)'
@@ -117,7 +117,7 @@ describe('marking a work read from the Marked for Later view', { skip }, () => {
         await until('AO3 to be told', () => requests.some(url => new URL(url).pathname === `/works/${TAKEN}/mark_as_read`))
         await until('the work to leave the view', async () => !(await shownIds(tab)).includes(TAKEN))
         assert.deepEqual(await shownIds(tab), KEPT.filter(id => id !== TAKEN))
-        await until('the work to come off the copy', async () => !storedListIds((await stored(tab, 'cache.searchLists'))?.[KEY]).includes(TAKEN))
+        await until('the work to come off the copy', async () => !storedListIds(await storedList(tab, KEY)).includes(TAKEN))
         assert.ok((await toastTypes(tab)).includes('success'), 'the reader is told it worked')
       }
       finally {
@@ -142,7 +142,7 @@ describe('marking a work read from the Marked for Later view', { skip }, () => {
       try {
         await takeOffFromClock(tab)
         await until('the work to leave the view', async () => !(await shownIds(tab)).includes(TAKEN))
-        await until('the work to come off the copy', async () => !storedListIds((await stored(tab, 'cache.searchLists'))?.[KEY]).includes(TAKEN))
+        await until('the work to come off the copy', async () => !storedListIds(await storedList(tab, KEY)).includes(TAKEN))
         const asked = requests.map(url => new URL(url).pathname).filter(p => p.startsWith('/works/') || p.startsWith('/users/me/readings/'))
         assert.deepEqual(asked, path ? [path] : [])
         assert.ok((await toastTypes(tab)).includes('success'), 'the reader is told it worked')

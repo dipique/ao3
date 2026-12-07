@@ -39,6 +39,7 @@ function setup({ options = { wordsPerMinute: 320 }, meta = {}, failWrites = fals
         for (const key of keys)
           items.delete(key)
       },
+      getKeys: async () => [...items.keys()],
     },
     meta: {
       get: async keys => Object.fromEntries(keys.map(key => [key, structuredClone(state[key])])),

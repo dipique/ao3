@@ -17,6 +17,7 @@ import {
   cache,
   CLAIM_TTL_MS,
   copyKeyOf,
+  copyKeysOf,
   copyWanted,
   datedFor,
   failureNotes,
@@ -1044,7 +1045,7 @@ function readThrough(start: Day, today: Day): Day {
 /** Whether any of `lists`' copies wants reading for a review starting on `start`, through `through`. */
 async function copiesWanted(lists: readonly TrackedList[], start: Day, through: Day, today: Day): Promise<boolean> {
   const tracked = lists.filter(list => list.tracked)
-  const stored = await readStoredLists()
+  const stored = await readStoredLists(copyKeysOf(tracked))
   return tracked.some((list) => {
     const key = copyKeyOf(list)
     if (key === null)

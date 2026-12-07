@@ -1,4 +1,4 @@
-import { ADDON_CLASS, cache } from '#common'
+import { ADDON_CLASS, chapterDates } from '#common'
 import { fetchArchiveDocument } from '#content_script/archiveDoc.ts'
 import { Unit } from '#content_script/Unit.js'
 import React from '#dom'
@@ -32,7 +32,7 @@ export class ChapterStats extends Unit {
 
     this.logger.debug('Adding to chapters: ', chapters)
 
-    const chapterDates = this.options.showChapterDate
+    const dates = this.options.showChapterDate
       ? await this.getChapterDates(chapters)
       : []
 
@@ -55,7 +55,7 @@ export class ChapterStats extends Unit {
       if (this.options.showChapterDate) {
         // TODO: Is it published or updated date?
         const workId = new URL(document.location.toString()).pathname.split('/')[2]
-        const value = chapterDates[Number.parseInt(chapter.id.substring(8)) - 1]
+        const value = dates[Number.parseInt(chapter.id.substring(8)) - 1]
         chapterStats.push({
           label: 'Published:',
           value: <a href={`https://archiveofourown.org/works/${workId}/navigate`}>{value}</a>,
@@ -143,12 +143,12 @@ export class ChapterStats extends Unit {
     if (!workId)
       return []
 
-    const chapterDatesCache = await cache.get('chapterDates')
-    let chapterDates = chapterDatesCache[workId]
+    let dates = await chapterDates.read(workId)
 
-    if (chapterDates === undefined || lacksChapter(chapterDates, lastChapterNum)) {
-      chapterDates = []
-      this.logger.debug('Cached chapterDates was', JSON.stringify(chapterDates), 'Fetching...')
+    if (dates === undefined || lacksChapter(dates, lastChapterNum)) {
+      this.logger.debug('Cached chapter dates were', JSON.stringify(dates), 'Fetching...')
+      const read: string[] = []
+      dates = read
       try {
         const navigateUrl = `https://archiveofourown.org/works/${workId}/navigate`
         const doc = await fetchArchiveDocument(navigateUrl)
@@ -156,16 +156,15 @@ export class ChapterStats extends Unit {
           '.chapter.index li .datetime',
         )
         for (const chapterDatetime of chapterDatetimes)
-          chapterDates.push(chapterDatetime.textContent!.slice(1, -1))
+          read.push(chapterDatetime.textContent!.slice(1, -1))
 
-        chapterDatesCache[workId] = chapterDates
-        await cache.set({ chapterDates: chapterDatesCache })
+        await chapterDates.update(workId, () => read)
       }
       catch (err) {
         this.logger.error(err)
       }
     }
 
-    return chapterDates
+    return dates
   }
 }

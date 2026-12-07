@@ -277,6 +277,11 @@ export function copyKeyOf(list: Pick<SavedList, 'kind' | 'url'>): string | null 
   }
 }
 
+/** The keys `lists`' copies are stored under ({@link copyKeyOf}), each once. */
+export function copyKeysOf(lists: readonly Pick<SavedList, 'kind' | 'url'>[]): string[] {
+  return [...new Set(lists.map(copyKeyOf).filter(key => key !== null))]
+}
+
 /** What a tracked list's copy is labelled with when it is first kept: the list's default title, or its own where it has none. */
 export function copyLabel(list: TrackedList): string {
   const meta = trackedMeta(list)

@@ -74,18 +74,17 @@ export default function (): PartialDeep<browser._manifest.WebExtensionManifest> 
         gecko: {
           // Needed for proper storage
           id: 'ao3-enhancements@jsmnbom',
-          // CSS nesting is only supported in FF117+
-          strict_min_version: '117.0',
+          // `storage.local.getKeys` is only supported in FF143+
+          strict_min_version: '143.0',
         },
         gecko_android: {
-          // manifest.json around host permissions
-          strict_min_version: '128.0',
+          strict_min_version: '143.0',
         },
       },
     },
     ...chrome && {
-      // CSS nesting is only supported in Chrome 120+
-      minimum_chrome_version: '120.0',
+      // `storage.local.getKeys` is only supported in Chrome 130+
+      minimum_chrome_version: '130.0',
     },
   }
 }

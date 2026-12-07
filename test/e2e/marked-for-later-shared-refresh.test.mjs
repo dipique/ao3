@@ -2,15 +2,21 @@ import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 
 import { claimRefresh, REFRESH_CLAIM_TTL_MS } from '../../src/content_script/searchView/listRefresh.ts'
-import { distinctNow, ensureBuilt, findChrome, until } from './helpers.mjs'
+import { distinctNow, ensureBuilt, findChrome, storedList, storeList, until } from './helpers.mjs'
 import { archiveTab, KEY, liveTitles, loadToRead, openToRead, PER_PAGE, RETRY_AFTER, runToRead, shownTitles, showsProgress, storedClaim, storedSeed, toReadPage, updatingNote, updatingStop, waitsOutRefusal } from './markedForLater.mjs'
 import { launch, linkWrites, settled } from './trackedPages.mjs'
 
 const chromePath = findChrome()
-const storedCopy = tab => tab.evaluate(async key => (await window.browser.storage.local.get('cache.searchLists'))['cache.searchLists']?.[key] ?? null, KEY)
-const storedBlurb = (tab, id) => tab.evaluate(async key => JSON.stringify((await window.browser.storage.local.get(key))[key] ?? null), `blurb.${Number(id).toString(36)}`)
-
 const skip = chromePath ? false : 'Chrome not found (set CHROME_PATH to a Chrome/Chromium binary)'
+
+/** The titles of the works the list stored in `tab` holds, in its order, as their stored blurbs have them. */
+async function storedTitles(tab) {
+  const sids = (await storedList(tab, KEY)).ids.split(',')
+  return tab.evaluate(async (sids) => {
+    const held = await window.browser.storage.local.get(sids.map(sid => `blurb.${sid}`))
+    return sids.map(sid => new DOMParser().parseFromString(held[`blurb.${sid}`]?.html ?? '', 'text/html').querySelector('h4.heading a')?.textContent?.trim())
+  }, sids)
+}
 
 /**
  * The reader's Marked for Later list open in two tabs, which share one store as
@@ -36,7 +42,7 @@ describe('Marked for Later: two tabs share one refresh', { skip }, () => {
    * Page 2 of the list is held back from tab A while `holding`, or refused
    * while `refusing`; `titles` is what the live list's works are called.
    */
-  const pair = async (seed = storedSeed(), { clockA } = {}) => {
+  const pair = async (seed = storedSeed()) => {
     const archive = { titles: 'Live', holding: false, refusing: false, held: [], asked: { a: [], b: [] } }
     const answer = name => (url) => {
       const page = Number(url.searchParams.get('page') ?? 1)
@@ -51,8 +57,10 @@ describe('Marked for Later: two tabs share one refresh', { skip }, () => {
     }
     const a = await archiveTab(browser, seed, answer('a'), archive.asked.a)
     const b = await archiveTab(browser, seed, answer('b'), archive.asked.b)
-    if (clockA)
-      await a.evaluateOnNewDocument(clockA)
+    // No two reads of either tab's clock agree: a date a tab keeps for the list
+    // it stored is the stored date only by being the very one stored.
+    await a.evaluateOnNewDocument(distinctNow)
+    await b.evaluateOnNewDocument(distinctNow)
     await loadToRead(a)
     await loadToRead(b)
     await linkWrites([a, b])
@@ -89,12 +97,12 @@ describe('Marked for Later: two tabs share one refresh', { skip }, () => {
     }
   })
 
-  test('Stop in the other tab stops the refresh, while it sits out a pause too', async () => {
-    const { a, b, archive } = await pair(undefined, { clockA: distinctNow })
+  test('Stop in the other tab stops the refresh, while it sits out a pause too, and the page it had read again is kept over the works stored', async () => {
+    const { a, b, archive } = await pair()
     try {
       await runToRead(a)
       await until('tab A’s first refresh to land', async () => JSON.stringify(await shownTitles(a)) === JSON.stringify(liveTitles()))
-      const readAt = (await storedCopy(a)).scrapedAt
+      const { scrapedAt } = await storedList(a, KEY)
       await runToRead(b)
 
       // Refreshed again, by the button, into a list AO3 refuses part of.
@@ -109,12 +117,65 @@ describe('Marked for Later: two tabs share one refresh', { skip }, () => {
       await until('tab A to stop', async () => await updatingNote(a) === null)
       await until('and tab B with it', async () => await updatingNote(b) === null)
       assert.equal((await storedClaim(a))?.outcome, 'cancelled')
-      // What it read before the stop, page 1, is kept over the list it had, dated as that list was.
       const kept = [...liveTitles('Newer').slice(0, PER_PAGE), ...liveTitles().slice(PER_PAGE)]
-      assert.equal((await storedCopy(a)).scrapedAt, readAt, 'the copy keeps the date of the list it was read over')
-      assert.ok((await storedBlurb(a, 1)).includes('Newer work 1'), 'the page read before the stop is stored')
-      assert.deepEqual(await shownTitles(a), kept, 'tab A shows the page it read over the list it had')
+      assert.deepEqual(await shownTitles(a), kept, 'tab A shows the page it read again, then the works it had')
+      assert.deepEqual(await storedTitles(a), kept, 'which is what is stored')
+      assert.equal((await storedList(a, KEY)).scrapedAt, scrapedAt, 'dated as the copy it was read over')
       assert.deepEqual(archive.asked.b, [])
+    }
+    finally {
+      await a.close()
+      await b.close()
+    }
+  })
+
+  test('a list its tab read for the first time, refreshed and stopped on the way, keeps the page read again too', async () => {
+    const { a, b, archive, release } = await pair({ 'option.searchMarkedForLater': true })
+    try {
+      // The view goes up with the first page while the second is held back.
+      archive.holding = true
+      await runToRead(a)
+      release()
+      await until('tab A’s first read to be whole', async () => JSON.stringify(await shownTitles(a)) === JSON.stringify(liveTitles()))
+      await until('and stored', async () => (await storedList(a, KEY)) !== null)
+
+      archive.titles = 'Newer'
+      archive.refusing = true
+      await a.$eval('.AO3E--search-view--refresh', button => button.click())
+      await until('tab A to sit out the pause', async () => waitsOutRefusal(await updatingNote(a)))
+      await (await updatingStop(a)).evaluate(button => button.click())
+      await until('tab A to stop', async () => await updatingNote(a) === null)
+
+      const kept = [...liveTitles('Newer').slice(0, PER_PAGE), ...liveTitles().slice(PER_PAGE)]
+      assert.deepEqual(await shownTitles(a), kept)
+      assert.deepEqual(await storedTitles(a), kept)
+    }
+    finally {
+      await a.close()
+      await b.close()
+    }
+  })
+
+  test('a page read again is not kept over a copy stored since the refresh began', async () => {
+    const { a, b, archive } = await pair()
+    try {
+      await runToRead(a)
+      await until('tab A’s first refresh to land', async () => JSON.stringify(await shownTitles(a)) === JSON.stringify(liveTitles()))
+
+      archive.titles = 'Newer'
+      archive.refusing = true
+      await a.$eval('.AO3E--search-view--refresh', button => button.click())
+      await until('tab A to sit out the pause', async () => waitsOutRefusal(await updatingNote(a)))
+
+      // Another read stores the list meanwhile.
+      const stored = await storedList(a, KEY)
+      const since = { ...stored, scrapedAt: stored.scrapedAt + 60_000 }
+      await storeList(a, KEY, since)
+
+      await (await updatingStop(a)).evaluate(button => button.click())
+      await until('tab A to stop', async () => await updatingNote(a) === null)
+      assert.deepEqual(await storedList(a, KEY), since, 'the copy stored since stands')
+      assert.deepEqual(await storedTitles(a), liveTitles(), 'with the works it held')
     }
     finally {
       await a.close()

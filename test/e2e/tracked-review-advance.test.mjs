@@ -6,7 +6,7 @@ import { after, before, describe, test } from 'node:test'
 import { copyKeyOf } from '../../src/common/listLinks.ts'
 import { failureSentence, formatRange } from '../../src/common/trackedReads.ts'
 import { figures, mentions } from '../facts.mjs'
-import { DIST, ensureBuilt, findChrome, installMock, launch } from './helpers.mjs'
+import { DIST, ensureBuilt, findChrome, installMock, launch, storedList } from './helpers.mjs'
 import { pressFacet, pressToast, rerun, runs, settled } from './trackedPages.mjs'
 import { archiveRoutes, CLOCK_BASE, installClock, listing, resetWorkIds, reviewDrawn, search, TODAY, trackedOption, works } from './trackedReview.mjs'
 
@@ -143,7 +143,7 @@ describe('tracked review: marking a range reviewed', { skip }, () => {
     await reviewDrawn(tab)
     assert.equal(await watermark(), since - 1)
     assert.ok(mentions(await barText('--range'), formatRange(since, since + 1)))
-    const copy = await tab.evaluate(async key => (await browser.storage.local.get('cache.searchLists'))['cache.searchLists'][key], copyKeyOf(solo.entry))
+    const copy = await storedList(tab, copyKeyOf(solo.entry))
     assert.equal(copy.dated.from, since, 'the copy still holds the range')
     assert.deepEqual(fetched.slice(asked).filter(path => path.startsWith('/tags/')), [], 'and nothing is asked of AO3 to bring it back')
     await tab.close()
@@ -159,7 +159,7 @@ describe('tracked review: marking a range reviewed', { skip }, () => {
 
     assert.equal(await tab.$eval('.AO3E--tracked-review--bar--status', el => el.dataset.kind), 'failed')
     assert.ok(mentions(await barText('--status'), 'Hurt/comfort'), 'the status line names the list')
-    const failure = await tab.evaluate(async key => (await browser.storage.local.get('cache.searchLists'))['cache.searchLists'][key].dated.failed, copyKeyOf(broken.entry))
+    const { failed: failure } = (await storedList(tab, copyKeyOf(broken.entry))).dated
     const why = failureSentence(failure.reason, failure.error)
     assert.ok((await barText('--status')).includes(why), 'and says why it couldn’t be loaded')
 

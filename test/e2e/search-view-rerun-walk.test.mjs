@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 
 import { figures } from '../facts.mjs'
-import { ensureBuilt, findChrome, installMock, storedListIds, until } from './helpers.mjs'
-import { ARCHIVE, blurb, inject, launch, listingPage, openTab, rerun, stored, visit } from './trackedPages.mjs'
+import { allStoredLists, ensureBuilt, findChrome, installMock, storedList, storedListIds, until } from './helpers.mjs'
+import { ARCHIVE, blurb, inject, launch, listingPage, openTab, rerun, visit } from './trackedPages.mjs'
 import { archiveRoutes, CLOCK_BASE, installClock, resetWorkIds, listing as reviewListing, TODAY, trackedOption, works } from './trackedReview.mjs'
 
 const chromePath = findChrome()
@@ -162,7 +162,7 @@ describe('a search view\'s first walk across a re-run', { skip }, () => {
       await tab.click(BUTTON)
       await halfWalked(page)
       assert.deepEqual(await shownIds(tab), IDS.slice(0, PER_PAGE), 'the first page, before the second is in')
-      assert.equal(await stored(tab, 'cache.searchLists'), null, 'and nothing kept yet')
+      assert.deepEqual(await allStoredLists(tab), {}, 'and nothing kept yet')
 
       await writeOption(tab, 'searchPerPage', 25)
       await until('the view to be back', async () => await walkNote(tab) !== null)
@@ -175,7 +175,7 @@ describe('a search view\'s first walk across a re-run', { skip }, () => {
       assert.deepEqual(await shownIds(tab), IDS.slice(0, 25), 'a page as long as the options now ask')
       assert.equal(await tab.$(PROGRESS), null)
       assert.deepEqual(walks(requests), EVERY_PAGE_ONCE)
-      assert.deepEqual(storedListIds((await stored(tab, 'cache.searchLists'))?.[KEY]), IDS)
+      assert.deepEqual(storedListIds(await storedList(tab, KEY)), IDS)
     }
     finally {
       page.release()
@@ -209,7 +209,7 @@ describe('a search view\'s first walk across a re-run', { skip }, () => {
       await until('the walk to end', async () => await walkNote(tab) === null)
       assert.deepEqual(await shownIds(tab), IDS.slice(0, 25))
       assert.deepEqual(asked(), [`${LISTING}?page=1`, `${LISTING}?page=2`])
-      assert.deepEqual(storedListIds((await stored(tab, 'cache.searchLists'))?.[KEY]), IDS)
+      assert.deepEqual(storedListIds(await storedList(tab, KEY)), IDS)
     }
     finally {
       page.releaseFirst()
@@ -232,7 +232,7 @@ describe('a search view\'s first walk across a re-run', { skip }, () => {
       assert.equal(await tab.$(BUTTON), null, 'nor any offer of one')
       await until('the held page to be given up on', () => failed.includes(`${LISTING}?page=2`))
       assert.deepEqual(walks(requests), EVERY_PAGE_ONCE)
-      const kept = Object.values(await stored(tab, 'cache.searchLists') ?? {})
+      const kept = Object.values(await allStoredLists(tab))
       assert.equal(kept.length, 1)
       assert.deepEqual(storedListIds(kept[0]), IDS.slice(0, PER_PAGE), 'the page it had read is kept')
       assert.equal(kept[0].caughtUpAt, 0, 'as a copy that never caught up, so the next open reads the listing again')
@@ -293,7 +293,7 @@ describe('a search view\'s first walk across a re-run', { skip }, () => {
       await until('the walk to end', async () => await walkNote(tab) === null)
       assert.deepEqual(await shownIds(tab), IDS.filter(id => !DRACO.has(id)), 'the list\'s filter is seeded')
       assert.deepEqual(walks(requests), EVERY_PAGE_ONCE)
-      assert.deepEqual(storedListIds((await stored(tab, 'cache.searchLists'))?.[KEY]), IDS)
+      assert.deepEqual(storedListIds(await storedList(tab, KEY)), IDS)
     })
 
     test('Back to list closes it, and the link, answered, doesn\'t open it again', async () => {

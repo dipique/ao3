@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 
-import { DIST, ensureBuilt, findChrome, installMock, launch, storedListIds, storedLists, until } from './helpers.mjs'
+import { DIST, ensureBuilt, findChrome, installMock, launch, listStorageKey, listWrites, storedListIds, storedLists, until } from './helpers.mjs'
 import { rerun, settled, viewDrawn } from './trackedPages.mjs'
 
 const chromePath = findChrome()
@@ -137,16 +137,6 @@ describe('Marked for Later auto-refresh interval', { skip }, () => {
     },
   })
 
-  /** The latest value this page wrote under a cache key. */
-  const lastWrite = (tab, key) => tab.evaluate((k) => {
-    const writes = window.__writes ?? []
-    for (let i = writes.length - 1; i >= 0; i--) {
-      if (k in writes[i])
-        return writes[i][k]
-    }
-    return null
-  }, key)
-
   const shownTitles = tab => tab.evaluate(() =>
     Array.from(document.querySelectorAll('.AO3E--search-view--results > li.blurb'))
       .filter(li => !li.classList.contains('AO3E--search-view--hidden'))
@@ -192,14 +182,14 @@ describe('Marked for Later auto-refresh interval', { skip }, () => {
     const writesBefore = await tab.evaluate(() => window.__writes.length)
     await rerun(tab, () => tab.evaluate(marks => browser.storage.local.set({ 'option.workMarks': marks }), workMarks('1')))
     await viewDrawn(tab)
-    await until('the pruned list to be written', () => tab.evaluate(n => window.__writes.slice(n).some(w => 'cache.searchLists' in w), writesBefore))
+    await until('the pruned list to be written', async () => (await listWrites(tab, 'marked-for-later:me', writesBefore)).length > 0)
     const written = await tab.evaluate(n => window.__writes.slice(n).flatMap(Object.keys), writesBefore)
-    assert.ok(written.includes('cache.searchLists'), 'the list is rewritten')
+    assert.ok(written.includes(listStorageKey('marked-for-later:me')), 'the list is rewritten')
     assert.deepEqual(written.filter(key => key.startsWith('blurb')), [], 'and not one blurb with it')
 
     assert.deepEqual(await shownTitles(tab), ['Stored work 2'], 'gone from the screen without a reload')
     assert.deepEqual(listRequests, [], 'and without asking AO3 for the list')
-    const stored = (await lastWrite(tab, 'cache.searchLists'))?.['marked-for-later:me']
+    const stored = (await listWrites(tab, 'marked-for-later:me')).at(-1)
     assert.deepEqual(storedListIds(stored), ['2'], 'gone from the stored copy too')
     // Pruning is not a reload, so the interval runs on from the last real one.
     assert.ok(Math.abs(stored.scrapedAt - scrapedAt) < 5000, 'the last-reloaded time is untouched')
@@ -217,15 +207,7 @@ describe('Marked for Later auto-refresh interval', { skip }, () => {
 
     // And a reload is what moves the stored time, so the next visit starts the
     // interval over.
-    const scrapedAt = await tab.evaluate(() => {
-      const writes = window.__writes ?? []
-      for (let i = writes.length - 1; i >= 0; i--) {
-        const snapshots = writes[i]['cache.searchLists']
-        if (snapshots?.['marked-for-later:me'])
-          return snapshots['marked-for-later:me'].scrapedAt
-      }
-      return null
-    })
+    const scrapedAt = (await listWrites(tab, 'marked-for-later:me')).at(-1)?.scrapedAt
     assert.ok(scrapedAt && Date.now() - scrapedAt < 60_000, 'the stored copy is stamped with the reload time')
     await tab.close()
   })

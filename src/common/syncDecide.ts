@@ -1,5 +1,5 @@
 import type { Options } from './options.ts'
-import type { Line, Manifest, Upload } from './syncCodec.ts'
+import type { Line, Manifest, Placing, Upload } from './syncCodec.ts'
 import type { PullLoss } from './syncGuard.ts'
 import type { SyncPause } from './syncMeta.ts'
 
@@ -55,7 +55,25 @@ export interface LocalMeta {
   o?: Upload
 }
 
-export type Decision = 'noop' | 'push' | 'pull' | 'blocked' | 'wait'
+/**
+ * `merge` takes the copy as `pull` does, and merges it with this browser's
+ * settings against the ones that hold just what both do
+ * ({@link settingsHolding}): neither holds the other. From a pull,
+ * `push` is an upload this browser owes: its settings again, for a browser
+ * that can merge them, or over a copy they already hold.
+ */
+export type Decision = 'noop' | 'push' | 'pull' | 'merge' | 'blocked' | 'wait'
+
+/**
+ * What places a synced copy beside this browser's settings ({@link kinOf}):
+ * its device's ID, what each copy it keeps to merge against held, latest
+ * first, and the uploads its settings hold.
+ */
+export interface Lineage {
+  device: string
+  forks: Count[]
+  seen: Seen
+}
 
 /** Is the remote payload a version this device's working copy hasn't adopted yet? */
 export function isRemoteNewer(remote: Manifest, local: LocalMeta): boolean {
@@ -72,9 +90,11 @@ export function isRemoteNewer(remote: Manifest, local: LocalMeta): boolean {
 /**
  * Decide what a push attempt should actually do. `localHash` is the hash of the
  * current pruned local options (compared against `local.h` to detect changes);
- * `version` is the sync version this build speaks.
+ * `version` is the sync version this build speaks. With `lineage`, a copy that
+ * can be placed beside this browser's settings is answered as it stands
+ * ({@link decideFromKin}), whether or not anything changed here.
  */
-export function decidePush(local: LocalMeta, remote: Manifest | null, localHash: string, version = SYNC_SCHEMA_VERSION): Decision {
+export function decidePush(local: LocalMeta, remote: Manifest | null, localHash: string, version = SYNC_SCHEMA_VERSION, lineage?: Lineage): Decision {
   if (remote && remote.v > version)
     return 'blocked'
   // An older build's copy: replace it if this browser holds agreed state of its
@@ -82,8 +102,13 @@ export function decidePush(local: LocalMeta, remote: Manifest | null, localHash:
   if (remote && remote.v < version)
     return local.g > 0 ? 'push' : 'wait'
 
-  const hasLocalChanges = localHash !== local.h
-  if (!hasLocalChanges)
+  const placed = remote && decideFromKin(local, remote, lineage)
+  if (placed)
+    return placed
+
+  // A merge no upload holds yet is unsent too, where it changed nothing here.
+  const unsent = localHash !== local.h || !!lineage?.seen.merged
+  if (!unsent)
     return remote && isRemoteNewer(remote, local) ? 'pull' : 'noop'
 
   // Unpushed local changes, and the cloud advanced under them: take its copy
@@ -95,15 +120,59 @@ export function decidePush(local: LocalMeta, remote: Manifest | null, localHash:
   return 'push'
 }
 
-/** Decide whether an observed sync change is worth pulling. */
-export function decidePull(local: LocalMeta, remote: Manifest | null, version = SYNC_SCHEMA_VERSION): Decision {
+/**
+ * Decide whether an observed sync change is worth pulling. With `lineage`, a
+ * copy that can be placed beside this browser's settings is answered as it
+ * stands ({@link decideFromKin}).
+ */
+export function decidePull(local: LocalMeta, remote: Manifest | null, version = SYNC_SCHEMA_VERSION, lineage?: Lineage): Decision {
   if (!remote)
     return 'noop'
   if (remote.v > version)
     return 'blocked'
   if (remote.v < version)
     return 'wait'
-  return isRemoteNewer(remote, local) ? 'pull' : 'noop'
+  return decideFromKin(local, remote, lineage) ?? (isRemoteNewer(remote, local) ? 'pull' : 'noop')
+}
+
+/**
+ * What the {@link Kin} of `remote` says to do with it, or undefined where it
+ * says nothing and the generations decide, as over the upload agreed with.
+ * It says nothing of a copy that isn't an update to the one agreed with
+ * ({@link weighCopy}): another
+ * browser's copy, or a *Keep* this browser's never saw, is the reader's to
+ * choose over, not settings to merge. Nor of a copy on another line than the
+ * agreement's: a *Keep* lies between the two, settings the reader chose
+ * whole, which replace what they were chosen over and are replaced by
+ * nothing made without them.
+ *
+ * Two uploads each of which holds something the other doesn't are merged by
+ * a browser that kept settings to merge them against. Where only this
+ * browser did, it merges, whichever upload is newer. Where both did, the
+ * browser whose upload is the older merges and the other uploads again, so
+ * one pair is not merged twice, each browser keeping its own value where the
+ * two differ. Where only the copy's writer did, this browser uploads again
+ * too. So it does over a copy that holds less than its settings do, which
+ * then holds everything again.
+ *
+ * Where neither kept them, the newer upload replaces the other: this browser
+ * takes a newer copy, and sends its own again over an older one, which that
+ * copy's writer then takes.
+ */
+function decideFromKin(local: LocalMeta, remote: Manifest, lineage: Lineage | undefined): Decision | undefined {
+  if (!lineage || weighCopy(local, remote, lineage.device).weigh !== 'update')
+    return undefined
+  if (!sameUpload(local.p, remote.p))
+    return undefined
+  const { kin, both } = kinOf(remote, local, lineage)
+  switch (kin) {
+    case 'ahead': return 'pull'
+    case 'beside': return !both || isRemoteNewer(remote, local) ? 'merge' : 'push'
+    case 'behind':
+    case 'taken': return 'push'
+    case 'unplaced': return isRemoteNewer(remote, local) ? 'pull' : 'push'
+    default: return undefined
+  }
 }
 
 export type FirstPull
@@ -200,6 +269,159 @@ export function writerToken(device: string, random: string): string {
   return `${device}.${random}`
 }
 
+/** The ID of the device that wrote the upload `token` names ({@link writerToken}). */
+export function deviceOf(token: string): string {
+  const dot = token.lastIndexOf('.')
+  return dot < 0 ? token : token.slice(0, dot)
+}
+
+/**
+ * The uploads a copy holds, as {@link Manifest.c} counts them: for each
+ * device, the generation of the latest upload of its changes.
+ */
+export type Count = Record<string, number>
+
+/** Does a copy counting `count` hold every upload `other` counts? */
+export function holdsAll(count: Count, other: Count): boolean {
+  return Object.entries(other).every(([device, g]) => (count[device] ?? 0) >= g)
+}
+
+/** The uploads two copies both hold. */
+export function heldByBoth(one: Count, other: Count): Count {
+  const both: Count = {}
+  for (const [device, g] of Object.entries(one)) {
+    const least = Math.min(g, other[device] ?? 0)
+    if (least > 0)
+      both[device] = least
+  }
+  return both
+}
+
+/** The uploads either of two copies holds. */
+function heldByEither(one: Count, other: Count): Count {
+  const either = { ...one }
+  for (const [device, g] of Object.entries(other))
+    either[device] = Math.max(either[device] ?? 0, g)
+  return either
+}
+
+/**
+ * The settings that hold just the uploads `target` counts, from the copies
+ * `kept`, latest first: the one that holds just those, or several that hold
+ * no others, merged. Two of them merge against the settings that hold just
+ * what both do, found the same way. Undefined where the kept copies don't
+ * come to `target`.
+ */
+export function settingsHolding<T>(target: Count, kept: { c: Count, settings: T }[], merge: (base: T, one: T, other: T) => T): T | undefined {
+  const exact = kept.find(copy => holdsAll(copy.c, target) && holdsAll(target, copy.c))
+  if (exact)
+    return exact.settings
+  let made: { c: Count, settings: T } | undefined
+  for (const copy of kept) {
+    if (!holdsAll(target, copy.c) || (made && holdsAll(made.c, copy.c)))
+      continue
+    if (!made || holdsAll(copy.c, made.c)) {
+      made = copy
+      continue
+    }
+    const base = settingsHolding(heldByBoth(made.c, copy.c), kept, merge)
+    if (base !== undefined)
+      made = { c: heldByEither(made.c, copy.c), settings: merge(base, made.settings, copy.settings) }
+  }
+  return made && holdsAll(made.c, target) ? made.settings : undefined
+}
+
+/**
+ * The uploads a browser's settings hold, as {@link Manifest.c} and
+ * {@link Manifest.e} say of a copy. `merged` where they hold two uploads made
+ * beside each other, which no upload holds both of until this browser's next.
+ */
+export interface Seen {
+  e?: Upload
+  c: Count
+  merged?: true
+}
+
+/** What a browser holds once it has taken `copy` whole. A copy that counts nothing is where the count starts. */
+export function seenOf(copy: Upload & Pick<Manifest, 'c' | 'e'>): Seen {
+  if (!copy.c)
+    return seenFrom(copy)
+  return { ...(copy.e ? { e: { g: copy.e.g, w: copy.e.w } } : {}), c: { ...copy.c } }
+}
+
+/** What a browser that agrees with `agreed` holds where it kept no count it can use: that upload, which its count starts from. */
+export function seenFrom(agreed: Upload): Seen {
+  return agreed.g > 0 ? { e: { g: agreed.g, w: agreed.w }, c: {} } : { c: {} }
+}
+
+/** Do two counts start from the same upload, so that they can be compared? */
+export function countAlike(seen: Seen, other: Seen): boolean {
+  return sameUpload(seen.e, other.e)
+}
+
+/** What a browser holds once it has merged a copy holding `other` into settings holding `seen`. */
+export function joinSeen(seen: Seen, other: Seen): Seen {
+  return { ...(seen.e ? { e: seen.e } : {}), c: heldByEither(seen.c, other.c), merged: true }
+}
+
+/**
+ * What an upload holds, made from settings holding `seen`. One that carries
+ * changes of its device's own (`own`, the device and the upload's
+ * generation) counts as that device's latest. One that carries none, a merge
+ * of two uploads or settings sent again, holds what it was made from and no
+ * more, so two browsers that merge the same two uploads hold the same.
+ */
+export function uploadSeen(seen: Seen, own?: { device: string, g: number }): Seen {
+  return { ...(seen.e ? { e: seen.e } : {}), c: own ? { ...seen.c, [own.device]: own.g } : { ...seen.c } }
+}
+
+/**
+ * How a synced copy stands to this browser:
+ *
+ * - `same`: it is the upload agreed with.
+ * - `ahead`: it holds every upload this browser's settings hold.
+ * - `behind`: this browser's settings hold every upload it holds, and more.
+ * - `beside`: each holds an upload the other doesn't, and this browser can
+ *   merge the two: it kept the settings that hold just what both do, or
+ *   copies that merge into them. `both` where the copy's writer can too.
+ * - `taken`: each holds an upload the other doesn't, and only the copy's
+ *   writer can merge the two.
+ * - `unplaced`: each holds an upload the other doesn't, and neither browser
+ *   kept settings the two can be merged against.
+ * - `unknown`: the copy can't be compared. It counts no uploads, or counts
+ *   from another upload than this browser does.
+ */
+export type Kin = 'same' | 'ahead' | 'behind' | 'beside' | 'taken' | 'unplaced' | 'unknown'
+
+/**
+ * The {@link Kin} of `copy` to a browser that agrees with the upload
+ * `agreed`, from what each holds ({@link Seen}) and the copies each keeps.
+ *
+ * Two sets of settings merge against the settings that hold just the uploads
+ * both do. Against older ones, a change both took and one then undid would
+ * read as the other's own, and come back. A browser keeps the copies its
+ * settings were made from, and merges where they come to those settings
+ * ({@link settingsHolding}); the copy says which its writer keeps
+ * ({@link Manifest.f}), so the same is known of the writer.
+ */
+export function kinOf(copy: Upload & Placing, agreed: Upload, { forks, seen }: Pick<Lineage, 'forks' | 'seen'>): { kin: Kin, both?: true } {
+  if (copy.w === agreed.w)
+    return { kin: 'same' }
+  const counted = copy.c
+  if (!counted || !countAlike(seenOf(copy), seen))
+    return { kin: 'unknown' }
+  if (holdsAll(counted, seen.c))
+    return { kin: 'ahead' }
+  if (holdsAll(seen.c, counted))
+    return { kin: 'behind' }
+  const shared = heldByBoth(seen.c, counted)
+  const merges = (kept: Count[]): boolean => settingsHolding(shared, kept.map(c => ({ c, settings: true })), () => true) === true
+  const there = merges(copy.f ?? [])
+  if (merges(forks))
+    return there ? { kin: 'beside', both: true } : { kin: 'beside' }
+  return { kin: there ? 'taken' : 'unplaced' }
+}
+
 /**
  * The line an upload carries ({@link Line}). A *Keep*, or settings sent over
  * a copy holding nothing beyond defaults, starts one of its own: `keep` is
@@ -214,7 +436,7 @@ export function uploadLine(agreed: Line, keep?: { upload: Upload, over: Line }):
 
 /** This browser's own *Keep*, where the line it agrees with comes from one. */
 function ownKeep(agreed: LocalMeta, device: string): Upload | undefined {
-  return agreed.p?.w.startsWith(writerToken(device, '')) ? agreed.p : undefined
+  return agreed.p && deviceOf(agreed.p.w) === device ? agreed.p : undefined
 }
 
 /**
@@ -222,7 +444,12 @@ function ownKeep(agreed: LocalMeta, device: string): Upload | undefined {
  * a *Keep* chosen over a copy whose line did.
  */
 function sawKeep(kept: Upload, copy: Line): boolean {
-  return [copy.p, copy.o].some(upload => upload?.g === kept.g && upload.w === kept.w)
+  return [copy.p, copy.o].some(upload => sameUpload(upload, kept))
+}
+
+/** Whether two uploads are one, or neither is there. */
+export function sameUpload(a: Upload | undefined, b: Upload | undefined): boolean {
+  return a?.g === b?.g && a?.w === b?.w
 }
 
 /**

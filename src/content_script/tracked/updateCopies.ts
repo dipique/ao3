@@ -220,7 +220,7 @@ export async function updateTrackedCopies(opts: UpdateOptions): Promise<UpdateOu
   const wanted = opts.only && new Set(opts.only)
   const ask = { askFrom: opts.askFrom, full: opts.full }
   const readAnyway = !!(opts.full || opts.refresh)
-  const stored = await readStoredLists()
+  const stored = await readStoredLists([...groups.keys()])
 
   /** `key`'s copy ready to be read for `lists`: the one stored, or a new one with nothing in it yet. */
   const prepare = (key: string, lists: TrackedList[], reader: TrackedList, had: StoredList | undefined): StoredList =>
@@ -343,7 +343,7 @@ export async function updateTrackedCopies(opts: UpdateOptions): Promise<UpdateOu
       return false
     }
     state.hold = acquired.hold
-    const had = (await readStoredLists())[state.key]
+    const had = (await readStoredLists([state.key]))[state.key]
     const copy = prepare(state.key, state.lists, state.reader, had)
     state.stored = !!had
     state.copy = copy

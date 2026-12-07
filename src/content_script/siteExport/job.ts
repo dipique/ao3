@@ -537,7 +537,7 @@ async function refreshTracked(job: ExportJob, signal: AbortSignal, ids: readonly
   if (outcome.elsewhere.length)
     throw new Error(READING_ELSEWHERE)
   if (outcome.failed.length) {
-    const failure = (await readStoredLists())[job.cacheKey]?.dated?.failed
+    const failure = (await readStoredLists([job.cacheKey]))[job.cacheKey]?.dated?.failed
     throw new Error(failure ? failureSentence(failure.reason, failure.error) : 'This list couldn’t be read.')
   }
 }

@@ -16,6 +16,7 @@ import {
   packIds,
   PARSE_VERSION,
   planBlurbOrphans,
+  storageKeys,
   toShortId,
   unpackIds,
 } from '#common'
@@ -151,13 +152,6 @@ export async function localRemove(keys: string[]): Promise<void> {
     if (!isContextInvalidatedError(error))
       throw error
   }
-}
-
-async function storageKeys(): Promise<string[]> {
-  const area = browser.storage.local as typeof browser.storage.local & { getKeys?: () => Promise<string[]> }
-  if (typeof area.getKeys === 'function')
-    return await area.getKeys()
-  return Object.keys(await localGet(null))
 }
 
 /**

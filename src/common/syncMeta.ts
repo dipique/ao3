@@ -1,7 +1,7 @@
 import type { BackupSummary } from './api.ts'
 import type { Options } from './options.ts'
 import type { Inconsistency } from './syncConsistency.ts'
-import type { LocalMeta } from './syncDecide.ts'
+import type { LocalMeta, Seen } from './syncDecide.ts'
 import type { PullLoss } from './syncGuard.ts'
 
 import { createStorage } from './storage.ts'
@@ -62,12 +62,43 @@ export interface AgreedSettings {
 }
 
 /**
+ * A copy whose settings a browser keeps to merge against: the uploads it
+ * held ({@link Seen}), and its settings.
+ */
+export interface ForkCopy {
+  c: Record<string, number>
+  settings: Partial<Options>
+}
+
+/**
+ * The copies a browser's settings were made from, which it keeps the
+ * settings of, latest first: each copy it took, what each merge came to, and
+ * each upload of its own. Two uploads each holding something the other
+ * doesn't are merged against the settings that hold just what both do: one
+ * of these copies, or several of them merged (see `settingsHolding` in
+ * `syncDecide.ts`). `v` is the sync version all were kept at. `at` is the
+ * writer token of the upload the browser agreed with as they were kept: a
+ * build that keeps none moves the agreement on and leaves them behind, and
+ * they are then no longer what its settings were made from.
+ */
+export interface ForkPoint {
+  v: number
+  at: string
+  copies: ForkCopy[]
+}
+
+/** The uploads a browser's settings hold ({@link Seen}), and `at`, as a {@link ForkPoint} keeps it. */
+export interface SeenRecord extends Seen {
+  at: string
+}
+
+/**
  * Device-local sync/backup state and settings. Deliberately kept **out** of the
  * `options` store so it can never leak into the synced payload (and so toggling
  * sync on one device never propagates to others). Lives in `storage.local` under
  * the `sync.` prefix.
  *
- * The noisy engine-internal keys (`meta`, `base`, `dirty`, `dirtySince`, `deviceId`) are
+ * The noisy engine-internal keys (`meta`, `base`, `fork`, `seen`, `dirty`, `dirtySince`, `deviceId`) are
  * in `ignoredEvents` so the options UI's listener only wakes for user-facing
  * fields (the enabled toggles, last-error, last-sync time, a pause).
  */
@@ -103,11 +134,33 @@ export interface SyncMeta {
    * another sync version.
    */
   base: AgreedSettings | null
-  /** A local option change is pending push. */
+  /**
+   * The copies this browser keeps to merge against ({@link ForkPoint}). Its
+   * uploads say what each held (`Manifest.f`), so another browser can tell
+   * whether this one can merge its settings. `null` where this browser has
+   * agreed with nothing since it last forgot its agreement; where it keeps
+   * none it can use, the settings it agreed on stand in. Used only at the
+   * sync version they were kept at, as {@link base} is, and beside the
+   * agreement they were kept with.
+   */
+  fork: ForkPoint | null
+  /**
+   * The uploads this browser's settings hold, which its uploads carry
+   * (`Manifest.c`). `null` where it agrees with nothing. Used only beside the
+   * agreement it was kept with. Otherwise the upload agreed with says what
+   * they hold while the synced copy is still that upload, and the count
+   * starts from it once another has replaced it.
+   */
+  seen: SeenRecord | null
+  /** An upload is due: a local option change, a merge, or settings to send again for another browser to merge. */
   dirty: boolean
   /** Epoch ms the current dirty streak started (for the max-wait push ceiling). */
   dirtySince: number
-  /** Stable random id for this browser instance (writer-token component). */
+  /**
+   * Random id for this browser instance (writer-token component), new each
+   * time sync turns on or the synced copy is cleared: the uploads it then
+   * makes are built on none of its earlier ones.
+   */
   deviceId: string
 
   /** YYYY-MM-DD of the most recent daily backup — cheap daily-dedup without scanning storage. */
@@ -143,7 +196,7 @@ export const syncMeta = createStorage<SyncMeta>({
   area: 'local',
   name: 'SyncMeta',
   prefix: 'sync.',
-  ignoredEvents: ['meta', 'base', 'dirty', 'dirtySince', 'deviceId', 'lastBackupDate', 'backups', 'reloadAttemptedFor'],
+  ignoredEvents: ['meta', 'base', 'fork', 'seen', 'dirty', 'dirtySince', 'deviceId', 'lastBackupDate', 'backups', 'reloadAttemptedFor'],
   defaults: SYNC_META_DEFAULTS,
 })
 

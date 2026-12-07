@@ -59,47 +59,64 @@ export function persistentMock(seed) {
     }
     keep()
     const local = window.browser.storage.local
-    const set = local.set
+    const { set, remove, clear } = local
     local.set = (items) => {
       Object.assign(store, JSON.parse(JSON.stringify(items)))
       keep()
       return set(items)
+    }
+    local.remove = (keys) => {
+      for (const key of [].concat(keys))
+        delete store[key]
+      keep()
+      return remove(keys)
+    }
+    local.clear = () => {
+      for (const key of Object.keys(store))
+        delete store[key]
+      keep()
+      return clear()
     }
   })()`
 }
 
 /**
  * A script for `evaluateOnNewDocument`, after the storage mock: once the page
- * is linked to others ({@link linkWrites}), every write it makes is handed to
- * `window.__relay`, and `window.__relayed` writes one made elsewhere — as
- * another tab's write reaches this one, change event and all, without being
- * handed on again.
+ * is linked to others ({@link linkWrites}), every write and removal it makes is
+ * handed to `window.__relay`, and `window.__relayed` makes one made elsewhere
+ * (`items` to set, or the keys `removed`) — as another tab's reaches this one,
+ * change event and all, without being handed on again.
  */
 export function relayWrites() {
   const local = window.browser.storage.local
-  const own = local.set
-  window.__relayed = items => own(items)
+  const { set, remove } = local
+  window.__relayed = (items, removed) => (removed ? remove(removed) : set(items))
   local.set = (items) => {
     if (typeof window.__relay === 'function')
-      window.__relay(JSON.parse(JSON.stringify(items)))
-    return own(items)
+      window.__relay(JSON.parse(JSON.stringify(items)), null)
+    return set(items)
+  }
+  local.remove = (keys) => {
+    if (typeof window.__relay === 'function')
+      window.__relay(null, [].concat(keys))
+    return remove(keys)
   }
 }
 
 /**
  * Keep the storage of pages that run {@link relayWrites} in step from now on,
- * the way a browser's is: each write one makes reaches every other, in the
- * order it was made, and on every page they load after. Writes made before
- * aren't handed on. Call it once for a set of pages; any pages will do, so an
+ * the way a browser's is: each write or removal one makes reaches every other,
+ * in the order it was made, and on every page they load after. Those made
+ * before aren't handed on. Call it once for a set of pages; any pages will do, so an
  * archive tab and the options page share one store as two archive tabs do.
  */
 export async function linkWrites(pages) {
   for (const from of pages) {
     let queue = Promise.resolve()
-    await from.exposeFunction('__relay', (items) => {
+    await from.exposeFunction('__relay', (items, removed) => {
       for (const to of pages) {
         if (to !== from)
-          queue = queue.then(() => to.evaluate(i => window.__relayed?.(i), items)).catch(() => {})
+          queue = queue.then(() => to.evaluate((i, r) => window.__relayed?.(i, r), items, removed)).catch(() => {})
       }
     })
   }
@@ -111,10 +128,8 @@ export function storedOption(tab, name = 'trackedLists') {
 }
 
 /**
- * Anything the tab's store holds, by its whole key (`cache.searchLists`), as it
- * is kept across loads. Only what is set is kept ({@link persistentMock}), so a
- * key the page has removed still reads as it was: ask the page's own
- * `browser.storage` for those.
+ * Anything the tab's store holds, by its whole key (`option.trackedLists`), as
+ * it is kept across loads ({@link persistentMock}).
  */
 export function stored(tab, key) {
   return tab.evaluate((store, name) => JSON.parse(localStorage.getItem(store) || 'null')?.store?.[name] ?? null, STORE_KEY, key)
@@ -122,8 +137,7 @@ export function stored(tab, key) {
 
 /**
  * Everything the tab's store holds, as it is kept across loads: to seed another
- * page, such as the options page, with what the tab wrote. Read as
- * {@link stored} reads one key, so a key the page has removed is still there.
+ * page, such as the options page, with what the tab wrote.
  */
 export function keptStore(tab) {
   return tab.evaluate(store => JSON.parse(localStorage.getItem(store) || 'null')?.store ?? {}, STORE_KEY)

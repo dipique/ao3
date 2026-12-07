@@ -256,10 +256,24 @@ export const serveDist = () => serveDir(DIST)
 
 /**
  * Injected into the page before any extension script runs. Provides an in-memory
- * `browser`/`chrome` mock matching the subset of the API used by src/common/storage.ts,
- * and records every storage.local.set into window.__writes.
+ * `browser`/`chrome` mock of the extension API the page uses, and records every
+ * `storage` set into window.__writes, and every removal into
+ * window.__removals: the keys it took out, and how many sets came before it.
+ * A test that empties `__writes` starts the removals over with it.
+ *
+ * Its storage answers as a browser's does: a value read or written is a copy,
+ * `set` reports each key's previous value where it had one, `remove` and
+ * `clear` report what they took out, and `getKeys` lists the stored keys,
+ * sorted.
  *
  * `seed` is a JSON-serialisable object of initial prefixed storage entries.
+ *
+ * `window.__lists` reads and changes the stored lists by key, for a script in
+ * the page that would otherwise name where they are kept: `read(key)`, `all()`,
+ * `write(key, list)`, `remove(key)`, `misses()` for what each list failed
+ * to find, and `writes(key, since)` for {@link listWrites}. A change is a write like any other: heard by the page, and by
+ * whatever the page's `storage.local` is wrapped in. From here, use
+ * {@link storedList} and its neighbours.
  *
  * Also leaves `window.__message(msg)` behind, which delivers `msg` to whatever
  * the page registered with `runtime.onMessage` — standing in for the background
@@ -268,19 +282,44 @@ export const serveDist = () => serveDir(DIST)
  */
 export function installMock(seed) {
   window.__writes = []
-  const store = { ...seed }
+  window.__removals = []
+  let noted = 0
+  const inStep = () => {
+    if (window.__writes.length < noted)
+      window.__removals.length = 0
+    noted = window.__writes.length
+  }
+  const copy = value => (value === undefined ? value : JSON.parse(JSON.stringify(value)))
+  const store = { ...copy(seed) }
   const listeners = new Set()
   // A write this page never hears about, as a tab the browser froze in the
   // background misses another page's.
-  window.__storeQuietly = items => Object.assign(store, items)
+  window.__storeQuietly = items => Object.assign(store, copy(items))
   const toArr = k => (k == null ? null : (Array.isArray(k) ? k : (typeof k === 'object' ? Object.keys(k) : [k])))
+  const report = (changes, name) => {
+    if (Object.keys(changes).length)
+      listeners.forEach(l => l(changes, name))
+  }
+  const take = (keys, name) => {
+    const changes = {}
+    for (const k of keys) {
+      if (k in store) {
+        changes[k] = { oldValue: store[k] }
+        delete store[k]
+      }
+    }
+    report(changes, name)
+    inStep()
+    if (Object.keys(changes).length)
+      window.__removals.push({ keys: Object.keys(changes), after: noted })
+  }
   const area = name => ({
     get: keys => Promise.resolve((() => {
       const out = {}
       const ks = toArr(keys) ?? Object.keys(store)
       for (const k of ks) {
         if (k in store)
-          out[k] = store[k]
+          out[k] = copy(store[k])
       }
       if (keys && !Array.isArray(keys) && typeof keys === 'object') {
         for (const k of Object.keys(keys)) {
@@ -291,26 +330,52 @@ export function installMock(seed) {
       return out
     })()),
     set: (items) => {
-      Object.assign(store, items)
-      window.__writes.push(JSON.parse(JSON.stringify(items)))
+      inStep()
+      window.__writes.push(copy(items))
+      noted++
       const changes = {}
-      for (const [k, v] of Object.entries(items)) changes[k] = { newValue: v }
-      listeners.forEach(l => l(changes, name))
+      for (const [k, v] of Object.entries(copy(items))) {
+        changes[k] = k in store ? { oldValue: store[k], newValue: copy(v) } : { newValue: copy(v) }
+        store[k] = v
+      }
+      report(changes, name)
       return Promise.resolve()
     },
     remove: (keys) => {
-      for (const k of toArr(keys) || [])
-        delete store[k]
+      take(toArr(keys) || [], name)
       return Promise.resolve()
     },
     clear: () => {
-      for (const k of Object.keys(store))
-        delete store[k]
+      take(Object.keys(store), name)
       return Promise.resolve()
     },
+    getKeys: () => Promise.resolve(Object.keys(store).sort()),
   })
   const onChanged = { addListener: l => listeners.add(l), removeListener: l => listeners.delete(l), hasListener: l => listeners.has(l) }
   const storage = { local: area('local'), sync: area('sync'), session: area('session'), managed: area('managed'), onChanged }
+  const LIST = 'list.'
+  const MISSES = 'listMisses.'
+  const held = prefix => Object.keys(store).filter(k => k.startsWith(prefix))
+  const under = prefix => Object.fromEntries(held(prefix).map(k => [k.slice(prefix.length), copy(store[k])]))
+  window.__lists = {
+    all: () => under(LIST),
+    read: key => copy(store[LIST + key]) ?? null,
+    write: (key, list) => storage.local.set({ [LIST + key]: list }),
+    remove: key => storage.local.remove(LIST + key),
+    clear: () => storage.local.remove(held(LIST)),
+    misses: () => under(MISSES),
+    writes: (key, since) => {
+      inStep()
+      const removedAfter = sets => window.__removals.filter(removal => removal.after === sets && removal.keys.includes(LIST + key)).map(() => null)
+      const out = removedAfter(since)
+      window.__writes.slice(since).forEach((write, at) => {
+        if (LIST + key in write)
+          out.push(copy(write[LIST + key]))
+        out.push(...removedAfter(since + at + 1))
+      })
+      return out
+    },
+  }
   const noop = () => {}
   const deep = () => new Proxy(noop, { get: (_t, p) => (p === 'then' ? undefined : deep()), apply: () => undefined })
   // `api.ts` guards every (de)registration with hasListener, so the event shape
@@ -420,10 +485,98 @@ export function outlast(page, ms) {
   return page.evaluate(delay => new Promise(resolve => setTimeout(resolve, delay)), ms)
 }
 
+// ---------------------------------------------------------------------------
+// The stored lists. Where the extension keeps them is known here, and to
+// `window.__lists` in the page ({@link installMock}), and to no test.
+// ---------------------------------------------------------------------------
+
+const LIST_PREFIX = 'list.'
+const MISSES_PREFIX = 'listMisses.'
+
+const keyed = (prefix, entries) => Object.fromEntries(Object.entries(entries).map(([key, value]) => [prefix + key, value]))
+const unkeyed = (prefix, items) => Object.fromEntries(Object.entries(items ?? {})
+  .filter(([stored]) => stored.startsWith(prefix))
+  .map(([stored, value]) => [stored.slice(prefix.length), value]))
+
 /**
- * Storage items for stored search-view lists, in the layout the extension keeps
- * them in: each list's work ids under `cache.searchLists`, and each work's blurb
- * once, under `blurb.<short id>`.
+ * Storage items for stored lists, by key, each as the extension stores it
+ * (`{ v, scrapedAt, ids, … }`).
+ */
+export function seedLists(lists) {
+  return keyed(LIST_PREFIX, lists)
+}
+
+/** Storage items for what lists failed to find: packed work ids, by list key. */
+export function seedMisses(misses) {
+  return keyed(MISSES_PREFIX, misses)
+}
+
+/**
+ * The stored lists among storage items (a seed, a whole store, one write), by
+ * key. The lists are the items' own, so a seed's can be edited in place.
+ */
+export function listsIn(items) {
+  return unkeyed(LIST_PREFIX, items)
+}
+
+/** What lists failed to find among storage items, by list key. */
+export function missesIn(items) {
+  return unkeyed(MISSES_PREFIX, items)
+}
+
+/** The storage key a write of the list under `key` sets. */
+export function listStorageKey(key) {
+  return LIST_PREFIX + key
+}
+
+/** Whether storage key `storageKey` holds a stored list, or what one failed to find. */
+export function holdsLists(storageKey) {
+  return storageKey.startsWith(LIST_PREFIX) || storageKey.startsWith(MISSES_PREFIX)
+}
+
+/** The list stored under `key` in `page`, or null. */
+export function storedList(page, key) {
+  return page.evaluate(k => window.__lists.read(k), key)
+}
+
+/** Every list stored in `page`, by key. */
+export function allStoredLists(page) {
+  return page.evaluate(() => window.__lists.all())
+}
+
+/** What each list stored in `page` failed to find: packed work ids, by list key. */
+export function storedMisses(page) {
+  return page.evaluate(() => window.__lists.misses())
+}
+
+/** Remove every list stored in `page`, as a write of the page's own. */
+export function clearStoredLists(page) {
+  return page.evaluate(() => window.__lists.clear())
+}
+
+/** Store `list` under `key` in `page`, as a write of the page's own. */
+export function storeList(page, key, list) {
+  return page.evaluate((k, l) => window.__lists.write(k, l), key, list)
+}
+
+/** Remove the list stored under `key` in `page`, as a removal of the page's own. */
+export function removeStoredList(page, key) {
+  return page.evaluate(k => window.__lists.remove(k), key)
+}
+
+/**
+ * Each write `page` has made of the list under `key`, oldest first: the list
+ * it wrote, or null where it removed the list. `since` leaves out that many
+ * of the page's first writes, and the removals made before the last of them.
+ */
+export function listWrites(page, key, since = 0) {
+  return page.evaluate((k, from) => window.__lists.writes(k, from), key, since)
+}
+
+/**
+ * Storage items for stored search-view lists, as the extension keeps them: each
+ * list's work ids ({@link seedLists}), and each work's blurb once, under
+ * `blurb.<short id>`.
  *
  * Takes lists in the shape a list used to be stored in — `{ [key]: { scrapedAt,
  * blurbsHtml, descriptor? } }` — because a fixture says best what a list holds
@@ -431,7 +584,8 @@ export function outlast(page, ms) {
  * the page parses each when it first reads it (and stores what it parsed).
  */
 export function storedLists(lists) {
-  const items = { 'cache.searchLists': {} }
+  const items = {}
+  const stored = {}
   const index = new Set()
   for (const [key, { scrapedAt, blurbsHtml, descriptor }] of Object.entries(lists)) {
     const ids = []
@@ -444,8 +598,9 @@ export function storedLists(lists) {
       index.add(Number(id))
       items[`blurb.${sid}`] = { html }
     }
-    items['cache.searchLists'][key] = { v: 3, scrapedAt, ids: ids.join(','), ...(descriptor ? { descriptor } : {}) }
+    stored[key] = { v: 3, scrapedAt, ids: ids.join(','), ...(descriptor ? { descriptor } : {}) }
   }
+  Object.assign(items, seedLists(stored))
   // The index in its packed form: sorted, base-36 deltas.
   let prev = 0
   items.blurbIndex = [...index].sort((a, b) => a - b).map((n) => {

@@ -2,6 +2,7 @@ import { api, appendRuleTiming, cache, logBanner, options, SYNC_SCHEMA_VERSION, 
 
 import { listBackups, restoreBackup } from './backups.ts'
 import { checkBuild } from './buildCheck.ts'
+import { moveLegacyMapsAtStart } from './legacyMaps.ts'
 import { watchSavedLists } from './savedLists.ts'
 import {
   clearSyncedData,
@@ -40,6 +41,11 @@ void current.then(async (isCurrent) => {
   if (isCurrent)
     await resumeSync()
 })
+// Every worker start too, and waiting on nothing but the build check: a list
+// an older build stored is read from where that build kept it until this has
+// moved it, and the migrations, which also move it, run on install, update and
+// import alone.
+void moveLegacyMapsAtStart(current)
 // The saved-list records follow the synced entries and the stored lists, and
 // like the migrations, only on the code that's on disk.
 watchSavedLists(current)

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 
-import { ensureBuilt, findChrome, installMock, storedListIds, until } from './helpers.mjs'
+import { allStoredLists, ensureBuilt, findChrome, installMock, storedList, storedListIds, until } from './helpers.mjs'
 import {
   ARCHIVE,
   blurb,
@@ -15,7 +15,6 @@ import {
   rerun,
   searchPage,
   seriesPage,
-  stored,
   tagPage,
   toastLinks,
   toastNames,
@@ -139,9 +138,9 @@ describe('a list opened by its URL', { skip }, () => {
         assert.deepEqual(await shownIds(tab), IDS.filter(id => !DRACO.has(id)), 'the list\'s filter is seeded')
         assert.equal(await tab.$(button), null, 'the page button is still off')
 
-        await until('the copy to be kept', async () => storedListIds((await stored(tab, 'cache.searchLists'))?.[key]).length === IDS.length)
-        assert.deepEqual(Object.keys(await stored(tab, 'cache.searchLists')), [key])
-        assert.deepEqual(storedListIds((await stored(tab, 'cache.searchLists'))[key]), IDS, 'the whole listing, as the view is a filter over it')
+        await until('the copy to be kept', async () => storedListIds(await storedList(tab, key)).length === IDS.length)
+        assert.deepEqual(Object.keys(await allStoredLists(tab)), [key])
+        assert.deepEqual(storedListIds(await storedList(tab, key)), IDS, 'the whole listing, as the view is a filter over it')
       })
 
       test('the link is taken off the address, and doesn\'t mark the tab as refining the list', async () => {
@@ -174,8 +173,8 @@ describe('a list opened by its URL', { skip }, () => {
         const tab = await openTab(browser, { seed: SEED, route, requests })
         try {
           await visit(tab, `${ARCHIVE}${list.url}${list.url.includes('?') ? '&' : '?'}${FROM}#ao3e-open=${list.id}`)
-          await until('the copy to be kept', async () => storedListIds((await stored(tab, 'cache.searchLists'))?.[key]).length === IDS.length)
-          const lists = await stored(tab, 'cache.searchLists')
+          await until('the copy to be kept', async () => storedListIds(await storedList(tab, key)).length === IDS.length)
+          const lists = await allStoredLists(tab)
           assert.deepEqual(Object.keys(lists), [key])
           assert.equal(lists[key].descriptor.dateFilter, FROM)
           assert.equal(new URL(lists[key].descriptor.listUrl).searchParams.has('work_search[date_from]'), false, 'its address is the whole list\'s')
@@ -412,7 +411,7 @@ describe('a list without a record, opened by its URL', { skip }, () => {
       await visit(tab, `${TO_READ}#ao3e-open=marked-for-later`)
       await until('the view to be up', async () => (await shownIds(tab)).length > 0)
       assert.deepEqual(await shownIds(tab), ['1', '2', '3'])
-      await until('the copy to be kept', async () => storedListIds((await stored(tab, 'cache.searchLists'))?.['marked-for-later:me']).length === 3)
+      await until('the copy to be kept', async () => storedListIds(await storedList(tab, 'marked-for-later:me')).length === 3)
       assert.equal(await address(tab), TO_READ)
     }
     finally {
@@ -437,7 +436,7 @@ describe('a list without a record, opened by its URL', { skip }, () => {
       await until('the view to be up', async () => (await shownIds(tab)).length > 0)
       assert.deepEqual(await shownIds(tab), ['1', '3'])
       assert.equal(await tab.$('.AO3E--search-read-works--button'), null, 'the page button is still off')
-      await until('the copy to be kept', async () => storedListIds((await stored(tab, 'cache.searchLists'))?.['read-works:me']).length === 2)
+      await until('the copy to be kept', async () => storedListIds(await storedList(tab, 'read-works:me')).length === 2)
       assert.equal(await address(tab), HISTORY)
     }
     finally {
@@ -474,8 +473,7 @@ describe('a list without a record, opened by its URL', { skip }, () => {
         await reviewUp(tab)
         assert.ok(await tab.$(`${HOST}.AO3E--tracked-review`), 'the review is up')
         assert.equal(await tab.$('.AO3E--tracked-review--button'), null, 'with no entry point')
-        await until('the window to be kept', async () => (await tab.evaluate(async () =>
-          (await browser.storage.local.get('cache.searchLists'))['cache.searchLists']?.['tracked-review'])) !== undefined)
+        await until('the window to be kept', async () => (await storedList(tab, 'tracked-review')) !== null)
         assert.equal(await address(tab), HISTORY)
       }
       finally {

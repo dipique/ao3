@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 
 import { mentions } from '../facts.mjs'
-import { ensureBuilt, findChrome, serveDist } from './helpers.mjs'
+import { allStoredLists, clearStoredLists, ensureBuilt, findChrome, serveDist, storeList } from './helpers.mjs'
 import { openOptions, until } from './optionsPage.mjs'
 import {
   ARCHIVE,
@@ -232,9 +232,10 @@ describe('tracked lists: a custom search view’s own filters', { skip }, () => 
     const { type, entity, ...bare } = list
     assert.equal(type, 'freeform')
     assert.equal(entity, TAG)
+    await clearStoredLists(tab)
     await tab.evaluate(async (entry) => {
       const option = (await browser.storage.local.get('option.trackedLists'))['option.trackedLists']
-      await browser.storage.local.set({ 'option.trackedLists': { ...option, lists: [entry] }, 'cache.searchLists': {} })
+      await browser.storage.local.set({ 'option.trackedLists': { ...option, lists: [entry] } })
     }, bare)
 
     fetched.length = 0
@@ -247,8 +248,7 @@ describe('tracked lists: a custom search view’s own filters', { skip }, () => 
       await settled(tab, 1)
       // Page 1 is the page on screen, so the view may be up on it; the walk of
       // the rest is still held, and has stored nothing yet.
-      const copies = await tab.evaluate(async () => (await browser.storage.local.get('cache.searchLists'))['cache.searchLists'])
-      assert.deepEqual(copies, {}, 'the re-run it caused landed while the view was still loading')
+      assert.deepEqual(await allStoredLists(tab), {}, 'the re-run it caused landed while the view was still loading')
       holdScrape.resolve()
       await until('the view to be back with the list’s filter', async () => await excluded('Draco Malfoy')
         && (await refiningMark(tab))?.restore === false)
@@ -330,14 +330,10 @@ describe('tracked lists: a custom search view’s own filters', { skip }, () => 
   test('the review leaves out the works the filter rejects, and asks the archive to', async () => {
     // The tag's page, read whole above, counted its copy as read today: put
     // that back, so the review has today's works to ask the archive for.
-    await tab.evaluate(async () => {
-      const lists = (await browser.storage.local.get('cache.searchLists'))['cache.searchLists']
-      for (const copy of Object.values(lists)) {
-        if (copy.dated)
-          copy.dated.readAt = 0
-      }
-      await browser.storage.local.set({ 'cache.searchLists': lists })
-    })
+    for (const [key, copy] of Object.entries(await allStoredLists(tab))) {
+      if (copy.dated)
+        await storeList(tab, key, { ...copy, dated: { ...copy.dated, readAt: 0 } })
+    }
     fetched.length = 0
     await visit(tab, REVIEW_URL)
     const expected = idsWithout('Draco Malfoy', 'Ron Weasley').sort()

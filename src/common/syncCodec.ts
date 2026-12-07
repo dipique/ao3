@@ -124,7 +124,37 @@ export interface Manifest {
    * where that copy carries none.
    */
   o?: Upload
+  /**
+   * What the writer keeps to merge against: of each copy whose settings it
+   * keeps beside this upload's own, the uploads that copy held, as
+   * {@link Manifest.c} counts them. A browser reads from it whether the
+   * writer can merge this browser's settings with its own (see `kinOf` in
+   * `syncDecide.ts`). None on a *Keep*, on settings sent over a copy, or from
+   * a writer that keeps no other copy. Optional, as {@link Manifest.k} is.
+   */
+  f?: Record<string, number>[]
+  /**
+   * The uploads this copy holds: for each device whose changes it holds, the
+   * generation of the latest upload of that device's changes that this one
+   * was made with. A copy holds an upload whose device it counts at that
+   * upload's generation or later, since each device's uploads are built one
+   * on the last. An upload that carries no change of its writer's own, a
+   * merge of two others or settings sent again, counts what it was made from
+   * and no more. Optional, as {@link Manifest.k} is: a build that doesn't
+   * count writes none, and a copy without one can't be placed.
+   */
+  c?: Record<string, number>
+  /**
+   * The upload {@link Manifest.c} counts from: every upload it counts was
+   * made from that one, which every copy counting from it holds. None where
+   * the count starts with the synced copy itself. Two copies are compared
+   * only where they count from the same upload.
+   */
+  e?: Upload
 }
+
+/** What places a copy among the uploads made beside it. */
+export type Placing = Pick<Manifest, 'f' | 'c' | 'e'>
 
 /**
  * One upload of the synced copy, told apart by its manifest's generation and
@@ -140,6 +170,15 @@ export function lineOf(of: Line): Line {
   return {
     ...(of.p ? { p: { g: of.p.g, w: of.p.w } } : {}),
     ...(of.o ? { o: { g: of.o.g, w: of.o.w } } : {}),
+  }
+}
+
+/** `of`'s placing alone, with a key only for what it carries. */
+export function placingOf(of: Placing): Placing {
+  return {
+    ...(of.f ? { f: of.f.map(count => ({ ...count })) } : {}),
+    ...(of.c ? { c: { ...of.c } } : {}),
+    ...(of.e ? { e: { g: of.e.g, w: of.e.w } } : {}),
   }
 }
 
@@ -300,8 +339,9 @@ function base64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
 // ---------------------------------------------------------------------------
 
 /**
- * `id` is the copy's {@link Manifest.i}, and `line` the line the upload
- * carries ({@link Line}); the manifest carries none of them it isn't given.
+ * `id` is the copy's {@link Manifest.i}, `line` the line the upload carries
+ * ({@link Line}), and `placing` what it holds and what its writer keeps
+ * ({@link Placing}); the manifest carries none of them it isn't given.
  */
 export async function encode(
   options: Options,
@@ -311,6 +351,7 @@ export async function encode(
   version = SYNC_SCHEMA_VERSION,
   id?: string,
   line: Line = {},
+  placing: Placing = {},
 ): Promise<{ chunks: Record<string, string>, manifest: Manifest }> {
   const pruned = pruneToSynced(options, defaults)
   const canonical = canonicalStringify(pruned)
@@ -322,7 +363,7 @@ export async function encode(
   for (let i = 0; i < n; i++)
     chunks[`${CHUNK_PREFIX}${i}`] = b64.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE)
 
-  return { chunks, manifest: { v: version, n, g: generation, h, w: token, k: syncedKeys(defaults), ...(id ? { i: id } : {}), ...lineOf(line) } }
+  return { chunks, manifest: { v: version, n, g: generation, h, w: token, k: syncedKeys(defaults), ...(id ? { i: id } : {}), ...lineOf(line), ...placingOf(placing) } }
 }
 
 /**

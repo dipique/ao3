@@ -97,7 +97,7 @@ export async function bundleForPage(entry, globalName) {
 /** Runs in the page. Enough `browser` for `#common` to finish importing. */
 function installBrowserStub() {
   const event = { addListener() {}, removeListener() {}, hasListener: () => false }
-  const area = { get: async () => ({}), set: async () => {}, remove: async () => {} }
+  const area = { get: async () => ({}), set: async () => {}, remove: async () => {}, getKeys: async () => [] }
   globalThis.browser = globalThis.chrome = {
     runtime: {
       id: 'test',

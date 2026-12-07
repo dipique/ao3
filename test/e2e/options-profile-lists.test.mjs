@@ -8,7 +8,7 @@ import { REFRESH_REFUSED } from '../../src/content_script/siteExport/refreshRefu
 import { bucketBar, formatBytes } from '../../src/options_ui/model/buckets.ts'
 import { KEEP_BY_VIEW, PROFILE_LISTS, REFRESH_OFF } from '../../src/options_ui/model/profileLists.ts'
 import { COPY_RESET } from '../../src/options_ui/model/savedListRows.ts'
-import { storedListIds, storedLists } from './helpers.mjs'
+import { allStoredLists, removeStoredList, storedList, storedListIds, storedLists, storeList } from './helpers.mjs'
 import { ARCHIVE, captureDownloads, mentions, skip, startOptions, stubArchive, until } from './optionsPage.mjs'
 
 const MARKED = 'marked-for-later:tester'
@@ -318,10 +318,10 @@ describe('options UI — User profile lists', { skip }, () => {
     await until('the first press to arm it', () => item.evaluate(el => el.hasAttribute('data-armed')))
     const armed = await options.menuItem('remove')
     assert.ok(await armed.evaluate(el => el.hasAttribute('data-armed')), 'and the menu stays open')
-    assert.ok(READ in await options.stored('cache.searchLists'), 'arming removes nothing')
+    assert.ok(await storedList(options.page, READ), 'arming removes nothing')
 
     await options.press(armed)
-    await until('the copy to go', async () => !(READ in await options.stored('cache.searchLists')))
+    await until('the copy to go', async () => !await storedList(options.page, READ))
     await until('the menu to close', async () => (await options.controls(page, 'menuitem')).length === 0)
 
     const read = await tile('read-works')
@@ -329,7 +329,7 @@ describe('options UI — User profile lists', { skip }, () => {
     assert.equal(await read.$('[role="img"]'), null)
     assert.deepEqual(await options.actions(await tile('read-works'), 'refresh'), [])
     assert.equal(await (await viewLink('read-works')).evaluate(a => a.getAttribute('href')), `${READ_PAGE}#ao3e-open=read-works`, 'its open URL on the reader\'s own page, from their account')
-    assert.ok(THEIR_READ in await options.stored('cache.searchLists'), 'another account\'s copy is no tile, and stays')
+    assert.ok(await storedList(options.page, THEIR_READ), 'another account\'s copy is no tile, and stays')
   })
 
   test('Download Offline Copy runs to the end: finished, with its warning and its failure, and the actions back', async () => {
@@ -589,7 +589,7 @@ describe('options UI — User profile lists, a Read works copy kept with Work ma
     const jobs = await options.page.evaluate(() => window.__writes.filter(w => 'siteExportJob' in w).map(w => w.siteExportJob))
     assert.deepEqual(jobs.filter(Boolean).map(job => job.cacheKey).filter((key, i, all) => all.indexOf(key) === i), [READ], 'only the one job ran')
     assert.ok(jobs.filter(Boolean).every(job => !job.steps.includes('refreshing')), 'no job refreshed anything')
-    const lists = await options.stored('cache.searchLists')
+    const lists = await allStoredLists(options.page)
     assert.deepEqual(storedListIds(lists[READ]), ['21', '22'])
     assert.deepEqual(storedListIds(lists[THEIR_READ]), ['41'])
     assert.ok((await options.stored('workTextIndex'))['22']?.size > 0, 'the uncached work was cached')
@@ -684,7 +684,7 @@ describe('options UI — User profile lists, a stopped Read works refresh contin
     await options.press(await options.action(await tile(), 'resume'))
     await until('the job to stop again', async () => await jobWrites() > before && ['stopped', 'finished'].includes(await jobState(await tile())))
 
-    assert.deepEqual(storedListIds((await options.stored('cache.searchLists'))[READ]), ['21', '22'])
+    assert.deepEqual(storedListIds(await storedList(options.page, READ)), ['21', '22'])
     await archive.heard()
     assert.deepEqual(archive.asked, [], 'nothing was asked of AO3')
 
@@ -768,6 +768,36 @@ describe('options UI — User profile lists, laid out', { skip }, () => {
       const marks = await (await options.tile('marked-for-later')).$$eval('mark', els => els.map(el => el.textContent.toLowerCase()))
       assert.ok(marks.length > 0 && marks.every(text => text === word), JSON.stringify(marks))
       assert.deepEqual(options.problems(), [])
+    }
+    finally {
+      await options.close()
+    }
+  })
+})
+
+describe('options UI — User profile lists, a copy changed from another page', { skip }, () => {
+  let session
+
+  before(async () => {
+    session = await startOptions()
+  }, { timeout: 180000 })
+
+  after(() => session?.close())
+
+  test('a tile stops counting a copy removed elsewhere, and counts one stored elsewhere, with no reload', async () => {
+    const options = await session.open({ seed: SEED, hash: '#user-profile-lists', viewport: { width: 1440, height: 900 } })
+    try {
+      const count = () => options.tileFigure('marked-for-later', 'count')
+      await until('the tile to read its copy', async () => await count() === '3')
+      const copy = await storedList(options.page, MARKED)
+
+      await removeStoredList(options.page, MARKED)
+      assert.equal(await storedList(options.page, MARKED), null)
+      await until('the tile to show no count, with no copy to count', async () => await count() === null)
+
+      await storeList(options.page, MARKED, copy)
+      assert.deepEqual(await storedList(options.page, MARKED), copy)
+      await until('the tile to count the copy stored', async () => await count() === '3')
     }
     finally {
       await options.close()

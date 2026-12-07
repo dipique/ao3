@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 
-import { ensureBuilt, findChrome, storedListIds, storedLists, until } from './helpers.mjs'
+import { ensureBuilt, findChrome, listsIn, storedList, storedListIds, storedLists, until } from './helpers.mjs'
 import { archiveTab, DESCRIPTOR, HOUR, KEY, loadToRead, runToRead, shownTitles, storedClaim, updatingNote, updatingStop } from './markedForLater.mjs'
 import { launch } from './trackedPages.mjs'
 
@@ -61,12 +61,9 @@ function seedWith(scrapedAt, works) {
   const ctx = Object.fromEntries(works.filter(([, , visited]) => visited !== undefined)
     .map(([id, , visited]) => [Number(id).toString(36), visitedBlock(visited)]))
   if (Object.keys(ctx).length)
-    items['cache.searchLists'][KEY].ctx = ctx
+    listsIn(items)[KEY].ctx = ctx
   return { 'option.searchMarkedForLater': true, ...items }
 }
-
-/** The list as the tab's storage holds it now. */
-const storedList = tab => tab.evaluate(async key => (await window.browser.storage.local.get('cache.searchLists'))['cache.searchLists']?.[key] ?? null, KEY)
 
 /**
  * Marked for Later runs from the work last visited, and saving a work counts
@@ -122,9 +119,9 @@ describe('Marked for Later: refreshing only what changed', { skip }, () => {
       ['50', 'Stored work 50', lastDay - 2 * DAY],
     ]))
     try {
-      await until('the refresh to be stored', async () => ((await storedList(tab))?.caughtUpAt ?? 0) > storedAt)
+      await until('the refresh to be stored', async () => ((await storedList(tab, KEY))?.caughtUpAt ?? 0) > storedAt)
       assert.deepEqual(asked, [2], 'page 1 is the page on screen, and page 2 reaches back past the day')
-      const list = await storedList(tab)
+      const list = await storedList(tab, KEY)
       assert.deepEqual(storedListIds(list), ['1', '2', '3', '4', '50'])
       assert.ok(now - 60_000 < list.caughtUpAt, 'caught up now')
       const index = await tab.evaluate(async () => (await window.browser.storage.local.get('cache.markedForLater'))['cache.markedForLater'])
@@ -171,7 +168,7 @@ describe('Marked for Later: refreshing only what changed', { skip }, () => {
       await until('the refresh to stop', async () => await updatingNote(tab) === null)
       release()
       assert.equal((await storedClaim(tab))?.outcome, 'cancelled')
-      const list = await storedList(tab)
+      const list = await storedList(tab, KEY)
       assert.deepEqual(storedListIds(list), ['1', '2', '3', '4', '90', '91'], 'what it read is stored, none of the stored works taken off')
       assert.equal(list.scrapedAt, storedAt, 'dated as the copy it was read over')
       assert.deepEqual(await shownTitles(tab), ['Live work 1', 'Live work 2', 'Live work 3', 'Live work 4', 'Stored work 90', 'Stored work 91'], 'and the view keeps showing it')

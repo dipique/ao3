@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { Day } from '#common'
 
-import { getArchiveLink, isoDay, recordsSummary, utcToday } from '#common'
+import { copyKeysOf, getArchiveLink, isoDay, recordsSummary, utcToday } from '#common'
 import { onStoredListsChanged, readStoredLists } from '#content_script/searchView/cache.ts'
 
 import { sentence, withReason } from '../../model/phrases.ts'
@@ -122,7 +122,8 @@ const records = ref<{ through: Day | null, behind: number }>({ through: null, be
 const recordsText = computed(() => recordsLine(records.value))
 
 async function readRecordsLine(): Promise<void> {
-  const summary = recordsSummary({ reviewedThrough: reviewedThrough.value, lists: lists.value }, await readStoredLists())
+  const stored = await readStoredLists(copyKeysOf(lists.value.filter(list => list.tracked)))
+  const summary = recordsSummary({ reviewedThrough: reviewedThrough.value, lists: lists.value }, stored)
   records.value = { through: summary.through, behind: summary.behind.length }
 }
 

@@ -34,6 +34,7 @@ import { followState, sharesRefresh, updatingNote } from './listRefresh.ts'
 import { livePageOne } from './livePage.ts'
 import { mergeRefresh } from './partials.ts'
 import { loadPrefs, savePrefs } from './prefs.ts'
+import { isCopyBegunOver } from './readDate.ts'
 import { acquireRefresh, requestCancel, watchRefresh } from './refreshClaim.ts'
 import { applyScores } from './scores.ts'
 import { isArchiveBusy, landedBeforeAbort, MAX_SCANNED_PAGES, scrapeListing } from './scrape.ts'
@@ -676,11 +677,12 @@ function feedWalk(job: LoadJob, listing: Work[], limit: number): void {
  * Put what `job` finished with on its view, or keep it for the view put back
  * when a re-run has the view down. A load that has been feeding the view grows
  * it into the result; `force` as for {@link SearchView.update} otherwise.
- * `at` is when the works count as read: now, unless said otherwise.
+ * `at` is when the works count as read: the date their copy is stored under,
+ * or now where none was stored.
  */
 function land(job: LoadJob, works: Work[], how: { grow?: boolean, force?: boolean, at?: number } = {}): void {
-  const now = how.at ?? Date.now()
-  job.latest = { works, at: now }
+  const at = how.at ?? Date.now()
+  job.latest = { works, at }
   const { view } = job
   if (!view) {
     job.ended = true
@@ -691,9 +693,9 @@ function land(job: LoadJob, works: Work[], how: { grow?: boolean, force?: boolea
     view.grow(works, autoExcludes)
   else
     view.update(works, autoExcludes, { force: how.force })
-  view.setRefreshedAt(now)
+  view.setRefreshedAt(at)
   if (active?.view === view)
-    active.scrapedAt = now
+    active.scrapedAt = at
 }
 /**
  * An open view a global re-run took down, with everything needed to put it back
@@ -1596,7 +1598,7 @@ async function refresh(
     keepRead = async (listing) => {
       // Not over a copy written since this began: a read that took over, on
       // this page or another, has the list now.
-      if ((await readCopyCatchUp(source.cacheKey))?.scrapedAt !== storedAt)
+      if (!isCopyBegunOver(storedAt, await readCopyCatchUp(source.cacheKey)))
         return
       const read = over(listing)
       // Dated as the copy it was read over, and no more caught up than it was.
@@ -2217,8 +2219,9 @@ export async function openSearchView(source: SearchSource, options: Options, opt
         // Not written when AO3 refused us outright and gave us nothing: an empty
         // load would otherwise overwrite a perfectly good stored list, and "AO3
         // said no" is not news about what is on the reader's list.
-        if (!loaded.blocked || works.length)
-          await persist(source, works, { caughtUp: !loaded.blocked })
+        const at = !loaded.blocked || works.length
+          ? await persist(source, works, { caughtUp: !loaded.blocked })
+          : undefined
         if (stale())
           return
         if (!works.length && !(source.keepsEmpty?.() && !loaded.blocked)) {
@@ -2230,7 +2233,7 @@ export async function openSearchView(source: SearchSource, options: Options, opt
         }
         fresh = true
         const now = Date.now()
-        followShared(source, show(works, now), options, now)
+        followShared(source, show(works, at ?? now), options, now)
         if (loaded.blocked)
           toast('Rate limited.', { type: 'error' })
         return
@@ -2239,12 +2242,12 @@ export async function openSearchView(source: SearchSource, options: Options, opt
       let works = applyLimit(renumber(completed.works), budget.limit)
       if (!result.blocked)
         works = await withDeleted(source, works, result.works, () => storedWorks(source.cacheKey))
-      await persistWalk(source, works, result, budget, completed)
+      const at = await persistWalk(source, works, result, budget, completed)
       if (stale() || closedEmpty(source, works, result))
         return
       fresh = true
       const now = Date.now()
-      followShared(source, show(works, now), options, now)
+      followShared(source, show(works, at ?? now), options, now)
       shortfallToast(result, completed)
     }
     catch (err) {

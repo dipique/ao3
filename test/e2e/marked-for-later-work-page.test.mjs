@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 
 import { packIds } from '../../src/common/workMarks.ts'
-import { ensureBuilt, findChrome, installMock, storedListIds, storedLists, until } from './helpers.mjs'
+import { allStoredLists, ensureBuilt, findChrome, installMock, listWrites, storedList, storedListIds, storedLists, until } from './helpers.mjs'
 import { inject, launch } from './trackedPages.mjs'
 
 const chromePath = findChrome()
@@ -22,10 +22,10 @@ function listingBlurb(id, title) {
   </li>`
 }
 
-/** A stored copy of the reader's Marked for Later list, holding `ids`. */
-function storedList(ids, scrapedAt) {
+/** A stored copy of the reader's Marked for Later list, holding `ids`, under `key`. */
+function keptList(ids, scrapedAt, key = LIST_KEY) {
   return storedLists({
-    [LIST_KEY]: {
+    [key]: {
       scrapedAt,
       blurbsHtml: ids.map(id => listingBlurb(id, `Stored work ${id}`)),
       descriptor: { sourceId: 'marked-for-later', label: 'Marked for Later — me', listUrl: 'https://archiveofourown.org/users/me/readings?show=to-read' },
@@ -111,17 +111,17 @@ describe('Marked for Later kept from the work page', { skip }, () => {
   }
 
   const read = (tab, key) => tab.evaluate(async k => (await browser.storage.local.get(k))[k] ?? null, key)
-  const listIds = async tab => storedListIds((await read(tab, 'cache.searchLists'))?.[LIST_KEY])
+  const listIds = async tab => storedListIds(await storedList(tab, LIST_KEY))
   const sid = Number(WORK_ID).toString(36)
   const wrote = (tab, key) => tab.evaluate(k => window.__writes.some(w => k in w), key)
 
   test('visiting a saved work puts it first on the stored list, with its blurb, as no read', async () => {
     const scrapedAt = Date.now() - 60_000
-    const tab = await open({ saved: true, seed: storedList(['1', '2'], scrapedAt) })
+    const tab = await open({ saved: true, seed: keptList(['1', '2'], scrapedAt) })
     try {
       await until('the work is on the stored list', async () => (await listIds(tab))[0] === WORK_ID)
       assert.deepEqual(await listIds(tab), [WORK_ID, '1', '2'])
-      assert.equal((await read(tab, 'cache.searchLists'))[LIST_KEY].scrapedAt, scrapedAt)
+      assert.equal((await storedList(tab, LIST_KEY)).scrapedAt, scrapedAt)
       assert.match((await read(tab, `blurb.${sid}`)).html, /The visited work/)
       const data = await read(tab, `blurbData.${sid}`)
       assert.equal(data.src, 'workPage')
@@ -140,7 +140,7 @@ describe('Marked for Later kept from the work page', { skip }, () => {
           enabled: true,
           rules: [{ find: 'Buzzing', replace: 'Humming', caseSensitive: false, matchCasing: false, wholeWord: false }],
         },
-        ...storedList(['1'], Date.now()),
+        ...keptList(['1'], Date.now()),
       },
     })
     try {
@@ -156,7 +156,7 @@ describe('Marked for Later kept from the work page', { skip }, () => {
   })
 
   test('a saved work the list already holds moves to its front', async () => {
-    const tab = await open({ saved: true, seed: storedList(['1', WORK_ID, '2'], Date.now()) })
+    const tab = await open({ saved: true, seed: keptList(['1', WORK_ID, '2'], Date.now()) })
     try {
       await until('the work is first', async () => (await listIds(tab))[0] === WORK_ID)
       assert.deepEqual(await listIds(tab), [WORK_ID, '1', '2'])
@@ -167,7 +167,7 @@ describe('Marked for Later kept from the work page', { skip }, () => {
   })
 
   test('a work that isn\'t saved is left off', async () => {
-    const tab = await open({ saved: false, seed: storedList(['1', '2'], Date.now()) })
+    const tab = await open({ saved: false, seed: keptList(['1', '2'], Date.now()) })
     try {
       assert.deepEqual(await listIds(tab), ['1', '2'])
       assert.equal(await read(tab, `blurb.${sid}`), null)
@@ -177,10 +177,23 @@ describe('Marked for Later kept from the work page', { skip }, () => {
     }
   })
 
+  test('of two stored copies whose keys only case sets apart, the work goes on the one read last', async () => {
+    const [older, newer] = ['marked-for-later:ME', 'marked-for-later:Me']
+    const tab = await open({ saved: true, seed: { ...keptList(['1'], 1_000, older), ...keptList(['2'], 2_000, newer) } })
+    try {
+      await until('the work is on a stored list', async () => Object.values(await allStoredLists(tab)).some(list => storedListIds(list).includes(WORK_ID)))
+      assert.deepEqual(storedListIds(await storedList(tab, newer)), [WORK_ID, '2'])
+      assert.deepEqual(storedListIds(await storedList(tab, older)), ['1'])
+    }
+    finally {
+      await tab.close()
+    }
+  })
+
   test('with no stored list there is nothing to add to, and no blurb is kept', async () => {
     const tab = await open({ saved: true })
     try {
-      assert.equal(await wrote(tab, 'cache.searchLists'), false)
+      assert.deepEqual(await listWrites(tab, LIST_KEY), [])
       assert.equal(await wrote(tab, `blurb.${sid}`), false)
     }
     finally {
@@ -194,7 +207,7 @@ describe('Marked for Later kept from the work page', { skip }, () => {
       seed: {
         'option.markForLaterToolbar': true,
         'cache.markedForLater': { userId: 'me', updatedAt: Date.now(), ids: packIds(['1']) },
-        ...storedList(['1', '2'], Date.now()),
+        ...keptList(['1', '2'], Date.now()),
       },
     })
     try {

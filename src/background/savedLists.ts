@@ -1,4 +1,4 @@
-import { cache, createLogger, createSavedListsReconciler, moveKeys, options, planDateFilterSplit, planListingRefile, savedListsWrite, SITE_EXPORT_JOB_KEY, splitDateFilter } from '#common'
+import { createLogger, createSavedListsReconciler, lists, misses, moveKeys, options, planDateFilterSplit, planListingRefile, refiledJob, savedListsWrite, settleKeys, SITE_EXPORT_JOB_KEY, splitDateFilter } from '#common'
 
 const logger = createLogger('SavedLists')
 
@@ -15,7 +15,7 @@ export const reconcileSavedLists = createSavedListsReconciler({
   async read() {
     const [{ trackedLists, savedLists }, searchLists] = await Promise.all([
       options.get(['trackedLists', 'savedLists']),
-      cache.get('searchLists'),
+      lists.readAll(),
     ])
     return { trackedLists, savedLists, searchLists }
   },
@@ -28,23 +28,34 @@ export const reconcileSavedLists = createSavedListsReconciler({
  * what it failed to find, a stopped site export job on it follows it, and lists
  * that are one search now are made one. Run by `migrate()`; running it again
  * changes nothing.
+ *
+ * Each store is changed in calls of its own, so a run can stop with some
+ * changed and some not. The plan reads what such a stop left as work still to
+ * do, from the keys everything else is kept under, and the next run does it.
+ *
+ * The job is read again once the lists have moved, and only the key it names
+ * is changed: a page may have written it meanwhile.
  */
 export async function refileListings(): Promise<void> {
-  const [{ trackedLists, savedLists }, { searchLists, searchMisses }] = await Promise.all([
+  const [{ trackedLists, savedLists }, stored, missed, held] = await Promise.all([
     options.get(['trackedLists', 'savedLists']),
-    cache.get(['searchLists', 'searchMisses']),
+    lists.readAll(),
+    misses.ids(),
+    browser.storage.local.get(SITE_EXPORT_JOB_KEY),
   ])
   const state = { tracked: trackedLists, saved: savedLists }
-  const plan = planListingRefile(state, searchLists)
+  const job = held[SITE_EXPORT_JOB_KEY]
+  const plan = planListingRefile(state, stored, typeof job?.cacheKey === 'string' ? [...missed, job.cacheKey] : missed)
+  const refiled = [...plan.moves, ...plan.settled]
 
-  if (plan.moves.length) {
-    const lists = moveKeys(searchLists, plan.moves)
-    const misses = moveKeys(searchMisses, plan.moves)
-    await cache.set({ searchLists: lists, ...(misses !== searchMisses ? { searchMisses: misses } : {}) })
-    const job = (await browser.storage.local.get(SITE_EXPORT_JOB_KEY))[SITE_EXPORT_JOB_KEY]
-    const to = typeof job?.cacheKey === 'string' ? new Map(plan.moves).get(job.cacheKey) : undefined
-    if (to)
-      await browser.storage.local.set({ [SITE_EXPORT_JOB_KEY]: { ...job, cacheKey: to } })
+  if (refiled.length) {
+    const refile = <T>(all: { [key: string]: T }): { [key: string]: T } => settleKeys(moveKeys(all, plan.moves), plan.settled)
+    await lists.rewrite(refile)
+    await misses.rewrite(refile)
+    const { [SITE_EXPORT_JOB_KEY]: latest } = await browser.storage.local.get(SITE_EXPORT_JOB_KEY)
+    const followed = refiledJob(latest, refiled)
+    if (followed !== latest)
+      await browser.storage.local.set({ [SITE_EXPORT_JOB_KEY]: followed })
   }
 
   const update = savedListsWrite(state, plan.state)
@@ -59,10 +70,7 @@ export async function refileListings(): Promise<void> {
  * listing. Run by `migrate()`; running it again changes nothing.
  */
 export async function splitDateFilters(): Promise<void> {
-  const searchLists = await cache.get('searchLists')
-  const lists = planDateFilterSplit(searchLists)
-  if (lists !== searchLists)
-    await cache.set({ searchLists: lists })
+  await lists.rewrite(planDateFilterSplit)
 
   const job = (await browser.storage.local.get(SITE_EXPORT_JOB_KEY))[SITE_EXPORT_JOB_KEY]
   const descriptor = splitDateFilter(job?.descriptor)
@@ -78,7 +86,7 @@ export async function splitDateFilters(): Promise<void> {
  */
 export function watchSavedLists(ready: Promise<boolean>): void {
   browser.storage.onChanged.addListener((changes, areaName) => {
-    if (areaName !== 'local' || !('option.trackedLists' in changes || 'cache.searchLists' in changes))
+    if (areaName !== 'local' || !('option.trackedLists' in changes || lists.changes(changes).size))
       return
     void ready
       .then(isCurrent => (isCurrent ? reconcileSavedLists() : undefined))

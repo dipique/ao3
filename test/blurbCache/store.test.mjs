@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 
 import { ORPHAN_GRACE_MS, PARSE_VERSION } from '../../src/common/blurbRecord.ts'
-import { installMock } from '../e2e/helpers.mjs'
+import { holdsLists, installMock, listsIn, listStorageKey, missesIn, seedLists } from '../e2e/helpers.mjs'
 import { loadModuleInPage, skipWithoutChrome } from '../siteExport/helpers.mjs'
 
 /**
@@ -94,11 +94,12 @@ describe('searchView/blurbStore', { skip }, () => {
       await writeSnapshot('a', [window.scraped('7134741'), window.scraped('12')], descriptor)
       await writeSnapshot('b', [window.scraped('12')], descriptor)
       const all = await window.store()
-      return { keys: Object.keys(all).sort(), lists: all['cache.searchLists'], sid: toShortId('7134741') }
+      return { keys: Object.keys(all).sort(), lists: window.__lists.all(), sid: toShortId('7134741') }
     }, DESCRIPTOR)
 
     assert.equal(result.sid, '48x79')
-    assert.deepEqual(result.keys, ['blurb.48x79', 'blurb.c', 'blurbData.48x79', 'blurbData.c', 'blurbIndex', 'cache.searchLists'])
+    assert.deepEqual(result.keys.filter(key => !holdsLists(key)), ['blurb.48x79', 'blurb.c', 'blurbData.48x79', 'blurbData.c', 'blurbIndex'])
+    assert.deepEqual(Object.keys(result.lists), ['a', 'b'])
     assert.equal(result.lists.a.ids, '48x79,c')
     assert.equal(result.lists.b.ids, 'c')
     assert.equal(result.lists.a.v, 3)
@@ -143,8 +144,8 @@ describe('searchView/blurbStore', { skip }, () => {
       return {
         stored: JSON.stringify(all),
         html: all['blurb.5'].html,
-        ctx: all['cache.searchLists'].read.ctx,
-        tagCtx: all['cache.searchLists'].tag.ctx,
+        ctx: window.__lists.read('read').ctx,
+        tagCtx: window.__lists.read('tag').ctx,
         readViewed: !!read.works[0].el.querySelector('h4.viewed'),
         tagViewed: !!tag.works[0].el.querySelector('h4.viewed'),
       }
@@ -236,7 +237,7 @@ describe('searchView/blurbStore', { skip }, () => {
       return window.__writes.map(write => Object.keys(write))
     }, DESCRIPTOR)
 
-    assert.deepEqual(writes, [['cache.searchLists'], ['cache.searchLists']])
+    assert.deepEqual(writes, [[listStorageKey('a')], [listStorageKey('a')]])
   })
 
   test('taking a work off a list keeps the read it is and every other work it names; off nothing, nothing is written', async () => {
@@ -245,12 +246,10 @@ describe('searchView/blurbStore', { skip }, () => {
       const old = Date.now() - HOUR
       await window.reset()
       await writeSnapshot('a', [window.scraped('1'), window.scraped('2'), window.scraped('3')], descriptor)
-      const lists = (await window.store())['cache.searchLists']
-      lists.a.scrapedAt = old
-      await window.browser.storage.local.set({ 'cache.searchLists': lists })
+      await window.__lists.write('a', { ...window.__lists.read('a'), scrapedAt: old })
       await window.browser.storage.local.remove(['blurb.3', 'blurbData.3'])
       await takeFromSnapshot('a', ['1'])
-      const list = (await window.store())['cache.searchLists'].a
+      const list = window.__lists.read('a')
       const snapshot = await readSnapshot('a')
       window.__writes.length = 0
       await takeFromSnapshot('b', ['2'])
@@ -281,7 +280,7 @@ describe('searchView/blurbStore', { skip }, () => {
     }, DESCRIPTOR)
 
     assert.equal(result.afterOlder, 100, 'a scrape that started earlier does not win')
-    assert.deepEqual(result.unchangedWrites, [['cache.searchLists']], 'an identical blurb is not rewritten')
+    assert.deepEqual(result.unchangedWrites, [[listStorageKey('b')]], 'an identical blurb is not rewritten')
     assert.equal(result.afterNewer, 200, 'and list a sees what list b brought')
   })
 
@@ -298,13 +297,13 @@ describe('searchView/blurbStore', { skip }, () => {
   })
 
   test('a migrated, unparsed record is parsed on read and written back', async () => {
-    const result = await page.evaluate(async () => {
+    const result = await page.evaluate(async (lists) => {
       const { readSnapshot } = window.Store
       const html = window.blurb('9', { title: 'Migrated' }).trim()
       await window.reset({
         'blurb.9': { html },
         'blurbData.9': { pv: 0, seenAt: 5, src: 'listing', hash: 'x', size: html.length },
-        'cache.searchLists': { a: { v: 3, scrapedAt: 5, ids: '9' } },
+        ...lists,
       })
       const snapshot = await readSnapshot('a')
       // The write-back is fired and not awaited.
@@ -312,7 +311,7 @@ describe('searchView/blurbStore', { skip }, () => {
         await new Promise(r => setTimeout(r, 20))
       const data = (await window.browser.storage.local.get('blurbData.9'))['blurbData.9']
       return { title: snapshot.works[0].title, pv: data.pv, storedTitle: data.work?.title }
-    })
+    }, seedLists({ a: { v: 3, scrapedAt: 5, ids: '9' } }))
     assert.equal(result.title, 'Migrated')
     assert.equal(result.pv, PARSE_VERSION)
     assert.equal(result.storedTitle, 'Migrated')
@@ -347,7 +346,7 @@ describe('searchView/blurbStore', { skip }, () => {
       const ids = [...await snapshotWorkIds()].sort()
       await writeSnapshot('old', legacy.works, descriptor)
       const all = await window.store()
-      return { titles: legacy.works.map(work => work.title), ids, left: Object.keys(all['cache.searchSnapshots']), list: all['cache.searchLists'].old.ids }
+      return { titles: legacy.works.map(work => work.title), ids, left: Object.keys(all['cache.searchSnapshots']), list: window.__lists.read('old').ids }
     }, DESCRIPTOR)
     assert.deepEqual(result.titles, ['Work 3', 'Work 4'])
     assert.deepEqual(result.ids, ['3', '4', '8'])
@@ -420,9 +419,9 @@ describe('searchView/blurbStore', { skip }, () => {
       return { before, detached, gone, restored, back, nothing: await detachSnapshot('never-stored') }
     }, { descriptor: DESCRIPTOR, HOUR })
 
-    assert.deepEqual(result.detached, { key: 'a', list: result.before['cache.searchLists'].a, misses: result.before['cache.searchMisses'].a })
-    assert.deepEqual(Object.keys(result.gone['cache.searchLists']), ['b'])
-    assert.deepEqual(result.gone['cache.searchMisses'], { b: result.before['cache.searchMisses'].b })
+    assert.deepEqual(result.detached, { key: 'a', list: listsIn(result.before).a, misses: missesIn(result.before).a })
+    assert.deepEqual(Object.keys(listsIn(result.gone)), ['b'])
+    assert.deepEqual(missesIn(result.gone), { b: missesIn(result.before).b })
     assert.ok('blurb.1' in result.gone, 'its blurbs stay, though nothing else holds one of them and pruning is on')
     assert.equal(result.restored, true)
     assert.deepEqual(result.back, result.before, 'byte for byte')
@@ -457,8 +456,7 @@ describe('searchView/blurbStore', { skip }, () => {
       const detached = await detachSnapshot('a')
       await writeSnapshot('a', [window.scraped('3')], descriptor)
       const restored = await restoreSnapshot(detached)
-      const all = await window.store()
-      return { restored, ids: all['cache.searchLists'].a.ids, misses: all['cache.searchMisses'] }
+      return { restored, ids: window.__lists.read('a').ids, misses: window.__lists.misses() }
     }, DESCRIPTOR)
 
     assert.equal(result.restored, false)
@@ -475,10 +473,10 @@ describe('searchView/blurbStore', { skip }, () => {
       await writeSnapshot('a', [window.scraped('1', { seenAt: old }), window.scraped('2', { seenAt: old })], descriptor)
       const detached = await detachSnapshot('a')
       await writeSnapshot('a', [window.scraped('2', { seenAt: old }), window.scraped('3', { seenAt: old })], descriptor)
-      const newer = (await window.store())['cache.searchLists'].a
+      const newer = window.__lists.read('a')
       const restored = await restoreSnapshot(detached)
       await pruneDetached([detached])
-      return { restored, newer, after: (await window.store())['cache.searchLists'].a, blurbs: await blurbKeys() }
+      return { restored, newer, after: window.__lists.read('a'), blurbs: await blurbKeys() }
     }, { descriptor: DESCRIPTOR, past: 2 * ORPHAN_GRACE_MS })
 
     assert.equal(result.restored, false)
@@ -507,6 +505,7 @@ describe('searchView/blurbStore', { skip }, () => {
       })
       await migrate()
       const migrated = await window.store()
+      const lists = window.__lists.all()
       // Idempotent: a second run (an import, the next update) changes nothing.
       window.__writes.length = 0
       await migrate()
@@ -515,7 +514,7 @@ describe('searchView/blurbStore', { skip }, () => {
       const tag = await readSnapshot('tag-works:x')
       return {
         keys: Object.keys(migrated).filter(key => !key.startsWith('option.')).sort(),
-        lists: migrated['cache.searchLists'],
+        lists,
         meta5: migrated['blurbData.5'],
         stored: JSON.stringify(migrated),
         secondRunWrites,
@@ -524,7 +523,7 @@ describe('searchView/blurbStore', { skip }, () => {
       }
     }, DESCRIPTOR)
 
-    assert.deepEqual(result.keys, ['blurb.5', 'blurb.6', 'blurbData.5', 'blurbData.6', 'blurbIndex', 'cache.searchLists'])
+    assert.deepEqual(result.keys.filter(key => !holdsLists(key)), ['blurb.5', 'blurb.6', 'blurbData.5', 'blurbData.6', 'blurbIndex'])
     assert.equal(result.lists['read-works:me'].ids, '5,6')
     assert.equal(result.lists['tag-works:x'].ids, '5')
     assert.deepEqual(result.lists['read-works:me'].descriptor, DESCRIPTOR)

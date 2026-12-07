@@ -57,7 +57,7 @@ function installBrowser() {
     hasListener: l => messageListeners.has(l),
   }
   const event = { addListener() {}, removeListener() {}, hasListener: () => false }
-  const area = { get: async () => ({}), set: async () => {}, remove: async () => {} }
+  const area = { get: async () => ({}), set: async () => {}, remove: async () => {}, getKeys: async () => [] }
 
   const tabs = {
     query: async () => state.tabs.map(id => ({ id, discarded: false })),

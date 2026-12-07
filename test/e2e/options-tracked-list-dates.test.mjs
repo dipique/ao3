@@ -4,7 +4,7 @@ import { after, before, describe, test } from 'node:test'
 import { isoDay, utcToday } from '../../src/common/trackedLists.ts'
 import { unpackRows } from '../../src/common/trackedReads.ts'
 import { backfillNote } from '../../src/options_ui/model/savedListRows.ts'
-import { storedListIds, storedLists } from './helpers.mjs'
+import { storedList, storedListIds, storedLists } from './helpers.mjs'
 import { mentions, skip, startOptions, stubArchive, until } from './optionsPage.mjs'
 
 const ARCHIVE = 'https://archiveofourown.org'
@@ -96,7 +96,7 @@ describe('options UI — the day a tracked list is tracked from', { skip }, () =
 
   after(() => session?.close())
 
-  const copyOf = async tag => (await options.stored('cache.searchLists'))?.[keyOf(tag)] ?? null
+  const copyOf = tag => storedList(options.page, keyOf(tag))
   const askedOf = tag => archive.asked.filter(url => new URL(url).pathname === `/tags/${tag}/works`)
   const sinceOf = async id => (await options.stored('option.trackedLists')).lists.find(one => one.id === id).since
 

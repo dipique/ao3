@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 
 import { createDefaultMarks, markItems, packIds } from '../../src/common/workMarks.ts'
-import { ensureBuilt, findChrome, installMock, storedListIds, storedLists, until } from './helpers.mjs'
+import { ensureBuilt, findChrome, installMock, listWrites, storedList, storedListIds, storedLists, until } from './helpers.mjs'
 import { inject, launch, openMenu, pickRow, toastTypes } from './trackedPages.mjs'
 
 const chromePath = findChrome()
@@ -101,7 +101,7 @@ describe('Marked for Later kept from a listing', { skip }, () => {
   const markForLater = tab => pick(tab, 'mark-for-later')
 
   const read = (tab, key) => tab.evaluate(async k => (await browser.storage.local.get(k))[k] ?? null, key)
-  const listIds = async tab => storedListIds((await read(tab, 'cache.searchLists'))?.[LIST_KEY])
+  const listIds = async tab => storedListIds(await storedList(tab, LIST_KEY))
   const sid = Number(WORK_ID).toString(36)
 
   test('the work goes first on the stored list, with the listing\'s blurb, as no read', async () => {
@@ -113,7 +113,7 @@ describe('Marked for Later kept from a listing', { skip }, () => {
       await markForLater(tab)
       assert.deepEqual(posts, [`/works/${WORK_ID}/mark_for_later`])
       assert.deepEqual(await listIds(tab), [WORK_ID, '1'])
-      assert.equal((await read(tab, 'cache.searchLists'))[LIST_KEY].scrapedAt, scrapedAt)
+      assert.equal((await storedList(tab, LIST_KEY)).scrapedAt, scrapedAt)
       const { html } = await read(tab, `blurb.${sid}`)
       assert.match(html, /A searched work/)
       assert.doesNotMatch(html, /AO3E/)
@@ -129,7 +129,7 @@ describe('Marked for Later kept from a listing', { skip }, () => {
     try {
       await markForLater(tab)
       assert.notEqual((await read(tab, 'cache.markedForLater')).ids, '')
-      assert.equal(await tab.evaluate(k => window.__writes.some(w => k in w), 'cache.searchLists'), false)
+      assert.deepEqual(await listWrites(tab, LIST_KEY), [])
       assert.equal(await read(tab, `blurb.${sid}`), null)
     }
     finally {

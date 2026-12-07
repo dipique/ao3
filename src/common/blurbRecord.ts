@@ -14,7 +14,7 @@ import { fromShortId, packOrderedIds, toShortId, unpackOrderedIds } from './work
  *     blurb.48x79      ->  { html: '<li id="work_7134741" class="work blurb group">…' }
  *     blurbData.48x79  ->  { pv, seenAt, src, hash, size, work, blurb }
  *     blurbIndex       ->  '1b90uz,…'   (packIds form: every stored work id)
- *     cache.searchLists -> { 'marked-for-later:me': { v: 3, scrapedAt, ids: '48x79,…', ctx } }
+ *     list.marked-for-later:me  ->  { v: 3, scrapedAt, ids: '48x79,…', ctx }
  *
  * **Why a blurb is stored once, under its work.** Lists overlap: the same work
  * on Marked for Later, the read list and a tag search was three copies of its
@@ -28,8 +28,8 @@ import { fromShortId, packOrderedIds, toShortId, unpackOrderedIds } from './work
  * the options rows. Both are written in one `set`, so they cannot disagree.
  *
  * **Why an index.** Counting what nothing references means listing what is
- * stored, and `storage.local.getKeys` is newer than the browsers this extension
- * supports; its fallback reads every stored value, work text included. The
+ * stored, and the index says so in one small read, where `storage.local.getKeys`
+ * names every key in the store, each cached work's text among them. The
  * index only changes when a work is added or removed — not when a stored blurb
  * is refreshed — and is advisory: an explicit discard reconciles it by key.
  *

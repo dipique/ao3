@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 
 import { figures } from '../facts.mjs'
-import { DIST, ensureBuilt, findChrome, installMock, launch, storedListIds } from './helpers.mjs'
+import { allStoredLists, DIST, ensureBuilt, findChrome, installMock, launch, storedListIds } from './helpers.mjs'
 import { settled, viewDrawn } from './trackedPages.mjs'
 
 const chromePath = findChrome()
@@ -219,14 +219,7 @@ describe('search an uncommon tag\'s works', { skip }, () => {
   })
 
   test('the works are cached under the tag, and the layout under the feature', async () => {
-    const stored = await tab.evaluate(() => {
-      const writes = window.__writes ?? []
-      let snapshots = null
-      for (let i = writes.length - 1; i >= 0 && !snapshots; i--)
-        snapshots = writes[i]['cache.searchLists'] ?? null
-      return snapshots
-    })
-    assert.ok(stored, 'a snapshot should have been written')
+    const stored = await allStoredLists(tab)
     const key = 'tag-works:marriage%20problems'
     assert.ok(key in stored, `the snapshot should be keyed ${key}`)
     assert.equal(storedListIds(stored[key]).length, PAGES * PER_PAGE)
@@ -235,13 +228,7 @@ describe('search an uncommon tag\'s works', { skip }, () => {
   test('the snapshot records how to re-fetch this listing later', async () => {
     // The options page has no `location` and no AO3 document, so everything a
     // refresh needs has to have been written down here.
-    const stored = await tab.evaluate(() => {
-      const writes = window.__writes ?? []
-      let snapshots = null
-      for (let i = writes.length - 1; i >= 0 && !snapshots; i--)
-        snapshots = writes[i]['cache.searchLists'] ?? null
-      return snapshots
-    })
+    const stored = await allStoredLists(tab)
     const entry = stored['tag-works:marriage%20problems']
     assert.equal(entry.v, 3, 'a list of work keys, with its descriptor')
     assert.deepEqual(entry.descriptor, {

@@ -22,8 +22,8 @@ const STORED_BLURB_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000
  * history, but plenty of read works are in no history: marked from a listing
  * without being opened, or read before a history was cleared. For each of those
  * the work page is the next place to look, and only a work whose own page fails
- * — deleted, or locked away from this reader — is recorded as missing
- * (`searchMisses`), so that an automatic reload stops asking for it.
+ * — deleted, or locked away from this reader — is recorded as missing with
+ * the list, so that an automatic reload stops asking for it.
  *
  * Shared by the live view and the stored-list refresh behind the site export,
  * which is why it lives outside both.

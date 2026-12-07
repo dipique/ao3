@@ -5,7 +5,7 @@ import { SAVE_BACK_UNDO_TIMEOUT } from '../../src/common/constants.ts'
 import { addressOf, planSavedLists, savedListsWrite, storedListRefs } from '../../src/common/savedLists.ts'
 import { isoDay, normalizeTrackedUrl, utcToday } from '../../src/common/trackedLists.ts'
 import { mentions } from '../facts.mjs'
-import { ensureBuilt, findChrome, serveDist, storedLists } from './helpers.mjs'
+import { allStoredLists, ensureBuilt, findChrome, seedMisses, serveDist, storedLists, storedMisses } from './helpers.mjs'
 import { openOptions, until } from './optionsPage.mjs'
 import {
   ARCHIVE,
@@ -26,7 +26,6 @@ import {
   rerun,
   searchPage,
   SINCE_INPUT,
-  stored,
   storedOption,
   TITLE_INPUT,
   toastNamed,
@@ -326,7 +325,7 @@ const UNTRACKED_SEED = {
     [LATTE_KEY]: latteCopy(`${ARCHIVE}/works/search?work_search%5Bquery%5D=latte`, 5, OLD_WORKS.slice(0, 2)),
     [LATTE_BY_KUDOS]: latteCopy(`${ARCHIVE}/works/search?work_search%5Bquery%5D=latte&work_search%5Bsort_column%5D=kudos_count`, 6, OLD_WORKS.slice(2)),
   }),
-  'cache.searchMisses': { [LATTE_KEY]: LATTE_MISSES },
+  ...seedMisses({ [LATTE_KEY]: LATTE_MISSES }),
 }
 
 /** Searches, each with the search view's button; the latte macchiato one has characters to filter by. */
@@ -346,9 +345,9 @@ function untrackedRoute(url) {
  * back where it changed. Returns what it wrote.
  */
 async function reconcile(tab) {
-  const held = await tab.evaluate(() => window.browser.storage.local.get(['option.trackedLists', 'option.savedLists', 'cache.searchLists']))
+  const held = await tab.evaluate(() => window.browser.storage.local.get(['option.trackedLists', 'option.savedLists']))
   const state = { tracked: held['option.trackedLists'], saved: held['option.savedLists'] }
-  const update = savedListsWrite(state, planSavedLists(state, storedListRefs(held['cache.searchLists'])).state)
+  const update = savedListsWrite(state, planSavedLists(state, storedListRefs(await allStoredLists(tab))).state)
   const items = Object.fromEntries(Object.entries(update).map(([name, value]) => [`option.${name}`, value]))
   if (Object.keys(items).length)
     await tab.evaluate(set => window.browser.storage.local.set(set), items)
@@ -434,7 +433,7 @@ describe('saved lists: saving a refined search back', { skip }, () => {
   test('the search view opened there stores a copy, which the background gives a record of its own', async () => {
     await tab.click('.AO3E--search-text-results--button')
     await until('the view to store its copy', async () => {
-      newKey = copyKeyOf(await stored(tab, 'cache.searchLists'), MACCHIATO_URL)
+      newKey = copyKeyOf(await allStoredLists(tab), MACCHIATO_URL)
       return newKey !== null
     })
     const update = await reconcile(tab)
@@ -444,8 +443,8 @@ describe('saved lists: saving a refined search back', { skip }, () => {
 
   test('Update rewrites the list\'s record in place, absorbs that record, and drops every old copy', async () => {
     held = {
-      lists: await stored(tab, 'cache.searchLists'),
-      misses: await stored(tab, 'cache.searchMisses'),
+      lists: await allStoredLists(tab),
+      misses: await storedMisses(tab),
       records: await storedOption(tab, 'savedLists'),
     }
     await openBox(tab)
@@ -453,9 +452,9 @@ describe('saved lists: saving a refined search back', { skip }, () => {
     await until('the list to be saved back', async () => (await latte()).url === MACCHIATO)
 
     assert.deepEqual((await storedOption(tab, 'savedLists')).lists, { l4tte: { ...LATTE, url: MACCHIATO, entity: 'latte macchiato' } }, 'one list, its id and title kept')
-    const lists = await stored(tab, 'cache.searchLists')
+    const lists = await allStoredLists(tab)
     assert.deepEqual(Object.keys(lists), [newKey], 'both old copies are gone, and the view\'s is the list\'s now')
-    assert.equal(LATTE_KEY in await stored(tab, 'cache.searchMisses'), false, 'with what the old one missed')
+    assert.equal(LATTE_KEY in await storedMisses(tab), false, 'with what the old one missed')
     assert.equal(await tab.evaluate(() => window.__writes.filter(write => 'option.trackedLists' in write).length), 0, 'nothing that syncs is written')
     assert.deepEqual(await storedOption(tab), UNTRACKED_SEED['option.trackedLists'])
     assert.deepEqual(await reconcile(tab), {}, 'the background finds no list left to file at the old address')
@@ -468,12 +467,12 @@ describe('saved lists: saving a refined search back', { skip }, () => {
   test('Undo puts back exactly what Update changed: the record, the absorbed one, both old copies and what they missed', async () => {
     assert.equal(await pressToast(tab, 'updated'), true)
     await until('the copies to be back', async () => {
-      const lists = await stored(tab, 'cache.searchLists')
+      const lists = await allStoredLists(tab)
       return LATTE_KEY in lists && LATTE_BY_KUDOS in lists
     })
     assert.deepEqual(await storedOption(tab, 'savedLists'), held.records)
-    assert.deepEqual(await stored(tab, 'cache.searchLists'), held.lists, 'byte for byte, the view\'s copy still there')
-    assert.deepEqual(await stored(tab, 'cache.searchMisses'), held.misses)
+    assert.deepEqual(await allStoredLists(tab), held.lists, 'byte for byte, the view\'s copy still there')
+    assert.deepEqual(await storedMisses(tab), held.misses)
     assert.deepEqual(await storedOption(tab), UNTRACKED_SEED['option.trackedLists'])
     assert.deepEqual(await reconcile(tab), {}, 'nothing for the background to do')
 
@@ -502,7 +501,7 @@ describe('saved lists: saving a refined search back', { skip }, () => {
     await tab.click('.AO3E--search-text-results--button')
     // This page's address spells the search without the form's extra fields,
     // so the view keeps a second copy of it, at the same address.
-    await until('the view to store its copy', async () => Object.values(await stored(tab, 'cache.searchLists'))
+    await until('the view to store its copy', async () => Object.values(await allStoredLists(tab))
       .filter(list => addressOf(list.descriptor?.listUrl) === addressOf(MACCHIATO_URL))
       .length === 2)
     await until('the view to be up', () => tab.evaluate(() => document.querySelector('.AO3E--search-view--row') !== null))
@@ -513,11 +512,11 @@ describe('saved lists: saving a refined search back', { skip }, () => {
     assert.deepEqual(more, [])
     assert.ok(mentions(excluded, 'Draco Malfoy'), excluded)
 
-    const before = Object.keys(await stored(tab, 'cache.searchLists'))
+    const before = Object.keys(await allStoredLists(tab))
     await clickBoxAction(tab, 'update')
     await until('the filter to be saved back', async () => !!(await latte()).filter)
     assert.deepEqual(await latte(), { ...LATTE, url: MACCHIATO, entity: 'latte macchiato', filter: { facets: { characters: { ex: ['Draco Malfoy'] } } } })
-    assert.deepEqual(Object.keys(await stored(tab, 'cache.searchLists')), before, 'no copy is dropped')
+    assert.deepEqual(Object.keys(await allStoredLists(tab)), before, 'no copy is dropped')
   })
 
   test('a list removed while it is being refined is refused as missing, and the refining ends', async () => {
@@ -560,12 +559,12 @@ describe('saved lists: a list back at the old address before Undo\'s time is up'
 
   test('once the toast goes, the old copies are put back, byte for byte, with what they missed and their blurbs', async () => {
     await visit(tab, `${ARCHIVE}${LATTE.url}#ao3e-list=l4tte`)
-    const held = { lists: await stored(tab, 'cache.searchLists'), misses: await stored(tab, 'cache.searchMisses') }
+    const held = { lists: await allStoredLists(tab), misses: await storedMisses(tab) }
     await visit(tab, MACCHIATO_URL)
     await openBox(tab)
     await clickBoxAction(tab, 'update')
     await until('the list to be saved back', async () => (await storedOption(tab, 'savedLists')).lists.l4tte.url === MACCHIATO)
-    assert.deepEqual(await stored(tab, 'cache.searchLists'), {}, 'the old copies are set aside')
+    assert.deepEqual(await allStoredLists(tab), {}, 'the old copies are set aside')
 
     await rerun(tab, () => tab.evaluate(entry => browser.storage.local.set({
       'option.trackedLists': { enabled: true, target: 40, reviewedThrough: 0, lists: [entry] },
@@ -576,11 +575,11 @@ describe('saved lists: a list back at the old address before Undo\'s time is up'
     await tab.mouse.move(0, 0)
     await until('Undo to time out', async () => !(await undoShown(tab)), SAVE_BACK_UNDO_TIMEOUT * 2)
     await until('the old copies to be back', async () => {
-      const lists = await stored(tab, 'cache.searchLists')
+      const lists = await allStoredLists(tab)
       return LATTE_KEY in lists && LATTE_BY_KUDOS in lists
     })
-    assert.deepEqual(await stored(tab, 'cache.searchLists'), held.lists)
-    assert.deepEqual(await stored(tab, 'cache.searchMisses'), held.misses)
+    assert.deepEqual(await allStoredLists(tab), held.lists)
+    assert.deepEqual(await storedMisses(tab), held.misses)
     const blurbKeys = Object.keys(await tab.evaluate(() => browser.storage.local.get(null))).filter(key => key.startsWith('blurb.'))
     for (const id of OLD_WORKS)
       assert.ok(blurbKeys.includes(`blurb.${id.toString(36)}`), `work ${id}'s blurb stays`)
@@ -632,7 +631,7 @@ describe('saved lists: saving back with Tracked lists switched off', { skip }, (
   test('Update saves the list back, and with nothing left to refine the pill goes', async () => {
     await clickBoxAction(tab, 'update')
     await until('the list to be saved back', async () => (await storedOption(tab, 'savedLists')).lists.l4tte.url === MACCHIATO)
-    assert.deepEqual(Object.keys(await stored(tab, 'cache.searchLists')), [], 'its old copies went with its old address')
+    assert.deepEqual(Object.keys(await allStoredLists(tab)), [], 'its old copies went with its old address')
     assert.deepEqual(await storedOption(tab), seed['option.trackedLists'], 'and nothing that syncs changed')
     assert.equal(await refiningMark(tab), null)
     assert.equal(await tab.$(TRACK_PILL), null)

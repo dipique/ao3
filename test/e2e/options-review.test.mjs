@@ -9,7 +9,7 @@ import { READING_ELSEWHERE } from '../../src/common/trackedReads.ts'
 import { FAILED_LINE, failedNote } from '../../src/options_ui/model/preload.ts'
 import { recordsLine, REVIEW_EMPTY, REVIEW_NAME, reviewedThroughLabel, START_OFF, WORKS_PER_REVIEW } from '../../src/options_ui/model/review.ts'
 import { TRACK_OFF } from '../../src/options_ui/model/savedListRows.ts'
-import { DIST, installMock, storedLists } from './helpers.mjs'
+import { DIST, installMock, storedList, storedLists } from './helpers.mjs'
 import { ARCHIVE, captureDownloads, mentions, skip, startOptions, stubArchive, until } from './optionsPage.mjs'
 import { archiveAnswers, archiveRoutes, CLOCK_BASE, installClock, listing, NO_RESULTS, resetWorkIds, reviewDrawn, trackedOption } from './trackedReview.mjs'
 
@@ -598,7 +598,7 @@ describe('options UI — Pre-load', { skip }, () => {
   })
 
   const cell = () => page.$('[data-review-cell="this-review"]')
-  const records = () => page.evaluate(async key => (await window.browser.storage.local.get('cache.searchLists'))['cache.searchLists']?.[key]?.dated ?? null, copyKeyOf(alpha.entry))
+  const records = async () => (await storedList(page, copyKeyOf(alpha.entry)))?.dated ?? null
 
   test('Pre-load reads the tracked lists into their copies, and the records line says how far', async () => {
     options = await openWith(SEED)

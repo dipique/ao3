@@ -4,7 +4,7 @@ import { after, before, describe, test } from 'node:test'
 import { copyKeyOf } from '../../src/common/listLinks.ts'
 import { copyQuery, packRows, unpackRows } from '../../src/common/trackedReads.ts'
 import { bundleForPage } from '../siteExport/helpers.mjs'
-import { findChrome, installMock, launch } from './helpers.mjs'
+import { findChrome, installMock, launch, seedLists, storedList } from './helpers.mjs'
 import { archiveRoutes, blurbHtml, CLOCK_BASE, installClock, listing, MS_PER_DAY, readsOf, resetWorkIds, search, series, TODAY } from './trackedReview.mjs'
 
 const chromePath = findChrome()
@@ -74,16 +74,12 @@ describe('tracked lists: the copy updater', { skip }, () => {
           // Another page writing a copy before this run has asked for anything.
           if (input.writeFirst && !wrote) {
             wrote = true
-            void window.browser.storage.local.get('cache.searchLists').then(({ 'cache.searchLists': lists }) =>
-              window.browser.storage.local.set({ 'cache.searchLists': { ...lists, [input.writeFirst.key]: input.writeFirst.copy } }))
+            void window.__lists.write(input.writeFirst.key, input.writeFirst.copy)
           }
           // Reset list data, from another page, once the list's first page has landed.
           if (input.resetAfterPage && !reset && status.byList[input.resetAfterPage.id]?.page === 1) {
             reset = true
-            void window.browser.storage.local.get('cache.searchLists').then(({ 'cache.searchLists': lists }) => {
-              const { [input.resetAfterPage.key]: _gone, ...rest } = lists
-              return window.browser.storage.local.set({ 'cache.searchLists': rest })
-            })
+            void window.__lists.remove(input.resetAfterPage.key)
           }
         },
       })
@@ -93,8 +89,7 @@ describe('tracked lists: the copy updater', { skip }, () => {
 
   /** The copy stored for `fixture`'s list, or undefined. */
   async function copyOf(tab, fixture) {
-    const lists = await tab.evaluate(async () => (await window.browser.storage.local.get('cache.searchLists'))['cache.searchLists'] ?? {})
-    return lists[copyKeyOf(fixture.entry)]
+    return await storedList(tab, copyKeyOf(fixture.entry)) ?? undefined
   }
 
   const idsOf = copy => copy.ids ? copy.ids.split(',') : []
@@ -195,7 +190,7 @@ describe('tracked lists: the copy updater', { skip }, () => {
     resetWorkIds(7700)
     const alpha = listing('alpha', [[SINCE, 2]], { entry: { since: SINCE } })
     const key = copyKeyOf(alpha.entry)
-    const seed = { 'cache.searchLists': { [key]: { v: 3, scrapedAt: 1, ids: 'zz1,zz2', descriptor: { sourceId: 'works-filter', label: 'Old', listUrl: 'https://archiveofourown.org/tags/alpha/works?sort=kudos' } } } }
+    const seed = seedLists({ [key]: { v: 3, scrapedAt: 1, ids: 'zz1,zz2', descriptor: { sourceId: 'works-filter', label: 'Old', listUrl: 'https://archiveofourown.org/tags/alpha/works?sort=kudos' } } })
     const { tab } = await openTab([alpha], { seed })
     try {
       await run(tab, [alpha])
@@ -281,7 +276,7 @@ describe('tracked lists: the copy updater', { skip }, () => {
     const out = listing('out', [[SINCE, 2]], { entry: { since: SINCE }, list: { signedOut: true } })
     const blank = listing('blank', [[SINCE, 2]], { entry: { since: SINCE }, list: { blank: true } })
     const key = copyKeyOf(out.entry)
-    const seed = { 'cache.searchLists': { [key]: { v: 3, scrapedAt: 1, ids: 'zz1', descriptor: { sourceId: 'works-filter', label: 'out', listUrl: 'https://archiveofourown.org/tags/out/works' } } } }
+    const seed = seedLists({ [key]: { v: 3, scrapedAt: 1, ids: 'zz1', descriptor: { sourceId: 'works-filter', label: 'out', listUrl: 'https://archiveofourown.org/tags/out/works' } } })
     const { tab, fetched } = await openTab([out, blank], { seed })
     try {
       const outcome = await run(tab, [out, blank])
@@ -447,7 +442,7 @@ describe('tracked lists: the copy updater', { skip }, () => {
     function seedOf(fixture, held) {
       const copy = { v: 3, scrapedAt: AS_OF * MS_PER_DAY + MS_PER_DAY / 2, ids: held.map(sid).join(','), descriptor: { sourceId: 'works-filter', label: fixture.entry.id, listUrl: `https://archiveofourown.org${fixture.key}` } }
       return {
-        'cache.searchLists': { [copyKeyOf(fixture.entry)]: copy },
+        ...seedLists({ [copyKeyOf(fixture.entry)]: copy }),
         ...Object.fromEntries(held.map(work => [`blurb.${sid(work)}`, { html: blurbHtml(work) }])),
       }
     }

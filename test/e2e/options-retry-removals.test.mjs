@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 
 import { createDefaultMarks, setMark } from '../../src/common/workMarks.ts'
-import { storedListIds, storedLists, until } from './helpers.mjs'
+import { storedList, storedListIds, storedLists, until } from './helpers.mjs'
 import { skip, startOptions, stubArchive } from './optionsPage.mjs'
 
 const KEY = 'marked-for-later:tester'
@@ -62,7 +62,7 @@ describe('options UI — Retry Failed Removals', { skip }, () => {
       await options.openMenu(await options.action(await options.tile('marked-for-later'), 'more'))
       await options.press(await options.menuItem('retry-removals'))
 
-      await until('the works to come off the copy', async () => storedListIds((await options.stored('cache.searchLists'))[KEY]).join() === '12')
+      await until('the works to come off the copy', async () => storedListIds(await storedList(options.page, KEY)).join() === '12')
       await archive.heard()
       const asked = archive.asked.map(url => new URL(url).pathname).filter(path => path !== '/token_dispenser.json')
       assert.deepEqual(asked, ['/works/11/mark_as_read', `/users/tester/readings/${READING}`])

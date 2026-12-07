@@ -3,7 +3,7 @@ import { after, before, describe, test } from 'node:test'
 
 import { CACHED, DELETED } from '../../src/content_script/searchView/engine.ts'
 import { WORK_TEXT_INDEX_KEY, WORK_TEXT_VERSION } from '../../src/content_script/siteExport/workText.ts'
-import { ensureBuilt, findChrome, storedListIds, storedLists, until } from './helpers.mjs'
+import { ensureBuilt, findChrome, storedList, storedListIds, storedLists, until } from './helpers.mjs'
 import { archiveTab, blurb, DESCRIPTOR, HOUR, KEY, openToRead, shownTitles, storedClaim } from './markedForLater.mjs'
 import { launch } from './trackedPages.mjs'
 
@@ -97,7 +97,7 @@ describe('Marked for Later: works AO3 deleted', { skip }, () => {
       await until('the refresh to end', async () => (await storedClaim(tab))?.outcome)
       assert.equal((await storedClaim(tab)).outcome, 'written')
 
-      const list = (await stored(tab, 'cache.searchLists'))[KEY]
+      const list = await storedList(tab, KEY)
       assert.deepEqual(storedListIds(list), ['1', '2', '3'], 'the deleted work keeps its place on the stored list')
       assert.ok(await stored(tab, 'blurb.2'), 'and its blurb is kept')
       const deleted = await stored(tab, 'cache.deletedWorks')

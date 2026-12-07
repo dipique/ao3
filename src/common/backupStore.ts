@@ -21,11 +21,11 @@ export interface Backup {
 
 /** The subset of a `storage.local` area backups use. */
 export interface BackupStorageArea {
-  get: (keys: string[] | null) => Promise<Record<string, unknown>>
+  get: (keys: string[]) => Promise<Record<string, unknown>>
   set: (items: Record<string, unknown>) => Promise<void>
   remove: (keys: string[]) => Promise<void>
-  /** Lists names without values, where the browser has it. */
-  getKeys?: () => Promise<string[]>
+  /** Lists names without values. */
+  getKeys: () => Promise<string[]>
 }
 
 export interface BackupDeps {
@@ -66,18 +66,14 @@ export function createBackupStore(deps: BackupDeps) {
    * The backup index, built the first time it's needed.
    *
    * Only that first build has to find the backups by listing storage, since the
-   * keys alone don't say which are backups. `getKeys` lists names without values;
-   * where the browser doesn't have it, one full read is the price, paid once.
+   * keys alone don't say which are backups. `getKeys` lists names without values.
    */
   async function readIndex(): Promise<BackupSummary[]> {
     const { backups: stored } = await meta.get(['backups'])
     if (stored)
       return stored
 
-    const keys = typeof local.getKeys === 'function'
-      ? await local.getKeys()
-      : Object.keys(await local.get(null))
-    const backupKeys = keys.filter(key => key.startsWith(BACKUP_PREFIX))
+    const backupKeys = (await local.getKeys()).filter(key => key.startsWith(BACKUP_PREFIX))
     const found = backupKeys.length ? await local.get(backupKeys) : {}
     const index = sortBackups(Object.entries(found).map(([key, backup]) => summarize(key, backup as Backup)))
     await meta.set({ backups: index })

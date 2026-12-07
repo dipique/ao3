@@ -1,9 +1,9 @@
 import type { ArchiveForm, ListRemoval } from '#common'
 import type { ArchiveRefusal, WaitReason } from '#content_script/archiveFetch.js'
 
-import { ARCHIVE_UNAVAILABLE, cache, NO_READER, options, packIds, planRetryRemovals, readWorkIds, removalForm, unpackIds, unpackOrderedIds } from '#common'
+import { ARCHIVE_UNAVAILABLE, cache, lists, NO_READER, options, packIds, planRetryRemovals, readWorkIds, removalForm, unpackIds, unpackOrderedIds } from '#common'
 import { askWithRetry, onArchiveWait, WAIT_BUDGET } from '#content_script/archiveFetch.js'
-import { markedForLaterKey } from '#content_script/markedForLaterCopy.js'
+import { storedMarkedForLaterKey } from '#content_script/markedForLaterCopy.js'
 import { archiveAnswers, MarkRequestError, NOT_SIGNED_IN, submitForm, submitFormViaTab } from '#content_script/markForLater.js'
 import { takeFromSnapshot } from '#content_script/searchView/cache.js'
 import { readDeletedWorks } from '#content_script/searchView/deletedWorks.js'
@@ -215,12 +215,6 @@ function worthDelegating(error: unknown): boolean {
   return true
 }
 
-/** The key the reader's Marked for Later list is stored under, whatever case its page named them in; null while none is stored. */
-async function storedListKey(userId: string): Promise<string | null> {
-  const wanted = markedForLaterKey(userId).toLowerCase()
-  return Object.keys(await cache.get('searchLists')).find(key => key.toLowerCase() === wanted) ?? null
-}
-
 /**
  * Let works AO3 took off `userId`'s Marked for Later list go here too: off the
  * saved-work index, and off the stored copy of the list, so its view agrees.
@@ -242,7 +236,7 @@ export async function noteTakenOff(userId: string, ids: readonly string[]): Prom
     if (kept.size !== before)
       await cache.set({ markedForLater: { ...index, ids: packIds(kept) } })
   }
-  const key = await storedListKey(userId)
+  const key = await storedMarkedForLaterKey(userId)
   if (key)
     await takeFromSnapshot(key, ids)
 }
@@ -265,9 +259,8 @@ export async function pendingRemovals(): Promise<ListRemoval[]> {
     return []
 
   const listed = new Set<string>()
-  const key = await storedListKey(userId)
-  const { searchLists, markedForLater } = await cache.get(['searchLists', 'markedForLater'])
-  const copy = key ? searchLists[key] : undefined
+  const key = await storedMarkedForLaterKey(userId)
+  const [copy, markedForLater] = await Promise.all([key ? lists.read(key) : undefined, cache.get('markedForLater')])
   if (copy && typeof copy.ids === 'string') {
     for (const id of unpackOrderedIds(copy.ids))
       listed.add(id)

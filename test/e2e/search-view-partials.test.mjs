@@ -4,7 +4,7 @@ import { after, before, describe, test } from 'node:test'
 import { unpackIds } from '../../src/common/workMarks.ts'
 import { WAIT_BUDGET } from '../../src/content_script/archiveFetch.ts'
 import { figures } from '../facts.mjs'
-import { ensureBuilt, findChrome, installMock, storedListIds, storedLists, until } from './helpers.mjs'
+import { ensureBuilt, findChrome, installMock, storedList, storedListIds, storedLists, until } from './helpers.mjs'
 import { archiveTab, blurb, DESCRIPTOR, HOUR, KEY, liveTitles, loadToRead, shownTitles, storedClaim, TO_READ, toReadPage, updatingNote } from './markedForLater.mjs'
 import { ARCHIVE, inject, launch, viewDrawn } from './trackedPages.mjs'
 
@@ -13,7 +13,6 @@ const skip = chromePath ? false : 'Chrome not found (set CHROME_PATH to a Chrome
 
 const PROGRESS = '.AO3E--search-host--progress-label'
 /** A stored list the page holds now, by its key, or undefined. */
-const storedList = (tab, key) => tab.evaluate(async k => (await window.browser.storage.local.get('cache.searchLists'))['cache.searchLists']?.[k], key)
 
 /** A page's answer held back until `release()`. */
 function gate() {
@@ -53,7 +52,7 @@ describe('a first load shows its works as they come', { skip }, () => {
       await until('the view to show page 1', async () => JSON.stringify(await shownTitles(tab)) === JSON.stringify(liveTitles().slice(0, 2)))
       assert.equal(await tab.$(PROGRESS), null, 'the progress panel has made way for the view')
       await until('page 2 to land', async () => JSON.stringify(figures(await updatingNote(tab))) === JSON.stringify([2, 3]))
-      assert.equal(await storedList(tab, KEY), undefined, 'nothing is stored yet')
+      assert.equal(await storedList(tab, KEY), null, 'nothing is stored yet')
 
       page3.release()
       await viewDrawn(tab)
@@ -152,7 +151,7 @@ describe('a first load shows its works as they come', { skip }, () => {
 
         await until('the view to show page 1’s marked work', async () => JSON.stringify(await shownTitles(tab)) === JSON.stringify(['Work number 1']))
         assert.equal(await tab.$(PROGRESS), null)
-        assert.equal(await storedList(tab, 'read-works:me'), undefined, 'nothing is stored yet')
+        assert.equal(await storedList(tab, 'read-works:me'), null, 'nothing is stored yet')
 
         page3.release()
         await viewDrawn(tab)

@@ -5,9 +5,9 @@ import { dayOf, utcToday } from '../../src/common/trackedLists.ts'
 import { copyQuery, packRows, unpackRows } from '../../src/common/trackedReads.ts'
 import { toShortId } from '../../src/common/workId.ts'
 import { refreshIntervalMs } from '../../src/content_script/searchView/freshness.ts'
-import { ensureBuilt, findChrome, storedListIds, storedLists } from './helpers.mjs'
+import { ensureBuilt, findChrome, listsIn, storedList, storedListIds, storedLists } from './helpers.mjs'
 import { startOptions, until } from './optionsPage.mjs'
-import { ARCHIVE, blurb, launch, listingPage, openTab, searchPage, stored, tagPage, visit } from './trackedPages.mjs'
+import { ARCHIVE, blurb, launch, listingPage, openTab, searchPage, tagPage, visit } from './trackedPages.mjs'
 
 const chromePath = findChrome()
 const skip = chromePath ? false : 'Chrome not found (set CHROME_PATH to a Chrome/Chromium binary)'
@@ -171,12 +171,12 @@ describe('search views of listings, and how long they trust their copy', { skip 
       const entry = { id: 'bees', kind: 'works-filter', url: '/tags/Bees/works', alias: 'Bees', tracked: true, since }
       const seed = { ...ON, ...kept(LISTING, PAST), 'option.trackedLists': { enabled: true, target: 40, reviewedThrough: 0, lists: [entry] } }
       const rows = KEPT.map(id => ({ sid: toShortId(id), day: since + 1 }))
-      seed['cache.searchLists'][KEY].dated = { query: copyQuery([entry]), from: since, through, readAt: Date.now() - PAST, rows: packRows(rows), failed: { reason: 'request', at: 1 } }
+      listsIn(seed)[KEY].dated = { query: copyQuery([entry]), from: since, through, readAt: Date.now() - PAST, rows: packRows(rows), failed: { reason: 'request', at: 1 } }
       return seed
     }
     const readStored = async (tab, seed) => {
-      await until('the read to be stored', async () => (await stored(tab, 'cache.searchLists'))[KEY].scrapedAt > seed['cache.searchLists'][KEY].scrapedAt)
-      return (await stored(tab, 'cache.searchLists'))[KEY]
+      await until('the read to be stored', async () => (await storedList(tab, KEY)).scrapedAt > listsIn(seed)[KEY].scrapedAt)
+      return storedList(tab, KEY)
     }
 
     test('a whole read of a tracked list\'s page merges in, taking nothing off, and counts it complete through yesterday', async () => {
@@ -215,9 +215,9 @@ describe('search views of listings, and how long they trust their copy', { skip 
       try {
         await until('the listing to be read again', async () => (await shownIds(tab)).join() === LIVE.join())
         assert.equal(walks(requests).length, PAGES - 1)
-        const copy = (await stored(tab, 'cache.searchLists'))[KEY]
+        const copy = await storedList(tab, KEY)
         assert.deepEqual(storedListIds(copy), LIVE)
-        assert.ok(copy.scrapedAt > seed['cache.searchLists'][KEY].scrapedAt, 'the copy is stamped with the read, so the interval starts again')
+        assert.ok(copy.scrapedAt > listsIn(seed)[KEY].scrapedAt, 'the copy is stamped with the read, so the interval starts again')
       }
       finally {
         await tab.close()
@@ -241,7 +241,7 @@ describe('search views of listings, and how long they trust their copy', { skip 
       try {
         await until('the listing to be read again', async () => (await shownIds(tab)).join() === LIVE.join())
         assert.equal(walks(requests).length, PAGES - 1)
-        assert.equal((await stored(tab, 'cache.searchLists'))[KEY].descriptor.listUrl, BY_TITLE, 'the copy is now this sort\'s')
+        assert.equal((await storedList(tab, KEY)).descriptor.listUrl, BY_TITLE, 'the copy is now this sort\'s')
       }
       finally {
         await tab.close()
@@ -275,7 +275,7 @@ describe('search views of listings, and how long they trust their copy', { skip 
       const first = await openView(BOUNDED, BUTTON, { ...ON, ...interval })
       try {
         await until('the listing to be read', async () => (await shownIds(first.tab)).join() === LIVE.join())
-        const { descriptor } = (await stored(first.tab, 'cache.searchLists'))[KEY]
+        const { descriptor } = await storedList(first.tab, KEY)
         assert.deepEqual({ listUrl: descriptor.listUrl, dateFilter: descriptor.dateFilter }, { listUrl: LISTING, dateFilter: DATES })
 
         const before = walks(first.requests).length
@@ -337,7 +337,7 @@ describe('search views of listings, and how long they trust their copy', { skip 
           await until('the listing to be read again', async () => (await shownIds(tab)).join() === LIVE.join())
           // One page, the page on screen.
           assert.equal(walks(requests).length, 0)
-          assert.deepEqual(storedListIds((await stored(tab, 'cache.searchLists'))[kind.key]), LIVE)
+          assert.deepEqual(storedListIds(await storedList(tab, kind.key)), LIVE)
         }
         finally {
           await tab.close()

@@ -7,7 +7,7 @@ import { describeFilters, formatDay, isoDay, TRACKED_TYPE_LABELS, utcToday } fro
 import { formatBytes } from '../../src/options_ui/model/buckets.ts'
 import { CONFIRM_MS } from '../../src/options_ui/model/confirmInPlace.ts'
 import { COPIED_MS, KIND_LABELS, LIST_REMOVAL, NOT_ARCHIVE_STOP_NOTE, TRACK_OFF } from '../../src/options_ui/model/savedListRows.ts'
-import { storedLists } from './helpers.mjs'
+import { allStoredLists, storedList, storedLists } from './helpers.mjs'
 import { figures, mentions, skip, startOptions, stubArchive, until } from './optionsPage.mjs'
 
 const ARCHIVE = 'https://archiveofourown.org'
@@ -289,9 +289,9 @@ describe('options UI — saved lists', { skip }, () => {
 
   test('tracked with no copy, the list keeps its first one, read from the day it is tracked from', async () => {
     const key = textSearchKey(new URL(COFFEE.url, ARCHIVE).search)
-    await until('the first copy to be kept', async () => (await options.stored('cache.searchLists'))?.[key])
-    await until('the first copy to be read', async () => (await options.stored('cache.searchLists'))[key].dated?.through === TODAY - 1)
-    assert.equal((await options.stored('cache.searchLists'))[key].dated.from, TODAY)
+    await until('the first copy to be kept', async () => await storedList(options.page, key))
+    await until('the first copy to be read', async () => (await storedList(options.page, key)).dated?.through === TODAY - 1)
+    assert.equal((await storedList(options.page, key)).dated.from, TODAY)
     assert.ok(archive.asked.length > 0)
     assert.ok(archive.asked.every(url => new URL(url).searchParams.get('work_search[date_from]') === isoDay(TODAY)), JSON.stringify(archive.asked))
     await until('its row to show the copy', async () => await cached(await options.savedList('c0ffee')) === 'copy')
@@ -321,7 +321,7 @@ describe('options UI — saved lists', { skip }, () => {
     await options.press(remove)
     await until('the record to go', async () => !('l4tte' in (await writtenRecords()).lists))
     assert.deepEqual(Object.keys((await writtenRecords()).lists).sort(), ['c0ffee', 'ser1es', 't3a'])
-    const stored = await options.stored('cache.searchLists')
+    const stored = await allStoredLists(options.page)
     for (const key of LATTE_KEYS)
       assert.equal(key in stored, false, `${key} is gone with it`)
     assert.ok(TEA_KEY in stored, 'and only its copies')
@@ -823,12 +823,12 @@ describe('options UI — the saved lists\' frame', { skip }, () => {
     await until('it to ask', async () => armed(remove))
     await options.press(remove)
     await until('the copies to go', async () => {
-      const stored = await options.stored('cache.searchLists')
+      const stored = await allStoredLists(options.page)
       return LATTE_KEYS.every(key => !(key in stored))
     })
     await until('the row to say it isn\'t cached', async () => await cached(await options.savedList('l4tte')) === 'none')
     assert.ok((await options.stored('option.savedLists')).lists.l4tte, 'the list stays')
-    assert.ok(TEA_KEY in await options.stored('cache.searchLists'), 'and only its copies go')
+    assert.ok(await storedList(options.page, TEA_KEY), 'and only its copies go')
   })
 
   test('Reset list data asks a second time, takes the copy from both lists at its address, and keeps both lists', async () => {
@@ -837,9 +837,9 @@ describe('options UI — the saved lists\' frame', { skip }, () => {
     const remove = await options.action(row, 'remove-copy')
     await options.press(remove)
     await until('it to ask', async () => armed(remove))
-    assert.ok(TEA_KEY in await options.stored('cache.searchLists'), 'the first press removes nothing')
+    assert.ok(await storedList(options.page, TEA_KEY), 'the first press removes nothing')
     await options.press(remove)
-    await until('the copy to go', async () => !(TEA_KEY in await options.stored('cache.searchLists')))
+    await until('the copy to go', async () => !await storedList(options.page, TEA_KEY))
     const notCached = async id => await cached(await options.savedList(id)) === 'none'
     await until('both rows to say they aren\'t cached', async () => await notCached('m1ne') && await notCached('th3irs'))
     const records = await options.stored('option.savedLists')
@@ -868,7 +868,7 @@ describe('options UI — the saved lists\' frame', { skip }, () => {
         const records = await shared.lastWrite('option.savedLists')
         return !!records && !('m2ne' in records.lists)
       })
-      assert.ok(LATTE_KEYS[0] in await shared.stored('cache.searchLists'), 'the copy stays, with Latte art')
+      assert.ok(await storedList(shared.page, LATTE_KEYS[0]), 'the copy stays, with Latte art')
       assert.deepEqual(shared.problems(), [])
     }
     finally {
@@ -1062,7 +1062,7 @@ describe('options UI — where focus goes when a saved list\'s control goes', { 
     await pressKey(remove)
     await until('it to ask', async () => armed(remove))
     await options.page.keyboard.press('Enter')
-    await until('the copy to go', async () => !(TEA_KEY in await options.stored('cache.searchLists')))
+    await until('the copy to go', async () => !await storedList(options.page, TEA_KEY))
     await until('the row to say it isn\'t cached', async () => await cached(await options.savedList('t3a')) === 'none')
     assert.deepEqual(await focused(), { what: 'details', list: 't3a' })
   })

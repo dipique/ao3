@@ -135,7 +135,7 @@ After loading it, open AO3 and use the **AO3 Enhancements** menu in the site's h
 
 ### Chrome
 
-Needs Chrome 120 or later.
+Needs Chrome 130 or later.
 
 ```sh
 pnpm run build:prod:chrome   # builds into dist/chrome
@@ -148,7 +148,7 @@ After rebuilding, press the reload button on the extension's card. Don't rely on
 
 ### Firefox
 
-Needs Firefox 117 or later (128 on Android).
+Needs Firefox 143 or later.
 
 ```sh
 pnpm run build:prod:firefox  # builds into dist/firefox

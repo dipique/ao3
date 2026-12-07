@@ -6,7 +6,7 @@ import { packOrderedIds } from '../../src/common/workId.ts'
 import { createDefaultMarks, markItems, packIds, setMark } from '../../src/common/workMarks.ts'
 import { MAX_WAIT_MS, WAIT_BUDGET } from '../../src/content_script/archiveFetch.ts'
 import { NO_LONGER_READ } from '../../src/content_script/siteExport/replay.ts'
-import { installMock } from '../e2e/helpers.mjs'
+import { installMock, seedLists, storedList } from '../e2e/helpers.mjs'
 import { installArchive } from './archiveRig.mjs'
 import { loadModuleInPage, skipWithoutChrome } from './helpers.mjs'
 
@@ -199,12 +199,12 @@ describe('siteExport/importChanges', { skip }, () => {
 
   test('a work AO3 was told about leaves the stored copy of the list too, so its view agrees', async () => {
     const key = 'marked-for-later:reader'
-    await reset({ store: { ...seed({ listed: ['11', '12'] }), 'cache.searchLists': { [key]: { v: 3, scrapedAt: AT - 60_000, ids: packOrderedIds(['11', '12']) } } } })
+    await reset({ store: { ...seed({ listed: ['11', '12'] }), ...seedLists({ [key]: { v: 3, scrapedAt: AT - 60_000, ids: packOrderedIds(['11', '12']) } }) } })
     await run(file([op('a', AT, '11', 'markAsRead')]))
 
-    const { 'cache.searchLists': lists } = await page.evaluate(() => window.browser.storage.local.get('cache.searchLists'))
-    assert.equal(lists[key].ids, packOrderedIds(['12']))
-    assert.equal(lists[key].scrapedAt, AT - 60_000, 'taking a work off is no read of the list')
+    const list = await storedList(page, key)
+    assert.equal(list.ids, packOrderedIds(['12']))
+    assert.equal(list.scrapedAt, AT - 60_000, 'taking a work off is no read of the list')
   })
 
   test('a scrape that lands while AO3 is being told is corrected, not overwritten', async () => {

@@ -5,7 +5,7 @@ import { after, before, describe, test } from 'node:test'
 
 import { copyKeyOf } from '../../src/common/listLinks.ts'
 import { unpackIds } from '../../src/common/workMarks.ts'
-import { DIST, ensureBuilt, findChrome, installMock, launch, storedLists, until } from './helpers.mjs'
+import { DIST, ensureBuilt, findChrome, installMock, launch, storedList, storedLists, storeList, until } from './helpers.mjs'
 import { pickRow, rerun, settled } from './trackedPages.mjs'
 import { advanceClock, archiveRoutes, blurbHtml, CLOCK_BASE, installClock, listing, resetWorkIds, reviewDrawn, TODAY, trackedOption, works } from './trackedReview.mjs'
 
@@ -142,13 +142,12 @@ describe('tracked review: retiring a reviewed window’s blurbs', { skip }, () =
   test('the first Mark reviewed discards nothing — the blurbs are minutes old', async () => {
     // The list's copy lets go of one work of the range, as it does of a work
     // taken off its view; every other work stays in it.
-    await tab.evaluate(async ([key, sid]) => {
-      const all = (await browser.storage.local.get('cache.searchLists'))['cache.searchLists']
-      const copy = all[key]
-      copy.ids = copy.ids.split(',').filter(one => one !== sid).join(',')
-      copy.dated.rows = copy.dated.rows.split(',').filter(row => !row.startsWith(`${sid}.`)).join(',')
-      await browser.storage.local.set({ 'cache.searchLists': all })
-    }, [copyKeyOf(solo.entry), shortId(plain.id)])
+    const key = copyKeyOf(solo.entry)
+    const sid = shortId(plain.id)
+    const copy = await storedList(tab, key)
+    copy.ids = copy.ids.split(',').filter(one => one !== sid).join(',')
+    copy.dated.rows = copy.dated.rows.split(',').filter(row => !row.startsWith(`${sid}.`)).join(',')
+    await storeList(tab, key, copy)
     await markReviewed()
     assert.deepEqual((await shownIds()).sort(), second.map(work => work.id).sort())
     assert.deepEqual(

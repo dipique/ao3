@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { objectMap } from '@antfu/utils'
 import { useFileDialog } from '@vueuse/core'
 
-import { api, BLURB_DATA_PREFIX, BLURB_INDEX_KEY, BLURB_PREFIX, filterWithInvert, saveAs, toast, withLegacyTagSetsConverted } from '#common'
+import { api, BLURB_DATA_PREFIX, BLURB_INDEX_KEY, BLURB_PREFIX, CHAPTER_DATES_PREFIX, filterWithInvert, LIST_MISSES_PREFIX, LIST_PREFIX, missesAnImportDrops, moveLegacyMaps, saveAs, storageKeys, toast, withLegacyMapsSplit, withLegacyTagSetsConverted } from '#common'
 import { WORK_TEXT_INDEX_KEY, WORK_TEXT_PREFIX } from '#content_script/siteExport/workText.js'
 
 /**
@@ -37,7 +36,7 @@ const EXPORT_VARIANTS = [{
 }, {
   kind: 'cache',
   fileSuffix: '_cache',
-  keyPrefixes: ['cache.', BLURB_PREFIX, BLURB_DATA_PREFIX, BLURB_INDEX_KEY],
+  keyPrefixes: ['cache.', LIST_PREFIX, LIST_MISSES_PREFIX, CHAPTER_DATES_PREFIX, BLURB_PREFIX, BLURB_DATA_PREFIX, BLURB_INDEX_KEY],
   title: 'Export cache only',
   subtitle: 'Not generally useful/recommended',
 }] as const
@@ -90,7 +89,14 @@ onImportFilesChanged((files) => {
   reader.onload = (e) => {
     const text = e.target!.result! as string
     const obj = JSON.parse(text) as { [key: string]: unknown }
-    browser.storage.local.set(withLegacyTagSetsConverted(obj, name => `option.${name}`)).then(async () => {
+    const items = withLegacyMapsSplit(withLegacyTagSetsConverted(obj, name => `option.${name}`))
+    // A list still stored as an older build kept it goes to its key first:
+    // moved after the file is written, it could take the place of the file's.
+    moveLegacyMaps(browser.storage.local).then(async () => {
+      await browser.storage.local.set(items)
+      const stale = missesAnImportDrops(items)
+      if (stale.length)
+        await browser.storage.local.remove(stale)
       await api.runMigrations.sendToBackground()
     }).catch((e) => {
       toast('Failed to import data; see console for details', { type: 'error' })
@@ -108,21 +114,12 @@ function exported(key: string, keyPrefixes: readonly string[]): boolean {
 }
 
 /**
- * The chosen keys and their values.
- *
- * Named first and read second where the browser can list keys without values,
- * so the work text is never brought into this page at all. Where it can't
- * (Firefox before 131), everything is read and then filtered, which is what this
- * always did.
+ * The chosen keys and their values: named first and read second, so the work
+ * text is never brought into this page at all.
  */
 async function readExported(keyPrefixes: readonly string[]): Promise<Record<string, unknown>> {
-  const local = browser.storage.local as typeof browser.storage.local & { getKeys?: () => Promise<string[]> }
-  if (typeof local.getKeys === 'function') {
-    const keys = (await local.getKeys()).filter(key => exported(key, keyPrefixes))
-    return keys.length ? await local.get(keys) : {}
-  }
-  const all = await local.get()
-  return objectMap(all, (k, v) => exported(k, keyPrefixes) ? [k, v] as [any, any] : undefined)
+  const keys = (await storageKeys()).filter(key => exported(key, keyPrefixes))
+  return keys.length ? await browser.storage.local.get(keys) : {}
 }
 
 async function startExport({ keyPrefixes, fileSuffix }: typeof EXPORT_VARIANTS[number]): Promise<void> {

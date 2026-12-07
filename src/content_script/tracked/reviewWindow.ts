@@ -2,7 +2,7 @@ import type { ComputedWindow, Day, ListView, Options, TrackedListsOption } from 
 import type { Work } from '#content_script/blurb.js'
 import type { FilterState } from '#content_script/searchView/engine.ts'
 
-import { copyViews, fromShortId, reviewStart, toShortId, unpackRows, utcToday, windowFromRecords } from '#common'
+import { copyKeysOf, copyViews, fromShortId, reviewStart, toShortId, unpackRows, utcToday, windowFromRecords } from '#common'
 import { recordRuleTiming } from '#content_script/ruleTiming.ts'
 import { readRecords, rewriteStale, worksFromRecords } from '#content_script/searchView/blurbStore.ts'
 import { readStoredLists } from '#content_script/searchView/cache.ts'
@@ -59,7 +59,7 @@ export async function computeWindow(request: WindowRequest): Promise<ReviewWindo
   const start = reviewStart(option)
   const today = utcToday()
 
-  const records = copyViews(lists, await readStoredLists(), start)
+  const records = copyViews(lists, await readStoredLists(copyKeysOf(lists)), start)
 
   const wants = new Map<string, FilterState | null>(lists.map(list => [list.id, filterStateOf(list.filter)]))
   const missing = new Set<string>()

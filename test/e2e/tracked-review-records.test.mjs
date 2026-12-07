@@ -5,7 +5,7 @@ import { after, before, describe, test } from 'node:test'
 
 import { copyKeyOf } from '../../src/common/listLinks.ts'
 import { unpackRows } from '../../src/common/trackedReads.ts'
-import { DIST, ensureBuilt, findChrome, launch, openWindow } from './helpers.mjs'
+import { DIST, ensureBuilt, findChrome, launch, openWindow, storedList } from './helpers.mjs'
 import { linkWrites, persistentMock, relayWrites, rerun, settled, stored } from './trackedPages.mjs'
 import { archiveRoutes, CLOCK_BASE, installClock, listing, MS_PER_DAY, resetWorkIds, reviewDrawn, reviewStatus, statusIs, TODAY, trackedOption, works } from './trackedReview.mjs'
 
@@ -175,7 +175,7 @@ describe('tracked review: from the records', { skip }, () => {
       assert.deepEqual(await shownIds(tab), ids(since + 2, since + 3))
       assert.equal(listRequests(fetched).length, before, 'nothing asked of AO3')
       assert.equal((await stored(tab, 'option.trackedLists')).reviewedThrough, since + 1)
-      const copy = (await stored(tab, 'cache.searchLists'))[copyKeyOf(solo.entry)]
+      const copy = await storedList(tab, copyKeyOf(solo.entry))
       assert.ok(unpackRows(copy.dated.rows).some(row => row.day === since), 'the copy keeps the reviewed days: they are its list\'s')
     }
     finally {
@@ -199,8 +199,8 @@ describe('tracked review: from the records', { skip }, () => {
 
       release()
       const key = copyKeyOf(solo.entry)
-      await tab.waitForFunction(async ([k, after]) => (await browser.storage.local.get('cache.searchLists'))['cache.searchLists'][k]?.dated?.through >= after, {}, [key, TODAY - 1])
-      const copy = (await stored(tab, 'cache.searchLists'))[key]
+      await tab.waitForFunction(([k, after]) => window.__lists.read(k)?.dated?.through >= after, {}, [key, TODAY - 1])
+      const copy = await storedList(tab, key)
       assert.equal(unpackRows(copy.dated.rows).length, solo.works.length, 'every work the list turned up, reviewed days and all')
     }
     finally {

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 
 import { claimRefresh, released } from '../../src/content_script/searchView/listRefresh.ts'
+import { storedList, storeList } from './helpers.mjs'
 import { archiveTab, KEY, liveTitles, loadToRead, PAGES, runToRead, shownTitles, storedClaim, storedSeed, toReadPage, updatingNote, updatingStop } from './markedForLater.mjs'
 import { figures, skip, startOptions, stubArchive, until } from './optionsPage.mjs'
 import { linkWrites, relayWrites } from './trackedPages.mjs'
@@ -268,11 +269,7 @@ describe('Marked for Later: the options page and an AO3 tab share one refresh', 
     const { options, actionsBack } = await missedEnd()
     try {
       // What the refresh stored, which the page does hear.
-      await options.page.evaluate(async (key) => {
-        const lists = (await window.browser.storage.local.get('cache.searchLists'))['cache.searchLists']
-        lists[key] = { ...lists[key], scrapedAt: Date.now() }
-        await window.browser.storage.local.set({ 'cache.searchLists': lists })
-      }, KEY)
+      await storeList(options.page, KEY, { ...await storedList(options.page, KEY), scrapedAt: Date.now() })
       await until('the tile’s actions to be back', actionsBack)
     }
     finally {

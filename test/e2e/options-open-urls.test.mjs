@@ -3,9 +3,9 @@ import { after, before, describe, test } from 'node:test'
 
 import { NO_COPY } from '../../src/options_ui/model/savedListRows.ts'
 import { numbers } from '../facts.mjs'
-import { storedListIds } from './helpers.mjs'
+import { storedList, storedListIds } from './helpers.mjs'
 import { mentions, skip, startOptions, until } from './optionsPage.mjs'
-import { ARCHIVE, keptStore, listingPage, openTab, stored, visit } from './trackedPages.mjs'
+import { ARCHIVE, keptStore, listingPage, openTab, visit } from './trackedPages.mjs'
 
 /** A saved list of each kind the archive has a page for, none of them with a copy yet. */
 const FILTERED = { id: 'b33s', kind: 'works-filter', url: '/tags/Bees/works', title: 'Bees', type: 'tag', entity: 'Bees' }
@@ -140,7 +140,7 @@ describe('options UI — a filtered listing kept from its open URL', { skip }, (
       let kept
       try {
         await visit(tab, link)
-        await until('the copy to be kept', async () => storedListIds((await stored(tab, 'cache.searchLists'))?.[FILTERED_KEY]).length === 2)
+        await until('the copy to be kept', async () => storedListIds(await storedList(tab, FILTERED_KEY)).length === 2)
         kept = await keptStore(tab)
       }
       finally {

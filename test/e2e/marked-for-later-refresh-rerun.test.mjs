@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 
-import { ensureBuilt, findChrome, storedListIds, until } from './helpers.mjs'
+import { ensureBuilt, findChrome, storedList, storedListIds, until } from './helpers.mjs'
 import { archiveTab, KEY, liveTitles, openToRead, shownTitles, storedClaim, storedSeed, toReadPage } from './markedForLater.mjs'
 import { launch, rerun } from './trackedPages.mjs'
 
@@ -57,7 +57,7 @@ describe('Marked for Later: a refresh outlives a re-run', { skip }, () => {
 
       await until('the refresh to end', async () => (await storedClaim(tab))?.outcome)
       assert.equal((await storedClaim(tab)).outcome, 'written', 'the refresh ran to the end')
-      const list = await tab.evaluate(async key => (await window.browser.storage.local.get('cache.searchLists'))['cache.searchLists'][key], KEY)
+      const list = await storedList(tab, KEY)
       assert.deepEqual(storedListIds(list), ['2', '3', '4', '5', '6'], 'the refreshed list is stored, less the work marked read')
       await until('the view to show the refreshed list', async () =>
         JSON.stringify(await shownTitles(tab)) === JSON.stringify(liveTitles().slice(1)))

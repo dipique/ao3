@@ -1,12 +1,20 @@
 import type { BlurbSource } from '#common'
 
-import { cache, parseUser } from '#common'
+import { listKeyIgnoringCase, parseUser } from '#common'
 import { parseWork } from '#content_script/blurb.js'
 import { pristineBlurb, putOnSnapshot } from '#content_script/searchView/cache.ts'
 
 /** Where the Marked for Later list of `userId` is stored, as the list's own page names them. */
 export function markedForLaterKey(userId: string): string {
   return `marked-for-later:${userId}`
+}
+
+/**
+ * The key the Marked for Later list of `userId` is stored under, whatever case
+ * the page that stored it named them in; null while none is stored.
+ */
+export function storedMarkedForLaterKey(userId: string): Promise<string | null> {
+  return listKeyIgnoringCase(markedForLaterKey(userId))
 }
 
 /**
@@ -34,9 +42,7 @@ export function ownMarkedForLaterPage(): string | null {
  * saving a work for later counts as a visit.
  */
 export async function putOnMarkedForLater(userId: string, blurb: HTMLLIElement, src: BlurbSource): Promise<void> {
-  // The key as the list's own page stored it, whatever case it named the reader in.
-  const wanted = markedForLaterKey(userId).toLowerCase()
-  const key = Object.keys(await cache.get('searchLists')).find(stored => stored.toLowerCase() === wanted)
+  const key = await storedMarkedForLaterKey(userId)
   if (!key)
     return
   const work = parseWork(pristineBlurb(blurb), 0)

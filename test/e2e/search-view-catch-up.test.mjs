@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 
-import { ensureBuilt, findChrome, storedListIds, storedLists, until } from './helpers.mjs'
-import { ARCHIVE, blurb, launch, listingPage, openTab, stored, visit } from './trackedPages.mjs'
+import { ensureBuilt, findChrome, storedList, storedListIds, storedLists, until } from './helpers.mjs'
+import { ARCHIVE, blurb, launch, listingPage, openTab, visit } from './trackedPages.mjs'
 
 const chromePath = findChrome()
 const skip = chromePath ? false : 'Chrome not found (set CHROME_PATH to a Chrome/Chromium binary)'
@@ -87,14 +87,14 @@ describe('a filtered listing refreshing only what changed', { skip }, () => {
     return { tab, requests }
   }
 
-  const caughtUp = async tab => (await stored(tab, 'cache.searchLists'))?.[KEY]?.caughtUpAt ?? 0
+  const caughtUp = async tab => (await storedList(tab, KEY))?.caughtUpAt ?? 0
 
   test('reads from the page it is on to the first page wholly older than the copy, and keeps the stored works after them', async () => {
     const { tab, requests } = await open(keptCopy(['103', '104', '105', '106', '107', '108']))
     try {
       await until('the refresh to be stored', async () => await caughtUp(tab) > now)
       assert.deepEqual(pagesAsked(requests), [2], 'page 1 is the page on screen, and page 2 reaches back')
-      assert.deepEqual(storedListIds((await stored(tab, 'cache.searchLists'))[KEY]), LIVE.map(([id]) => id))
+      assert.deepEqual(storedListIds(await storedList(tab, KEY)), LIVE.map(([id]) => id))
     }
     finally {
       await tab.close()
@@ -107,7 +107,7 @@ describe('a filtered listing refreshing only what changed', { skip }, () => {
     try {
       await until('the refresh to be stored', async () => await caughtUp(tab) > now)
       assert.deepEqual(pagesAsked(requests), [2, 3, 4])
-      assert.deepEqual(storedListIds((await stored(tab, 'cache.searchLists'))[KEY]), LIVE.map(([id]) => id))
+      assert.deepEqual(storedListIds(await storedList(tab, KEY)), LIVE.map(([id]) => id))
     }
     finally {
       await tab.close()

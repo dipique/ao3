@@ -1,5 +1,6 @@
 import type { CachedWork, OrphanPlan, WorkTextFailure, WorkTextIndex, WorkTextMeta, WorkTextUsage } from './workText.ts'
 
+import { storageKeys } from '../../common/storageKeys.ts'
 import { planOrphanDiscard, summarizeWorkText, WORK_TEXT_INDEX_KEY, WORK_TEXT_PREFIX, WORK_TEXT_VERSION } from './workText.ts'
 
 /**
@@ -187,15 +188,13 @@ export async function removeWorkTexts(workIds: string[]): Promise<void> {
  * Drop every cached work text — the options page's "Purge cached work text".
  *
  * Sweeps by *key*, not by index, so text left behind by an interrupted write (or
- * by an index that was cleared on its own) goes too. `getKeys` is the cheap way
- * and exists in neither browser's minimum supported version, so the fallback
- * reads the store — which is exactly the read this whole layout exists to avoid,
- * and is why it only happens on an explicit purge.
+ * by an index that was cleared on its own) goes too. The keys are listed by
+ * name, with no text read.
  */
 export async function purgeWorkText(): Promise<WorkTextUsage> {
   return serialized(async () => {
     const usage = summarizeWorkText(await readWorkTextIndex())
-    const keys = (await allStorageKeys()).filter(key => key.startsWith(TEXT_PREFIX))
+    const keys = (await storageKeys()).filter(key => key.startsWith(TEXT_PREFIX))
     await browser.storage.local.remove([...keys, INDEX_KEY])
     return usage
   })
@@ -223,7 +222,7 @@ export async function discardOrphanedWorkText(listed: ReadonlySet<string>): Prom
     const index = await readWorkTextIndex()
     const plan = planOrphanDiscard(index, listed)
 
-    const stray = (await allStorageKeys()).filter(
+    const stray = (await storageKeys()).filter(
       key => key.startsWith(TEXT_PREFIX) && !listed.has(key.slice(TEXT_PREFIX.length)),
     )
     if (!plan.workIds.length && !stray.length)
@@ -235,11 +234,4 @@ export async function discardOrphanedWorkText(listed: ReadonlySet<string>): Prom
     await browser.storage.local.set({ [INDEX_KEY]: index })
     return plan
   })
-}
-
-async function allStorageKeys(): Promise<string[]> {
-  const area = browser.storage.local as typeof browser.storage.local & { getKeys?: () => Promise<string[]> }
-  if (typeof area.getKeys === 'function')
-    return await area.getKeys()
-  return Object.keys(await browser.storage.local.get(null))
 }

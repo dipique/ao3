@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 
-import { DIST, ensureBuilt, findChrome, installMock, launch, storedListIds, storedLists, until } from './helpers.mjs'
+import { allStoredLists, DIST, ensureBuilt, findChrome, installMock, launch, listWrites, seedMisses, storedList, storedListIds, storedLists, storedMisses, until } from './helpers.mjs'
 import { pressFacet, rerun, settled, toastNamed, viewDrawn } from './trackedPages.mjs'
 
 const chromePath = findChrome()
@@ -298,14 +298,7 @@ describe('search read items', { skip }, () => {
   })
 
   test('only the read works are cached, not the history they were found in', async () => {
-    const stored = await tab.evaluate(() => {
-      const writes = window.__writes ?? []
-      let snapshots = null
-      for (let i = writes.length - 1; i >= 0 && !snapshots; i--)
-        snapshots = writes[i]['cache.searchLists'] ?? null
-      return snapshots
-    })
-    assert.ok(stored, 'a snapshot should have been written')
+    const stored = await allStoredLists(tab)
     assert.ok('read-works:me' in stored, 'the snapshot should be keyed read-works:me')
     assert.equal(storedListIds(stored['read-works:me']).length, 2, 'the haystack is not the list')
     // The options page has no `location` and no AO3 document, so everything a
@@ -473,7 +466,7 @@ describe('read list auto-reload', { skip }, () => {
     await tab.evaluateOnNewDocument(installMock, {
       ...seed,
       ...storedLists(stored),
-      ...misses && { 'cache.searchMisses': { 'read-works:me': misses } },
+      ...misses && seedMisses({ 'read-works:me': misses }),
     })
     await tab.goto(HISTORY_URL, { waitUntil: 'domcontentloaded' })
     await tab.addStyleTag({ content: css })
@@ -513,8 +506,7 @@ describe('read list auto-reload', { skip }, () => {
     // the stored blurb, although the page it sits on had to be read to find 3.
     assert.deepEqual((await shownTitles(tab)).sort(), ['Stored work 1', 'Work number 3'])
     assert.ok(listPages.length < PAGES, `read ${listPages.length} of ${PAGES} history pages for one work`)
-    const lists = await lastWrite(tab, 'cache.searchLists')
-    assert.equal(storedListIds(lists['read-works:me']).length, 2, 'the addition is stored with the rest')
+    assert.equal(storedListIds(await storedList(tab, 'read-works:me')).length, 2, 'the addition is stored with the rest')
     await tab.close()
   })
 
@@ -535,16 +527,15 @@ describe('read list auto-reload', { skip }, () => {
     })
     assert.deepEqual(workRequests, ['99'], 'only the work nothing else had')
     assert.deepEqual((await shownTitles(tab)).sort(), ['Stored work 1', 'Stored work 3', 'Work from its own page'])
-    const lists = await lastWrite(tab, 'cache.searchLists')
-    assert.equal(storedListIds(lists['read-works:me']).length, 3, 'and stored, so it isn’t fetched again')
-    assert.equal(await lastWrite(tab, 'cache.searchMisses').then(m => m?.['read-works:me'] ?? ''), '', 'nothing recorded as missing')
+    assert.equal(storedListIds(await storedList(tab, 'read-works:me')).length, 3, 'and stored, so it isn’t fetched again')
+    assert.equal((await storedMisses(tab))['read-works:me'] ?? '', '', 'nothing recorded as missing')
     await tab.close()
   })
 
   test('only a work whose own page fails too is written off, and remembered', async () => {
     const tab = await open({ seed: SEED_WITH_ABSENT, stored: storedReadList(['1', '3'], 25 * HOUR) })
     assert.deepEqual(workRequests, ['99'])
-    assert.equal(await lastWrite(tab, 'cache.searchMisses').then(m => m?.['read-works:me']), '2r', 'work 99, recorded')
+    assert.equal((await storedMisses(tab))['read-works:me'], '2r', 'work 99, recorded')
     await tab.close()
   })
 
@@ -569,11 +560,11 @@ describe('read list auto-reload', { skip }, () => {
     await rerun(tab, () => tab.evaluate(m => browser.storage.local.set({ 'option.workMarks': m }), marks))
     await viewDrawn(tab)
     await until('the pruned list to be written', async () =>
-      storedListIds((await lastWrite(tab, 'cache.searchLists'))?.['read-works:me']).length === 1)
+      storedListIds(await storedList(tab, 'read-works:me')).length === 1)
 
     assert.deepEqual(await shownTitles(tab), ['Stored work 1'], 'gone without a reload')
     assert.deepEqual(listPages, [])
-    const stored = (await lastWrite(tab, 'cache.searchLists'))?.['read-works:me']
+    const stored = await storedList(tab, 'read-works:me')
     assert.deepEqual(storedListIds(stored), ['1'], 'and gone from the stored copy')
     assert.ok(Math.abs(stored.scrapedAt - scrapedAt) < 5000, 'without counting as a reload')
     await tab.close()
@@ -594,9 +585,9 @@ describe('read list auto-reload', { skip }, () => {
     const tab = await open({ seed: SEED_WITH_ABSENT, stored: storedReadList(['1', '3', '99'], 2 * HOUR) })
     await tab.click('.AO3E--search-view--refresh')
     await viewDrawn(tab)
-    await until('the refreshed list to be stored', async () => storedListIds((await lastWrite(tab, 'cache.searchLists'))?.['read-works:me']).includes('1'))
+    await until('the refreshed list to be stored', async () => storedListIds((await listWrites(tab, 'read-works:me')).at(-1)).includes('1'))
     assert.deepEqual(workRequests, ['99'])
-    assert.deepEqual(storedListIds((await lastWrite(tab, 'cache.searchLists'))['read-works:me']).sort(), ['1', '3', '99'], 'still on the stored list')
+    assert.deepEqual(storedListIds(await storedList(tab, 'read-works:me')).sort(), ['1', '3', '99'], 'still on the stored list')
     assert.deepEqual(Object.keys(await lastWrite(tab, 'cache.deletedWorks')), ['2r'], 'recorded as deleted')
     const badged = await tab.evaluate(() =>
       Array.from(document.querySelectorAll('.AO3E--search-view--results > li.blurb'))

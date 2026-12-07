@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
-import { addressOf, aliasOf, copyDateFilterAt, copyOwner, createSavedListsReconciler, FILTERED_LISTING_SOURCE_ID, filteredListing, joinSavedLists, listCopies, moveKeys, planDateFilterSplit, planLetGo, planListingRefile, planRemoveList, planRetitle, planSaveBack, planSavedLists, planSetSince, planStopTracking, planTrack, planTrackCopy, planTrackSearch, planUndoSaveBack, savedListAt, savedListsOf, savedListsWrite, splitDateFilter, storedListRefs, trackedCopyKeys } from '../../src/common/savedLists.ts'
+import { addressOf, aliasOf, copyDateFilterAt, copyOwner, createSavedListsReconciler, FILTERED_LISTING_SOURCE_ID, filteredListing, joinSavedLists, listCopies, moveKeys, planDateFilterSplit, planLetGo, planListingRefile, planRemoveList, planRetitle, planSaveBack, planSavedLists, planSetSince, planStopTracking, planTrack, planTrackCopy, planTrackSearch, planUndoSaveBack, refiledJob, savedListAt, savedListsOf, savedListsWrite, settleKeys, splitDateFilter, storedListRefs, trackedCopyKeys } from '../../src/common/savedLists.ts'
 import { normalizeTrackedUrl, refineLink, sameReading, trackedKey, withDateFilter } from '../../src/common/trackedLists.ts'
 
 const AO3 = 'https://archiveofourown.org'
@@ -1441,21 +1441,30 @@ describe('planListingRefile', () => {
   const NUMBERED = 'works-filter:/collections/yuletide/works?collection_id=1'
   const NUMBERED_EN = 'works-filter:/collections/yuletide/works?collection_id=1&work_search[language_id]=en'
 
-  /** A filtered listing's copy as `cache.searchLists` holds it, read from `listUrl`. */
+  /** A filtered listing's copy as it is stored, read from `listUrl`. */
   const kept = (listUrl, scrapedAt = 1_000) => ({ v: 3, scrapedAt, ids: 'a,b', descriptor: { sourceId: FILTERED_LISTING_SOURCE_ID, label: 'Collection: yuletide', listUrl: `${AO3}${listUrl}` } })
 
   /** A saved list of the collection's, under its default title unless told otherwise. */
   const list = (id, url, fields = {}) => ({ id, kind: 'works-filter', url, title: 'Collection: yuletide', type: 'collection', entity: 'yuletide', ...fields })
 
-  /** The plan, its moves made, and the plan again over what it left, which must change nothing. */
-  function refile(state, searchLists) {
+  /** A store keyed by a copy's key as the plan leaves it. */
+  const refiled = (store, plan) => settleKeys(moveKeys(store, plan.moves), plan.settled)
+
+  /**
+   * The plan, made of the stored lists and of `others`, the keys something
+   * else is kept under; and the plan again over what it left, which must change
+   * nothing.
+   */
+  function refile(state, searchLists, others = []) {
     deepFreeze(searchLists)
-    const first = planListingRefile(state, searchLists)
-    const lists = moveKeys(searchLists, first.moves)
-    const second = planListingRefile(first.state, lists)
+    const first = planListingRefile(state, searchLists, others)
+    const lists = refiled(searchLists, first)
+    const kept = Object.keys(refiled(Object.fromEntries(others.map(key => [key, true])), first))
+    const second = planListingRefile(first.state, lists, kept)
     assert.deepEqual(second.moves, [], 'the second run moves nothing')
+    assert.deepEqual(second.settled, [], 'and settles nothing')
     assert.equal(second.state, first.state, 'and changes no list')
-    return { ...first, searchLists: lists }
+    return { ...first, searchLists: lists, others: kept }
   }
 
   test('a submit\'s copy kept under its number is refiled at its listing\'s address, its filters and all', () => {
@@ -1494,6 +1503,77 @@ describe('planListingRefile', () => {
     const plan = refile(current([], []), { [NUMBERED]: kept(SUBMIT, 1_000), [other]: kept(`${LINK}?collection_id=2`, 2_000) })
     assert.deepEqual(plan.moves, [[other, ADDRESS]])
     assert.deepEqual(Object.keys(plan.searchLists).sort(), [ADDRESS, NUMBERED])
+  })
+
+  test('a refile stopped with its copy at the address and under the number still: the one under the number is let go', () => {
+    const plan = refile(current([], []), { [NUMBERED]: kept(SUBMIT), [ADDRESS]: kept(SUBMIT) }, [NUMBERED])
+    assert.deepEqual(plan.moves, [])
+    assert.deepEqual(plan.settled, [[NUMBERED, ADDRESS]])
+    assert.deepEqual(plan.searchLists, { [ADDRESS]: kept(SUBMIT) })
+    assert.deepEqual(plan.others, [ADDRESS], 'and what was kept under the number follows the copy')
+  })
+
+  test('a copy at the address that was read at another time, or from another address, is another copy: both stay', () => {
+    for (const there of [kept(SUBMIT, 2_000), kept(LINK, 1_000), { ...kept(SUBMIT), descriptor: { ...kept(SUBMIT).descriptor, sourceId: 'text-search' } }]) {
+      const plan = refile(current([], []), { [NUMBERED]: kept(SUBMIT, 1_000), [ADDRESS]: there }, [NUMBERED])
+      assert.deepEqual([plan.moves, plan.settled], [[], []])
+      assert.deepEqual(Object.keys(plan.searchLists), [NUMBERED, ADDRESS])
+      assert.deepEqual(plan.others, [NUMBERED])
+    }
+  })
+
+  test('a refile stopped with its copy moved and something still kept under the number: that follows the copy', () => {
+    const plan = refile(current([], []), { [ADDRESS]: kept(SUBMIT) }, [NUMBERED, 'read-works:me', 'works-filter:elsewhere'])
+    assert.deepEqual(plan.moves, [])
+    assert.deepEqual(plan.settled, [[NUMBERED, ADDRESS]])
+    assert.deepEqual(plan.others.sort(), [ADDRESS, 'read-works:me', 'works-filter:elsewhere'].sort())
+  })
+
+  test('where the address keeps one of its own already, what is under the number is dropped for it', () => {
+    const plan = refile(current([], []), { [ADDRESS]: kept(SUBMIT) }, [NUMBERED, ADDRESS])
+    assert.deepEqual(plan.settled, [[NUMBERED, ADDRESS]])
+    assert.deepEqual(plan.others, [ADDRESS])
+  })
+
+  test('something kept under a number stays there while no copy is at the address, or while its own copy stays under the number', () => {
+    assert.deepEqual(refile(current([], []), {}, [NUMBERED]).settled, [])
+    const both = refile(current([], []), { [ADDRESS]: kept(LINK, 1_000), [NUMBERED]: kept(SUBMIT, 2_000) }, [NUMBERED])
+    assert.deepEqual([both.moves, both.settled], [[], []])
+  })
+
+  test('something kept under a number whose copy is refiled now goes with the move', () => {
+    const plan = refile(current([], []), { [NUMBERED]: kept(SUBMIT) }, [NUMBERED])
+    assert.deepEqual(plan.moves, [[NUMBERED, ADDRESS]])
+    assert.deepEqual(plan.settled, [])
+    assert.deepEqual(plan.others, [ADDRESS])
+  })
+
+  test('and something kept under another number of that listing, with no copy of its own, is settled in the same run', () => {
+    const other = 'works-filter:/collections/yuletide/works?collection_id=2'
+    const plan = refile(current([], []), { [NUMBERED]: kept(SUBMIT) }, [other, other])
+    assert.deepEqual(plan.moves, [[NUMBERED, ADDRESS]])
+    assert.deepEqual(plan.settled, [[other, ADDRESS]])
+    assert.deepEqual(plan.others, [ADDRESS])
+  })
+
+  test('something kept at the address a copy is refiled to now stays there', () => {
+    const plan = refile(current([], []), { [NUMBERED]: kept(SUBMIT) }, [ADDRESS])
+    assert.deepEqual(plan.settled, [])
+    assert.deepEqual(plan.others, [ADDRESS])
+  })
+
+  test('a key of another source is left where it is, whatever follows its source\'s name', () => {
+    const elsewhere = `${'x'.repeat(FILTERED_LISTING_SOURCE_ID.length)}:${LINK}?collection_id=1`
+    const plan = refile(current([], []), { [ADDRESS]: kept(SUBMIT) }, [elsewhere])
+    assert.deepEqual(plan.settled, [])
+    assert.deepEqual(plan.others, [elsewhere])
+  })
+
+  test('what is kept under the key a copy was left at goes to the address ahead of what is kept under another number', () => {
+    const other = 'works-filter:/collections/yuletide/works?collection_id=2'
+    const plan = refile(current([], []), { [NUMBERED]: kept(SUBMIT), [ADDRESS]: kept(SUBMIT) }, [other, NUMBERED])
+    assert.deepEqual(plan.settled, [[NUMBERED, ADDRESS], [other, ADDRESS]])
+    assert.deepEqual(refiled({ [other]: 'another copy\'s', [NUMBERED]: 'the copy\'s own' }, plan), { [ADDRESS]: 'the copy\'s own' })
   })
 
   test('the link\'s list and a submit\'s, one search now, are one list: the link\'s, when nothing else sets them apart', () => {
@@ -1541,6 +1621,46 @@ describe('planListingRefile', () => {
   })
 })
 
+describe('settleKeys', () => {
+  test('an entry under a settled key goes to its address where that holds none, and is dropped where it holds one', () => {
+    const store = { a: 1, b: 2, x: 9, c: 3 }
+    assert.deepEqual(settleKeys(store, [['a', 'y'], ['b', 'x'], ['gone', 'z']]), { y: 1, x: 9, c: 3 })
+  })
+
+  test('the same store when no settled key holds anything', () => {
+    const store = { a: 1 }
+    assert.equal(settleKeys(store, []), store)
+    assert.equal(settleKeys(store, [['gone', 'y']]), store)
+  })
+
+  test('the store given is left as it was', () => {
+    const store = deepFreeze({ a: 1, x: 9 })
+    assert.deepEqual(settleKeys(store, [['a', 'x']]), { x: 9 })
+  })
+
+  test('of two settled keys for one address that holds none, the first is the one kept', () => {
+    assert.deepEqual(settleKeys({ a: 1, b: 2 }, [['a', 'x'], ['b', 'x']]), { x: 1 })
+  })
+})
+
+describe('refiledJob', () => {
+  const job = deepFreeze({ cacheKey: 'from', done: 3, descriptor: { label: 'Yule' } })
+
+  test('a job on a refiled copy names the key the copy went to, and is otherwise as it was', () => {
+    assert.deepEqual(refiledJob(job, [['other', 'x'], ['from', 'to']]), { cacheKey: 'to', done: 3, descriptor: { label: 'Yule' } })
+  })
+
+  test('a job on any other copy is handed back as it is', () => {
+    assert.equal(refiledJob(job, [['other', 'x'], ['to', 'from']]), job)
+    assert.equal(refiledJob(job, []), job)
+  })
+
+  test('so is anything that is no job on a copy', () => {
+    for (const held of [undefined, null, 'from', ['from'], { done: 3 }, { cacheKey: 7 }])
+      assert.equal(refiledJob(held, [['from', 'to'], ['7', 'to']]), held, JSON.stringify(held))
+  })
+})
+
 describe('moveKeys', () => {
   test('each entry under a move\'s first key goes under its second; anything else stays', () => {
     const store = deepFreeze({ a: 1, b: 2, c: 3 })
@@ -1551,6 +1671,13 @@ describe('moveKeys', () => {
     const store = deepFreeze({ a: 1 })
     assert.equal(moveKeys(store, []), store)
     assert.equal(moveKeys(store, [['gone', 'y']]), store)
+  })
+
+  test('every entry is handed back as the object it was, moved or not', () => {
+    const store = deepFreeze({ a: { n: 1 }, b: { n: 2 } })
+    const moved = moveKeys(store, [['a', 'x']])
+    assert.equal(moved.x, store.a)
+    assert.equal(moved.b, store.b)
   })
 })
 
@@ -1563,7 +1690,7 @@ describe('planDateFilterSplit', () => {
   const KEY = 'works-filter:/tags/Bees/works'
 
   const described = (sourceId, listUrl, fields = {}) => ({ sourceId, label: 'Tag: Bees', listUrl, ...fields })
-  /** A copy as `cache.searchLists` holds it, described by `descriptor`. */
+  /** A copy as it is stored, described by `descriptor`. */
   const kept = descriptor => ({ v: 3, scrapedAt: 1_000, ids: 'a,b', ctx: { a: '<p>ctx</p>' }, ...(descriptor ? { descriptor } : {}) })
   const legacy = () => kept(described(FILTERED_LISTING_SOURCE_ID, `${WHOLE}&${DATES}`))
 
@@ -1586,6 +1713,13 @@ describe('planDateFilterSplit', () => {
     assert.deepEqual({ listUrl: descriptor.listUrl, dateFilter: descriptor.dateFilter }, { listUrl: new URL(listing.url, AO3).href, dateFilter: listing.dateFilter })
     assert.equal(addressOf(descriptor.listUrl), addressOf(legacy().descriptor.listUrl))
     assert.equal(sameReading(withDateFilter(descriptor.listUrl, descriptor.dateFilter), legacy().descriptor.listUrl), true, 'still the read it was')
+  })
+
+  test('a copy it leaves alone is handed back as the object it was, beside one it splits', () => {
+    const untouched = kept(described('marked-for-later', `${AO3}/users/me/readings?show=to-read`))
+    const lists = split({ [KEY]: legacy(), 'marked-for-later:me': untouched })
+    assert.notDeepEqual(lists[KEY], legacy())
+    assert.equal(lists['marked-for-later:me'], untouched)
   })
 
   test('every other copy is left as it is: the same object when none needs it', () => {

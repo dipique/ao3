@@ -14,6 +14,8 @@ export const SYNC_META_DEFAULTS: SyncMeta = {
 
   meta: { g: 0, h: '', w: '' },
   base: null,
+  fork: null,
+  seen: null,
   dirty: false,
   dirtySince: 0,
   deviceId: '',

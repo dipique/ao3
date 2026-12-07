@@ -6,7 +6,7 @@ import { after, before, describe, test } from 'node:test'
 import { textSearchKey } from '../../src/common/listLinks.ts'
 import { isoDay } from '../../src/common/trackedLists.ts'
 import { mentions } from '../facts.mjs'
-import { DIST, ensureBuilt, findChrome, installMock, launch, storedListIds, until } from './helpers.mjs'
+import { DIST, ensureBuilt, findChrome, installMock, launch, storedList, storedListIds, until } from './helpers.mjs'
 import { boxAction, boxActions, clickBoxAction, openToolbar, pickSince, pillRow, rerun, settled, SINCE_INPUT, toastNamed } from './trackedPages.mjs'
 
 const chromePath = findChrome()
@@ -147,7 +147,7 @@ describe('the toolbar\'s tracked-list pill', { skip }, () => {
 
   /** The copy stored under `key`, once there is one. */
   const keptCopy = async (tab, key) => {
-    const copyOf = () => tab.evaluate(async k => (await browser.storage.local.get('cache.searchLists'))['cache.searchLists']?.[k] ?? null, key)
+    const copyOf = () => storedList(tab, key)
     await until('the first copy to be kept', copyOf)
     return copyOf()
   }

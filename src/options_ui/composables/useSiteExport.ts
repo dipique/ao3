@@ -5,11 +5,11 @@ import type { ChangeImportProgress, ChangeImportReport } from '#content_script/s
 import type { ExportJobPhase, JobStatus } from '#content_script/siteExport/job.js'
 import type { CachingBuckets, WorkTextUsage } from '#content_script/siteExport/workText.js'
 
-import { alreadyTracked, cache, copyKeyOf, copyOwner, getArchiveLink, joinSavedLists, listCopies, listUrlFor, options, planRemoveList, planTrackCopy, REVIEW_SOURCE_ID, storedListRefs, timeAgo, toast, utcToday } from '#common'
+import { alreadyTracked, cache, copyKeyOf, copyOwner, getArchiveLink, joinSavedLists, listCopies, listUrlFor, options, planRemoveList, planTrackCopy, REVIEW_SOURCE_ID, timeAgo, toast, utcToday } from '#common'
 import { pendingRemovals, retryRemovals as retryListRemovals } from '#content_script/listRemovals.ts'
 import { PAGE_RUN } from '#content_script/pageRun.ts'
 import { blurbOrphans, discardOrphanedBlurbs } from '#content_script/searchView/blurbStore.js'
-import { deleteSnapshot, listSnapshots, snapshotWorkIds } from '#content_script/searchView/cache.js'
+import { deleteSnapshot, listSnapshots, onStoredListsChanged, readStoredListRefs, snapshotWorkIds } from '#content_script/searchView/cache.js'
 import { followState, listStored, sharesRefresh } from '#content_script/searchView/listRefresh.ts'
 import { requestCancel, watchRefresh } from '#content_script/searchView/refreshClaim.ts'
 import { importChanges as replayChangeFile } from '#content_script/siteExport/importChanges.js'
@@ -422,10 +422,9 @@ void loadJob().then(reload)
 
 // A stored list kept or changed by another page — a list opened on AO3 by its
 // own link keeps its copy there — is shown as it now stands.
+onStoredListsChanged(() => void reload())
 cache.addListener((change) => {
-  if ('searchLists' in change)
-    void reload()
-  else if ('markedForLater' in change || 'deletedWorks' in change)
+  if ('markedForLater' in change || 'deletedWorks' in change)
     void countRemovals()
 })
 
@@ -588,7 +587,7 @@ export function useSiteExport() {
      * does the work text, as `deleteList` leaves it.
      */
     async removeListCopies(id: string) {
-      const keys = listCopies(savedLists.current(), id, storedListRefs(await cache.get('searchLists')))
+      const keys = listCopies(savedLists.current(), id, await readStoredListRefs())
       const row = savedRows.value.find(one => one.id === id)
       const name = row?.title || row?.placeholder || ''
       await forget(keys)
@@ -602,7 +601,7 @@ export function useSiteExport() {
      * the background would make a list of its own.
      */
     async removeList(id: string) {
-      const { dropCopies } = planRemoveList(savedLists.current(), id, storedListRefs(await cache.get('searchLists')))
+      const { dropCopies } = planRemoveList(savedLists.current(), id, await readStoredListRefs())
       await forget(dropCopies)
       const before = savedLists.current()
       savedLists.apply(before, planRemoveList(before, id, []).state)

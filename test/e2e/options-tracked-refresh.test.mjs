@@ -4,6 +4,7 @@ import { after, before, describe, test } from 'node:test'
 import { copyKeyOf } from '../../src/common/listLinks.ts'
 import { copyQuery, packRows } from '../../src/common/trackedReads.ts'
 import { SCAN_REFRESH_TIP, settledWords } from '../../src/options_ui/model/savedListRows.ts'
+import { seedLists, storedList } from './helpers.mjs'
 import { mentions, skip, startOptions, stubArchive, until } from './optionsPage.mjs'
 import { archiveAnswers, listing, readsOf, resetWorkIds, series, TODAY, trackedOption } from './trackedReview.mjs'
 
@@ -43,7 +44,7 @@ describe('options UI — a tracked list\'s Refresh list', { skip }, () => {
       seed: {
         'option.user': { userId: 'me' },
         'option.trackedLists': trackedOption([alpha], { reviewedThrough: since - 1 }),
-        'cache.searchLists': { [key]: copy },
+        ...seedLists({ [key]: copy }),
       },
       hash: '#saved-lists',
       viewport: { width: 1440, height: 900 },
@@ -52,7 +53,7 @@ describe('options UI — a tracked list\'s Refresh list', { skip }, () => {
     try {
       const row = await options.savedListDetails('alpha')
       await options.press(await options.action(row, 'refresh'))
-      const stored = () => options.page.evaluate(async k => (await window.browser.storage.local.get('cache.searchLists'))['cache.searchLists'][k], key)
+      const stored = () => storedList(options.page, key)
       await until('the copy to be complete through yesterday', async () => (await stored())?.dated.through === TODAY - 1)
       const asked = readsOf(fetched).filter(read => read.list === '/tags/alpha/works')
       assert.deepEqual(asked.map(read => [read.from, read.page]), [[TODAY - 2, 1]], 'read from the day after the copy is complete through')
@@ -73,11 +74,11 @@ describe('options UI — a tracked list\'s Refresh list', { skip }, () => {
     viewport: { width: 1440, height: 900 },
     prepare: page => stubArchive(page, async url => archiveAnswers({ fixtures, fetched })(new URL(url))),
   })
-  const storedCopy = (options, k = key) => options.page.evaluate(async one => (await window.browser.storage.local.get('cache.searchLists'))['cache.searchLists']?.[one], k)
+  const storedCopy = (options, k = key) => storedList(options.page, k)
   const askedSince = (from, list = '/tags/alpha/works') => readsOf(fetched.slice(from)).filter(read => read.list === list)
 
   test('Full refresh reads the list again from the day it is tracked from, keeping every work', async () => {
-    const options = await openWith({ 'cache.searchLists': { [key]: copy } })
+    const options = await openWith(seedLists({ [key]: copy }))
     try {
       const before = fetched.length
       const row = await options.savedListDetails('alpha')
@@ -107,7 +108,7 @@ describe('options UI — a tracked list\'s Refresh list', { skip }, () => {
   })
 
   test('a tracked list\'s row says how far its stored copy is complete', async () => {
-    const options = await openWith({ 'cache.searchLists': { [key]: copy } })
+    const options = await openWith(seedLists({ [key]: copy }))
     try {
       const row = await options.savedListDetails('alpha')
       const offline = await row.$eval('[data-saved-list-part="details"] section', el => el.textContent)
@@ -133,14 +134,14 @@ describe('options UI — a tracked list\'s Refresh list', { skip }, () => {
   })
 
   test('Reset list data deletes the copy, and the next refresh reads the list from the day it is tracked from', async () => {
-    const options = await openWith({ 'cache.searchLists': { [key]: copy } })
+    const options = await openWith(seedLists({ [key]: copy }))
     try {
       const row = await options.savedListDetails('alpha')
       const reset = await options.action(row, 'remove-copy')
       await options.press(reset)
       await until('it to ask', () => reset.evaluate(el => el.hasAttribute('data-armed')))
       await options.press(reset)
-      await until('the copy to go', async () => (await storedCopy(options)) === undefined)
+      await until('the copy to go', async () => (await storedCopy(options)) === null)
       const before = fetched.length
       await options.press(await options.action(await options.savedListDetails('alpha'), 'refresh'))
       await until('a copy to be kept again', async () => (await storedCopy(options))?.dated?.through === TODAY - 1)

@@ -4,12 +4,12 @@ import type { BackupKind, HeldAnswer, SetSyncResult } from './api.ts'
 import type { Options } from './options.ts'
 import type { Manifest, UsagePart } from './syncCodec.ts'
 import type { CopyFound, Inconsistency } from './syncConsistency.ts'
-import type { Question } from './syncDecide.ts'
-import type { AgreedSettings, SyncMeta, SyncPause } from './syncMeta.ts'
+import type { Lineage, Question, Seen } from './syncDecide.ts'
+import type { AgreedSettings, ForkCopy, ForkPoint, SeenRecord, SyncMeta, SyncPause } from './syncMeta.ts'
 
-import { buildLocalUpdate, canonicalStringify, decode, diffChunks, diffOptions, encode, hash, lineOf, MANIFEST_KEY, pruneToSynced, QUOTA_BYTES, splitUsage, SYNC_SCHEMA_VERSION } from './syncCodec.ts'
+import { buildLocalUpdate, canonicalStringify, decode, diffChunks, diffOptions, encode, hash, lineOf, MANIFEST_KEY, pruneToSynced, QUOTA_BYTES, splitUsage, SYNC_SCHEMA_VERSION, syncedKeys } from './syncCodec.ts'
 import { answerRefusal, checkCopy, foundOf, nextInconsistency, ownCopyReplaces, recheckIn } from './syncConsistency.ts'
-import { decideFirstPull, decidePull, decidePush, questionGone, refuseUnbacked, uploadId, uploadLine, weighCopy, writerToken } from './syncDecide.ts'
+import { countAlike, decideFirstPull, decidePull, decidePush, deviceOf, heldByBoth, holdsAll, joinSeen, questionGone, refuseUnbacked, sameUpload, seenFrom, seenOf, settingsHolding, uploadId, uploadLine, uploadSeen, weighCopy, writerToken } from './syncDecide.ts'
 import { assessPull } from './syncGuard.ts'
 import { mergeSynced } from './syncMerge.ts'
 
@@ -37,6 +37,8 @@ const DEBOUNCE_MIN = 1
 const MAX_WAIT_MS = 5 * 60_000
 const PULL_RETRY_MIN = 0.25
 const MAX_PULL_RETRIES = 3
+/** How many copies a browser keeps the settings of, to merge against. */
+const FORKS_KEPT = 8
 
 const isChunkKey = (k: string) => /^o\d+$/.test(k)
 
@@ -225,7 +227,7 @@ export function createSyncEngine(deps: SyncDeps) {
       const keys = Object.keys(items).filter(k => k === MANIFEST_KEY || isChunkKey(k))
       if (keys.length)
         await sync.remove(keys)
-      await meta.set({ meta: { g: 0, h: '', w: '' }, base: null, dirty: false, dirtySince: 0, lastError: '', lastSyncAt: 0 })
+      await meta.set({ meta: { g: 0, h: '', w: '' }, base: null, fork: null, seen: null, deviceId: randomId(), dirty: false, dirtySince: 0, lastError: '', lastSyncAt: 0 })
       await noteCopy(NONE)
     })
   }
@@ -383,7 +385,7 @@ export function createSyncEngine(deps: SyncDeps) {
    * it replaced is over.
    */
   async function push({ force = false, over, fresh = false }: { force?: boolean, over?: Manifest, fresh?: boolean } = {}): Promise<void> {
-    const { enabled, meta: agreed, pause, staleBuild, inconsistent } = await meta.get(['enabled', 'meta', 'pause', 'staleBuild', 'inconsistent'])
+    const { enabled, meta: agreed, base, fork, seen, pause, staleBuild, inconsistent } = await meta.get(['enabled', 'meta', 'base', 'fork', 'seen', 'pause', 'staleBuild', 'inconsistent'])
     if (!enabled || staleBuild)
       return
     // While the reader is asked whether to take the synced settings, pushing would answer for them.
@@ -396,9 +398,14 @@ export function createSyncEngine(deps: SyncDeps) {
     const pruned = pruneToSynced(opts, defaults)
     const localHash = hash(canonicalStringify(pruned))
     const remote = await readManifest()
+    const device = await getDeviceId()
+    const { kept, holds, lineage } = placed(fork, seen, base, agreed, device, remote)
 
-    let decision = decidePush(agreed, remote, localHash, version())
-    if ((force || fresh) && decision === 'pull')
+    let decision = decidePush(agreed, remote, localHash, version(), lineage)
+    if ((force || fresh) && (decision === 'pull' || decision === 'merge'))
+      decision = 'push'
+    // This browser's own upload, which can no longer be read whole, is sent again.
+    if (decision === 'noop' && remote && ownUpload(remote, agreed, device) && (await checkCopy(await sync.get(null), version())).read === 'partial')
       decision = 'push'
     logger.log('push decision', decision)
     if (decision === 'blocked') {
@@ -416,17 +423,25 @@ export function createSyncEngine(deps: SyncDeps) {
       }
       return
     }
-    if (decision === 'pull') {
+    if (decision === 'pull' || decision === 'merge') {
       await pull()
       return
     }
 
-    const device = await getDeviceId()
     const token = writerToken(device, randomId())
     const newGen = Math.max(agreed.g, remote?.g ?? 0, over?.g ?? 0) + 1
     const id = fresh ? newCopyId(device) : uploadId(agreed, over ?? remote, force, () => newCopyId(device), version())
     const line = uploadLine(agreed, force ? { upload: { g: newGen, w: token }, over: over ?? {} } : undefined)
-    const { chunks, manifest } = await encode(opts, defaults, newGen, token, version(), id, line)
+    // Settings chosen over a copy, or sent in place of one that can't be read,
+    // were built on no copy another browser holds: they start from themselves,
+    // and count as this browser's own though they are the ones it agreed on.
+    // Otherwise only an upload that carries changes of this browser's own
+    // counts as its latest: a merge, or settings sent again, holds what it
+    // was made from.
+    const chosen = force || fresh
+    const sent = uploadSeen(holds, chosen || localHash !== agreed.h ? { device, g: newGen } : undefined)
+    const copies = keeping([{ c: sent.c, settings: pruned }], chosen ? [] : kept)
+    const { chunks, manifest } = await encode(opts, defaults, newGen, token, version(), id, line, { ...(copies.length > 1 ? { f: copies.slice(1).map(copy => copy.c) } : {}), ...sent })
 
     const currentItems = await sync.get(null)
     const { toSet, toRemove } = diffChunks(pickChunks(currentItems), chunks)
@@ -451,6 +466,8 @@ export function createSyncEngine(deps: SyncDeps) {
       await meta.set({
         meta: { g: newGen, h: localHash, w: token, ...(id ? { i: id } : {}), ...line },
         base: { v: version(), settings: pruned },
+        fork: { v: version(), at: token, copies },
+        seen: { ...sent, at: token },
         dirty: false,
         dirtySince: 0,
         lastError: '',
@@ -477,13 +494,15 @@ export function createSyncEngine(deps: SyncDeps) {
    * its turn.
    */
   async function pull({ acceptLoss = false, firstBackup, daily = true, items: read }: { acceptLoss?: boolean, firstBackup?: BackupRecord, daily?: boolean, items?: Record<string, unknown> } = {}): Promise<void> {
-    const { enabled, meta: agreed, base, pause, staleBuild, inconsistent, lastError, dirtySince } = await meta.get(['enabled', 'meta', 'base', 'pause', 'staleBuild', 'inconsistent', 'lastError', 'dirtySince'])
+    const { enabled, meta: agreed, base, fork, seen, pause, staleBuild, inconsistent, lastError, dirtySince } = await meta.get(['enabled', 'meta', 'base', 'fork', 'seen', 'pause', 'staleBuild', 'inconsistent', 'lastError', 'dirtySince'])
     if (!enabled || staleBuild)
       return
 
     const items = read ?? await sync.get(null)
     const remote = (items[MANIFEST_KEY] as Manifest | undefined) ?? null
-    const decision = decidePull(agreed, remote, version())
+    const device = await getDeviceId()
+    const { kept, holds, lineage } = placed(fork, seen, base, agreed, device, remote)
+    const decision = decidePull(agreed, remote, version(), lineage)
     // A copy at another sync version isn't read whole: an older one is never
     // taken, a newer one pauses sync. Nothing at this version is left to wait on.
     if (decision === 'blocked' || decision === 'wait' || !remote)
@@ -504,18 +523,43 @@ export function createSyncEngine(deps: SyncDeps) {
     // A copy at this build's version: whatever paused for versions is over.
     if (isVersionPause(pause))
       await meta.set({ pause: null })
+    // An upload of this browser's settings as they stand, sent in its turn, as
+    // any upload is, and marked unsent, so that it is sent again if it fails.
+    const owe = async (): Promise<void> => {
+      await meta.set({ dirty: true, dirtySince: dirtySince || now() })
+      await scheduleAlarm()
+      logger.log('this browser\'s settings are to be sent again')
+    }
     if (decision === 'noop') {
       // The copy another browser started gave way to this browser's own: there
       // is nothing left to answer, and what was edited meanwhile can go out.
-      if (questionGone(pause, agreed, remote, await getDeviceId())) {
+      if (questionGone(pause, agreed, remote, device)) {
         await meta.set({ pause: null })
         logger.log('the synced copy asked about gave way to this browser\'s own')
         if ((await meta.get(['dirty'])).dirty)
           await scheduleAlarm()
       }
+      // This browser's own upload, read partial: it was sent whole, so parts
+      // of another upload have been written over it, or its own were lost.
+      // No browser can read it, and only this one knows nobody is still
+      // sending it. Still so after a few reads, it is sent again.
+      else if (remote && ownUpload(remote, agreed, device) && !isQuestion(pause)) {
+        if ((await checkCopy(items, version())).read !== 'partial')
+          pullRetries = 0
+        else if (await readAgain())
+          await owe()
+      }
       await seedBase(remote)
       return
     }
+    // This browser's settings are to go up again: for the copy's writer to
+    // merge, or over a copy they already hold or can't be merged with. Nothing
+    // is owed while the reader has a question to answer; and where they have
+    // just taken the synced settings, the copy is applied instead, as the
+    // answer said.
+    const owes = decision === 'push' && !acceptLoss
+    if (owes && isQuestion(pause))
+      return
     // The copy already asked about: nothing new to assess until something newer
     // arrives. Its parts can still change under it: once it has been read
     // partial it is read again, and read whole it ends the record.
@@ -537,18 +581,18 @@ export function createSyncEngine(deps: SyncDeps) {
       // incomplete / corrupt: usually a half-propagated chunk set — retry
       // briefly, and read it again once it has been waited on. The record
       // says so past the wait; there is no error to report before then.
-      if (pullRetries < MAX_PULL_RETRIES) {
-        pullRetries++
-        await alarms.create(ALARM_PULL_RETRY, { delayInMinutes: PULL_RETRY_MIN })
-        logger.log('pull incomplete, retry', pullRetries)
-      }
-      else {
-        pullRetries = 0
-        logger.log('pull incomplete, waiting on the rest')
-      }
+      // Parts of two uploads that crossed make no whole copy, and none is
+      // coming: the upload owed over them makes one.
+      if (await readAgain() && owes)
+        await owe()
       return
     }
     pullRetries = 0
+    // Owed over a copy read whole: one still arriving is left to arrive.
+    if (owes) {
+      await owe()
+      return
+    }
 
     await deps.prePull?.()
     const current = await deps.readOptions()
@@ -563,7 +607,7 @@ export function createSyncEngine(deps: SyncDeps) {
     // differ, the reader chooses. The question stands in for the deletion
     // guard, and nothing is applied or pushed until it is answered. Every
     // outcome agrees on the copy's ID.
-    const weight = weighCopy(agreed, remote!, await getDeviceId())
+    const weight = weighCopy(agreed, remote!, device)
     if (weight.weigh !== 'update' && !acceptLoss) {
       const first = decideFirstPull(current, result.options, defaults, remote!.k)
       if (first.kind === 'send') {
@@ -590,12 +634,36 @@ export function createSyncEngine(deps: SyncDeps) {
     // An update to the copy agreed with, reaching a browser that holds edits
     // it hasn't sent: they are replayed over it, against the settings both
     // agreed on (see syncMerge.ts), where the update alone would replace them.
-    // A browser keeping none it can use is replaced. A copy the reader was
-    // asked about and took replaces, as the question said it would.
-    const mine = weight.weigh === 'update' && !acceptLoss && hashOf(pruneToSynced(current, defaults)) !== agreed.h
-      ? agreedSettings(base, agreed.h)
+    // A browser keeping none it can use is replaced. A copy made beside this
+    // browser's settings is merged with them against the settings that hold
+    // just what both do, so what this browser changed since is replayed, sent
+    // or not. A copy the reader was asked about and took replaces, as the
+    // question said it would.
+    const sent = agreedSettings(base, agreed.h)
+    const taken = seenOf(remote!)
+    // Kept copies are whole settings, and merge as this browser's own do: the
+    // options no browser syncs are its own throughout.
+    const whole = (settings: Partial<Options>): Options => buildLocalUpdate(settings, defaults, current, syncedKeys(defaults))
+    const against = decision === 'merge' && !acceptLoss && weight.weigh === 'update'
+      ? settingsHolding(heldByBoth(holds.c, taken.c), kept, (base, one, other) => pruneToSynced(mergeSynced({ base, local: whole(one), remote: whole(other), defaults }), defaults)) ?? null
       : null
-    const desired = mine ? mergeSynced({ base: mine, local: current, remote: incoming, defaults }) : incoming
+    const merges = against !== null
+    const common = acceptLoss || weight.weigh !== 'update'
+      ? null
+      : merges
+        ? against
+        : hashOf(pruneToSynced(current, defaults)) !== agreed.h ? sent : null
+    const desired = common ? mergeSynced({ base: common, local: current, remote: incoming, defaults }) : incoming
+    // What the two uploads come to, this browser's unsent edits left out:
+    // those are the settings a merge agrees on, so that an update arriving
+    // before its upload replays the unsent edits alone, over a copy that
+    // holds both uploads already. A browser that kept no settings of its own
+    // upload has no telling them apart, and counts them as sent.
+    const joined = !merges
+      ? incoming
+      : sent
+        ? mergeSynced({ base: against, local: whole(sent), remote: incoming, defaults })
+        : desired
 
     // An update that would take away a large share of the rules, marked works or
     // text replacements waits for the reader — see syncGuard.ts for why no key
@@ -633,31 +701,46 @@ export function createSyncEngine(deps: SyncDeps) {
     //
     // It is the copy that is agreed on, not what this browser holds once the
     // pull has written: what differs then is still unsent, and goes out as the
-    // next upload. That is the edits a merge kept, and an edit the reader made
-    // while the pull was at work.
-    const agreedOn = pruneToSynced(incoming, defaults)
-    const kept = hashOf(pruneToSynced(await deps.readOptions(), defaults)) !== hashOf(agreedOn)
+    // next upload. That is the unsent edits kept, and an edit the reader made
+    // while the pull was at work. A merge of two uploads is owed an upload
+    // whatever it kept: until one holds both, a browser that holds either
+    // can't place the other.
+    const copy = pruneToSynced(incoming, defaults)
+    const agreedOn = merges ? pruneToSynced(joined, defaults) : copy
+    const holding = merges ? joinSeen(holds, taken) : taken
+    // Copies kept before a *Keep*, or under another count, are of settings the
+    // copy taken wasn't made from. Nor is one that holds an upload this
+    // browser's settings no longer do, the copy having replaced them.
+    const carried = sameUpload(agreed.p, remote!.p) && countAlike(holds, taken)
+      ? kept.filter(earlier => holdsAll(holding.c, earlier.c))
+      : []
+    const unsent = merges || hashOf(pruneToSynced(await deps.readOptions(), defaults)) !== hashOf(agreedOn)
     await meta.set({
-      meta: { g: remote!.g, h: hashOf(agreedOn), w: remote!.w, ...(weight.id ? { i: weight.id } : {}), ...lineOf(remote!) },
+      // A copy taken from a generation behind this browser's own leaves its
+      // generation where it was, so each upload it makes is past its last.
+      meta: { g: Math.max(agreed.g, remote!.g), h: hashOf(agreedOn), w: remote!.w, ...(weight.id ? { i: weight.id } : {}), ...lineOf(remote!) },
       base: { v: version(), settings: agreedOn },
-      ...(kept ? { dirty: true, dirtySince: dirtySince || now() } : { dirty: false, dirtySince: 0 }),
+      fork: { v: version(), at: remote!.w, copies: keeping([...(merges ? [{ c: holding.c, settings: agreedOn }] : []), { c: taken.c, settings: copy }], carried) },
+      seen: { ...holding, at: remote!.w },
+      ...(unsent ? { dirty: true, dirtySince: dirtySince || now() } : { dirty: false, dirtySince: 0 }),
       lastError: '',
       lastSyncAt: now(),
       ...(isQuestion(pause) ? { pause: null } : {}),
     })
-    if (kept)
+    if (unsent)
       await scheduleAlarm()
-    logger.log(kept ? 'pull ok, with edits still to send, gen' : 'pull ok, gen', remote!.g)
+    logger.log(unsent ? 'pull ok, with an upload still to make, gen' : 'pull ok, gen', remote!.g)
   }
 
   async function enable(): Promise<SetSyncResult> {
-    await getDeviceId()
     // Forget any prior agreement, so the first pull weighs the cloud copy
     // against this browser's settings afresh. The ID turning sync off gave
     // this browser stays: it seeds under it, or takes the ID of whichever copy
-    // it joins, and keeps it over a copy that has none.
+    // it joins, and keeps it over a copy that has none. It writes under a new
+    // device ID: the settings it holds now may hold none of its own earlier
+    // uploads, which its next would otherwise be counted as built on.
     const { meta: { i } } = await meta.get(['meta'])
-    await meta.set({ enabled: true, meta: { g: 0, h: '', w: '', ...(i ? { i } : {}) }, base: null, lastError: '', pause: null })
+    await meta.set({ enabled: true, deviceId: randomId(), meta: { g: 0, h: '', w: '', ...(i ? { i } : {}) }, base: null, fork: null, seen: null, lastError: '', pause: null })
     await noteCopy(NONE)
 
     const remote = await readManifest()
@@ -693,7 +776,7 @@ export function createSyncEngine(deps: SyncDeps) {
     await alarms.clear(ALARM_PULL_RETRY)
     await noteCopy(NONE)
     const { meta: agreed } = await meta.get(['meta'])
-    await meta.set({ enabled: false, dirty: false, dirtySince: 0, pause: null, meta: { ...agreed, i: newCopyId(await getDeviceId()) }, base: null })
+    await meta.set({ enabled: false, dirty: false, dirtySince: 0, pause: null, meta: { ...agreed, i: newCopyId(await getDeviceId()) }, base: null, fork: null, seen: null })
     // Cloud data is intentionally left intact — clearing would wipe other devices.
     return { ok: true }
   }
@@ -827,6 +910,59 @@ export function createSyncEngine(deps: SyncDeps) {
    */
   function agreedSettings(base: AgreedSettings | null, agreedHash: string): Partial<Options> | null {
     return base && base.v === version() && hashOf(base.settings) === agreedHash ? base.settings : null
+  }
+
+  /**
+   * A copy read partial is read again shortly, a few times over: its parts
+   * may still be arriving. Answers whether those reads are used up.
+   */
+  async function readAgain(): Promise<boolean> {
+    if (pullRetries < MAX_PULL_RETRIES) {
+      pullRetries++
+      await alarms.create(ALARM_PULL_RETRY, { delayInMinutes: PULL_RETRY_MIN })
+      logger.log('pull incomplete, retry', pullRetries)
+      return false
+    }
+    pullRetries = 0
+    logger.log('pull incomplete, waiting on the rest')
+    return true
+  }
+
+  /** Is `copy` the upload this browser agrees with, and one it wrote itself? */
+  function ownUpload(copy: Manifest, agreed: SyncMeta['meta'], device: string): boolean {
+    return copy.w === agreed.w && deviceOf(copy.w) === device
+  }
+
+  /** The copies kept once `latest` are: those, then `earlier`, one for each set of uploads held, as many as are kept. */
+  function keeping(latest: ForkCopy[], earlier: ForkCopy[]): ForkCopy[] {
+    const copies: ForkCopy[] = []
+    for (const copy of [...latest, ...earlier]) {
+      if (!copies.some(kept => holdsAll(kept.c, copy.c) && holdsAll(copy.c, kept.c)))
+        copies.push(copy)
+    }
+    return copies.slice(0, FORKS_KEPT)
+  }
+
+  /**
+   * What places a synced copy beside this browser: the uploads its settings
+   * hold (`holds`), the copies it keeps to merge against (`kept`), and the
+   * two as the decisions read them. What it kept beside another agreement
+   * than the one it holds now is of settings a build that keeps none has
+   * since replaced. The upload agreed with says what it holds where `copy`,
+   * the synced copy as just read, is still that upload; otherwise the count
+   * starts from it. And the settings kept as agreed on stand in for the
+   * copies: a browser that last agreed on a build that kept none shared
+   * those last.
+   */
+  function placed(fork: ForkPoint | null, seen: SeenRecord | null, base: AgreedSettings | null, agreed: SyncMeta['meta'], device: string, copy: Manifest | null): { kept: ForkCopy[], holds: Seen, lineage: Lineage } {
+    const holds: Seen = seen && seen.at === agreed.w
+      ? { ...(seen.e ? { e: seen.e } : {}), c: seen.c, ...(seen.merged ? { merged: true } : {}) }
+      : copy && copy.w === agreed.w && copy.v === version() ? seenOf(copy) : seenFrom(agreed)
+    const settings = agreedSettings(base, agreed.h)
+    const kept = fork?.v === version() && fork.at === agreed.w
+      ? fork.copies
+      : settings && agreed.g > 0 ? [{ c: holds.c, settings }] : []
+    return { kept, holds, lineage: { device, forks: kept.map(copy => copy.c), seen: holds } }
   }
 
   async function currentHash(): Promise<string> {

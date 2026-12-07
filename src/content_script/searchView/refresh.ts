@@ -10,6 +10,7 @@ import { readCopyCatchUp, readSnapshot, snapshotSize, writeSnapshot } from './ca
 import { isDeletedEntry, keepDeletedWorks } from './deletedWorks.ts'
 import { trustedButForAge } from './freshness.ts'
 import { mergeRefresh } from './partials.ts'
+import { isCopyBegunOver } from './readDate.ts'
 import { detectPageCount, detectResultCount, fetchPageDoc, landedBeforeAbort, MAX_SCANNED_PAGES, scrapeListing } from './scrape.ts'
 
 /**
@@ -189,7 +190,7 @@ async function keepLanded(opts: {
 }): Promise<void> {
   const { cacheKey, descriptor, landed, began, select, ceiling, onPersist } = opts
   const previous = await readSnapshot(cacheKey)
-  if (previous?.scrapedAt !== began)
+  if (!isCopyBegunOver(began, previous))
     return
   const carried = previous?.works ?? []
   const listed = landed.filter(work => !isDeletedEntry(work))

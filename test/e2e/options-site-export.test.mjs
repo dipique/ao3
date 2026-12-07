@@ -17,7 +17,7 @@ import { CONFIRM_MS } from '../../src/options_ui/model/confirmInPlace.ts'
 import { jobVerb } from '../../src/options_ui/model/jobView.ts'
 import { PROFILE_LISTS } from '../../src/options_ui/model/profileLists.ts'
 import { COPY_RESET, NEEDS_VISIT_NOTE, OFFLINE_OFF } from '../../src/options_ui/model/savedListRows.ts'
-import { liveElements, serveDir, storedListIds, storedLists } from './helpers.mjs'
+import { allStoredLists, listWrites, liveElements, serveDir, storedList, storedListIds, storedLists } from './helpers.mjs'
 import { captureDownloads, figures, mentions, skip, stubArchive as standInForArchive, startOptions, until } from './optionsPage.mjs'
 import { menuRows, openMenu, pickRow } from './trackedPages.mjs'
 
@@ -433,10 +433,7 @@ describe('options UI — site export', { skip }, () => {
 
   test('"Refresh list" re-scrapes the listing and its saved-work index', async () => {
     await pressInTile('refresh')
-    await until('the snapshot to be rewritten', async () => {
-      const lists = await lastWrite('cache.searchLists')
-      return storedListIds(lists?.[CACHE_KEY]).length === 3
-    })
+    await until('the snapshot to be rewritten', async () => storedListIds((await listWrites(options.page, CACHE_KEY)).at(-1)).length === 3)
     // Marked for Later owns a side table, and a refresh has to carry it along.
     const marked = await lastWrite('cache.markedForLater')
     assert.equal(marked.userId, 'tester')
@@ -1905,7 +1902,7 @@ describe('options UI — site export', { skip }, () => {
     await options.press(removeOld)
     await until('it to ask', () => armed(removeOld))
     await until('it to stop asking', async () => !(await armed(removeOld)), CONFIRM_MS * 4)
-    assert.ok(OLD_KEY in await options.stored('cache.searchLists'), 'asking must not remove anything')
+    assert.ok(await storedList(options.page, OLD_KEY), 'asking must not remove anything')
 
     // The tile's first press arms Remove, which says what it keeps, and
     // removes nothing; the second removes the copy, and only the copy.
@@ -1913,12 +1910,12 @@ describe('options UI — site export', { skip }, () => {
     const remove = await options.menuItem('remove')
     await until('the first press to arm it', () => armed(remove))
     assert.ok(mentions(await options.name(remove), COPY_RESET.whatAny), 'it says what it does')
-    assert.ok(CACHE_KEY in await options.stored('cache.searchLists'), 'arming must not remove anything')
+    assert.ok(await storedList(options.page, CACHE_KEY), 'arming must not remove anything')
 
     const textBefore = await options.stored('workTextIndex')
     await options.press(remove)
-    await until('the copy to go', async () => !(CACHE_KEY in await options.stored('cache.searchLists')))
-    const snapshots = await options.stored('cache.searchLists')
+    await until('the copy to go', async () => !await storedList(options.page, CACHE_KEY))
+    const snapshots = await allStoredLists(options.page)
     assert.deepEqual(Object.keys(snapshots), [OLD_KEY], 'only the copy asked for goes')
     await until('the tile to say how a copy is kept', async () => mentions(await tileText(), PROFILE_LISTS.find(list => list.id === TILE).empty))
 
@@ -1978,12 +1975,11 @@ describe('options UI — site export', { skip }, () => {
       return {
         index: store.workTextIndex,
         texts: Object.keys(store).filter(key => key.startsWith('workText.')),
-        lists: Object.keys(store['cache.searchLists']),
       }
     })
     assert.deepEqual(left.index, {})
     assert.deepEqual(left.texts, [], 'the text goes with the index entry')
-    assert.deepEqual(left.lists, [OLD_KEY], 'the list that is left is untouched')
+    assert.deepEqual(Object.keys(await allStoredLists(page)), [OLD_KEY], 'the list that is left is untouched')
 
     // Nothing to offer any more, which is the other half of the button's state.
     await until('the discard to switch itself off', async () => !(await offered()))
@@ -2246,7 +2242,7 @@ describe('options UI — site export, one job at a time', { skip }, () => {
     await until('it to ask', () => armed(remove))
     await options.press(remove)
     await until('the job to be discarded', async () => await options.stored('siteExportJob') === null)
-    await until('the copy to go', async () => !(OTHER in await options.stored('cache.searchLists')))
+    await until('the copy to go', async () => !await storedList(options.page, OTHER))
     await until('its row to go', async () => !(await options.savedListIds()).includes(ROWS[OTHER]))
   })
 
@@ -2343,7 +2339,7 @@ describe('options UI — a job on an older sort order of a saved list\'s search'
       await options.press(remove)
     }
     await options.saved()
-    const stored = await options.stored('cache.searchLists')
+    const stored = await allStoredLists(options.page)
     assert.ok(NEWER in stored && OLDER in stored, 'both copies stay')
     assert.ok((await options.stored('option.savedLists')).lists[LIST], 'and so does the list')
     assert.equal(await jobState(), 'running')
@@ -2358,7 +2354,7 @@ describe('options UI — a job on an older sort order of a saved list\'s search'
     await options.press(remove)
     await until('the job to be discarded', async () => await options.stored('siteExportJob') === null)
     await until('both copies to go', async () => {
-      const stored = await options.stored('cache.searchLists')
+      const stored = await allStoredLists(options.page)
       return !(NEWER in stored) && !(OLDER in stored)
     })
     assert.ok((await options.stored('option.savedLists')).lists[LIST], 'the list stays')

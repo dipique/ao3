@@ -5,7 +5,7 @@ import { NO_ARCHIVE_TAB, NO_READER } from '../../src/common/markedForLater.ts'
 import { packOrderedIds, toShortId } from '../../src/common/workId.ts'
 import { createDefaultMarks, packIds, setMark, unpackIds } from '../../src/common/workMarks.ts'
 import { MAX_WAIT_MS, WAIT_BUDGET } from '../../src/content_script/archiveFetch.ts'
-import { installMock } from '../e2e/helpers.mjs'
+import { installMock, seedLists, storedList } from '../e2e/helpers.mjs'
 import { installArchive } from '../siteExport/archiveRig.mjs'
 import { loadModuleInPage, skipWithoutChrome } from '../siteExport/helpers.mjs'
 
@@ -44,12 +44,15 @@ function marks() {
 
 const LIST = ['11', '12', '13', '14', '15', '16']
 
-function seed({ user = 'reader', list = LIST } = {}) {
+/** A stored copy of the list holding the works `list`, read at `scrapedAt`. */
+const copyOf = (list, scrapedAt = AT) => ({ v: 3, scrapedAt, ids: packOrderedIds(list) })
+
+function seed({ user = 'reader', list = LIST, copies = { [KEY]: copyOf(list) } } = {}) {
   return {
     'option.user': { userId: user },
     'option.workMarks': { enabled: true, marks: marks() },
     'cache.markedForLater': { userId: 'reader', updatedAt: AT, ids: packIds(new Set(list)) },
-    'cache.searchLists': { [KEY]: { v: 3, scrapedAt: AT, ids: packOrderedIds(list) } },
+    ...seedLists(copies),
     'cache.deletedWorks': {
       [toShortId('13')]: { at: AT, reading: READING },
       [toShortId('14')]: { at: AT },
@@ -108,7 +111,7 @@ describe('Retry Failed Removals', { skip }, () => {
     .map(entry => ({ path: new URL(entry.url).pathname, method: new URLSearchParams(entry.body).get('_method') })))
 
   const stored = key => page.evaluate(async k => (await window.browser.storage.local.get(k))[k], key)
-  const copyIds = async () => (await stored('cache.searchLists'))[KEY].ids.split(',').map(sid => String(Number.parseInt(sid, 36)))
+  const copyIds = async (key = KEY) => (await storedList(page, key)).ids.split(',').map(sid => String(Number.parseInt(sid, 36)))
   const indexIds = async () => [...unpackIds((await stored('cache.markedForLater')).ids)].sort()
 
   test('asks each read work off AO3, a deleted one by its history entry, and lets each go here', async () => {
@@ -125,6 +128,16 @@ describe('Retry Failed Removals', { skip }, () => {
       { total: report.total, removed: report.removed, local: report.local, failed: report.failed, held: report.held, stopped: report.stopped, rateLimited: report.rateLimited },
       { total: 3, removed: 2, local: 1, failed: [], held: 0, stopped: false, rateLimited: false },
     )
+  })
+
+  test('the copy is the one stored under the reader\'s name in any case, and of two such, the one read last', async () => {
+    const EARLIER = 'marked-for-later:READER'
+    const LATER = 'marked-for-later:Reader'
+    await reset({ store: seed({ copies: { [EARLIER]: copyOf(LIST, AT - 60_000), [LATER]: copyOf(LIST) } }) })
+    await run()
+
+    assert.deepEqual(await copyIds(LATER), ['12', '15', '16'])
+    assert.deepEqual(await copyIds(EARLIER), LIST, 'the other copy is as it was')
   })
 
   test('a work AO3 turns down stays on the copy and the index, and is reported', async () => {

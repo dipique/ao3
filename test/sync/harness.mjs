@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { createBackupStore } from '../../src/common/backupStore.ts'
 import { OPTION_DEFAULTS } from '../../src/common/optionDefaults.ts'
 import { createSavedListsReconciler } from '../../src/common/savedLists.ts'
-import { canonicalStringify, decode, encode, hash, MANIFEST_KEY, pruneToSynced } from '../../src/common/syncCodec.ts'
+import { canonicalStringify, decode, encode, hash, MANIFEST_KEY, pruneToSynced, SYNC_SCHEMA_VERSION } from '../../src/common/syncCodec.ts'
 import { ALARM_CONSISTENCY, ALARM_PUSH, createSyncEngine } from '../../src/common/syncCore.ts'
 import { SYNC_META_DEFAULTS } from '../../src/common/syncMetaDefaults.ts'
 import { createDefaultMarks, localMarkIds, markItems, packIds } from '../../src/common/workMarks.ts'
@@ -77,20 +77,31 @@ export function createCloud() {
   /**
    * Let everything play out: deliver writes, let each browser react, fire the
    * alarms that reaction set (standing in for the minute passing), and repeat
-   * until nothing moves. Bounded, so an echo loop shows up as a long run instead
-   * of a hung test.
+   * until nothing moves. Bounded, so an echo loop fails the scenario instead
+   * of hanging it.
+   *
+   * Once nothing moves, the browsers have converged: each one that is syncing
+   * with nothing in its way agrees with the upload the server holds
+   * (`assertInStep`). That is asserted where every browser is on a build that
+   * merges uploads made beside its own; beside one that isn't, two uploads
+   * that cross can still leave each browser on its own. `unplaced` is for a
+   * scenario that ends on an upload no browser can merge.
    */
-  async function run({ rounds = 25 } = {}) {
+  async function run({ rounds = 25, unplaced = false } = {}) {
     for (let round = 1; round <= rounds; round++) {
       let busy = deliver()
       for (const actor of actors)
         await actor.settle()
       for (const actor of actors)
         busy = (await actor.react()) || busy
-      if (!busy)
+      busy ||= peers.some(peer => peer.online && peer.outbox.length > 0)
+      if (!busy) {
+        if (actors.every(actor => actor.merges))
+          actors.forEach(actor => actor.assertInStep(server.get(MANIFEST_KEY), { unplaced }))
         return round
+      }
     }
-    return rounds
+    assert.fail(`the browsers were still answering each other after ${rounds} rounds`)
   }
 
   return {
@@ -128,12 +139,18 @@ export function createCloud() {
  * and so replaces its unsent edits with whatever it pulls.
  * `restart({ bases: true })` updates it.
  *
+ * `forks: false` is a build that keeps no copies to merge against and doesn't
+ * count the uploads a copy holds: its uploads say nothing of either, and it
+ * sees nothing of them on a copy. `restart({ forks: true })` updates it. A
+ * build that keeps no settings as agreed on (`bases: false`) keeps none
+ * either.
+ *
  * The engine and the backups read one clock, which stands still until
  * `advance` moves it; each backup is taken a millisecond after the last. The push's and the read retry's alarms fire at the next
  * round, as if their minute had passed; the consistency check's fires once
  * the clock reaches it.
  */
-export function createDevice(cloud, name, { options = {}, meta = {}, version, online = true, savedLists = true, stored = {}, failBackups = false, ids = true, bases = true } = {}) {
+export function createDevice(cloud, name, { options = {}, meta = {}, version, online = true, savedLists = true, stored = {}, failBackups = false, ids = true, bases = true, forks = true } = {}) {
   let opts = clone({ ...OPTION_DEFAULTS, ...options })
   let searchLists = clone(stored)
   const state = { ...clone(SYNC_META_DEFAULTS), ...clone(meta) }
@@ -150,6 +167,7 @@ export function createDevice(cloud, name, { options = {}, meta = {}, version, on
   let keepsSavedLists = savedLists
   let knowsIds = ids
   let keepsBases = bases
+  let keepsForks = forks && bases
   /**
    * The base isn't one the engine wrote with the agreement it holds: a test
    * wrote it (`setMeta`), or a build that keeps none moved the agreement on
@@ -157,12 +175,16 @@ export function createDevice(cloud, name, { options = {}, meta = {}, version, on
    * until the engine writes one.
    */
   let strayBase = false
+  /** The copies kept to merge against are ones a test wrote (`setMeta`), until the engine writes them. */
+  let strayFork = false
   /** Run once, just after the next upload is written. */
   let onUpload = null
   let planner = Promise.resolve()
 
   /** `value` as a build that knows no copy's ID has it: a manifest, or an agreement, without one or a line. */
-  const asItKnows = value => (knowsIds || !value || typeof value !== 'object' ? value : (({ i, p, o, ...rest }) => rest)(value))
+  const withoutIds = value => (knowsIds || !value || typeof value !== 'object' ? value : (({ i, p, o, ...rest }) => rest)(value))
+  /** A manifest as this build reads and writes it: one that doesn't count uploads never sees or writes a count. */
+  const asItKnows = value => (keepsForks || !value || typeof value !== 'object' ? withoutIds(value) : (({ f, c, e, ...rest }) => withoutIds(rest))(value))
 
   const peer = {
     name,
@@ -229,12 +251,15 @@ export function createDevice(cloud, name, { options = {}, meta = {}, version, on
       get: async keys => Object.fromEntries(keys.map(key => [key, clone(state[key])])),
       async set(update) {
         const { base, ...rest } = update
-        const kept = keepsBases ? update : rest
+        const { fork, seen, ...known } = keepsBases ? update : rest
+        const kept = keepsForks ? { ...known, ...('fork' in update ? { fork } : {}), ...('seen' in update ? { seen } : {}) } : known
+        if ('fork' in kept)
+          strayFork = false
         if ('base' in kept)
           strayBase = false
         else if ('meta' in kept && state.base !== null)
           strayBase = true
-        Object.assign(state, clone('meta' in kept ? { ...kept, meta: asItKnows(kept.meta) } : kept))
+        Object.assign(state, clone('meta' in kept ? { ...kept, meta: withoutIds(kept.meta) } : kept))
       },
     },
     sync,
@@ -265,6 +290,7 @@ export function createDevice(cloud, name, { options = {}, meta = {}, version, on
         for (const key of keys)
           local.delete(key)
       },
+      getKeys: async () => [...local.keys()],
     },
     meta: deps.meta,
     readOptions: deps.readOptions,
@@ -292,12 +318,16 @@ export function createDevice(cloud, name, { options = {}, meta = {}, version, on
    * marked unsent, and settings marked unsent have their upload due.
    */
   function assertAtRest() {
-    const { base, meta: agreed, enabled, dirty, pause, staleBuild, inconsistent } = state
+    const { base, fork, seen, meta: agreed, enabled, dirty, pause, staleBuild, inconsistent } = state
+    if (fork !== null && !strayFork && seen !== null && fork.at === agreed.w && seen.at === agreed.w) {
+      for (const copy of fork.copies)
+        assert.ok(Object.entries(copy.c).every(([device, g]) => (seen.c[device] ?? 0) >= g), `${name} keeps a copy to merge against that holds an upload its settings don't`)
+    }
     if (base !== null && !strayBase)
       assert.equal(hash(canonicalStringify(base.settings)), agreed.h, `${name} keeps a base that isn't the settings it agreed on`)
     if (enabled && !pause && !staleBuild && agreed.g > 0 && hash(canonicalStringify(pruneToSynced(opts, OPTION_DEFAULTS))) !== agreed.h)
       assert.equal(dirty, true, `${name} holds settings it hasn't sent and isn't marked as holding them`)
-    if (enabled && !pause && !staleBuild && !inconsistent && dirty)
+    if (enabled && !pause && !staleBuild && !inconsistent && dirty && !state.lastError)
       assert.equal(alarms.has(ALARM_PUSH), true, `${name} holds settings it hasn't sent with no upload due`)
   }
 
@@ -312,6 +342,32 @@ export function createDevice(cloud, name, { options = {}, meta = {}, version, on
   const device = {
     name,
     peer,
+    /** Whether its build merges an upload made beside its own. */
+    get merges() { return knowsIds && keepsBases && keepsForks },
+    /**
+     * Syncing with nothing in its way, it agrees with `copy`, the upload the
+     * server holds, where the two can be compared: `copy` counts the uploads
+     * it holds, from the upload this browser counts from, under the ID and on
+     * the line this browser agrees with. A copy another browser started, or
+     * one a *Keep* stands between it and, is the reader's to choose over, and
+     * one from a build that doesn't count is weighed by its generation.
+     * `unplaced` allows the one way left to be apart: an upload no browser
+     * kept the settings to merge, older than the one agreed with, which waits
+     * for the next upload from any browser.
+     */
+    assertInStep(copy, { unplaced = false } = {}) {
+      const { meta: agreed, seen, enabled, pause, staleBuild, inconsistent } = state
+      if (!copy?.c || !peer.online || !enabled || pause || staleBuild || inconsistent || copy.v !== (deps.version ?? SYNC_SCHEMA_VERSION))
+        return
+      if (agreed.g === 0 || (agreed.i && copy.i && agreed.i !== copy.i) || !same(agreed.p, copy.p))
+        return
+      const from = seen?.at === agreed.w ? seen.e : { g: agreed.g, w: agreed.w }
+      if (!same(from, copy.e))
+        return
+      if (unplaced && (copy.g < agreed.g || (copy.g === agreed.g && copy.w < agreed.w)))
+        return
+      assert.equal(agreed.w, copy.w, `${name} is at rest on an upload that isn't the one the server holds`)
+    },
     /** Its event backups, oldest first: each one's kind and the settings it holds. */
     get backups() {
       return storedBackups().filter(backup => backup.kind !== 'daily').map(backup => ({ kind: backup.kind, options: clone(backup.options) }))
@@ -416,6 +472,8 @@ export function createDevice(cloud, name, { options = {}, meta = {}, version, on
       Object.assign(state, clone(update))
       if ('base' in update)
         strayBase = true
+      if ('fork' in update)
+        strayFork = true
     },
 
     /** From now on, every backup it has to write fails, as `failBackups` has them fail from the start. */
@@ -471,9 +529,10 @@ export function createDevice(cloud, name, { options = {}, meta = {}, version, on
      * cloud, as an install runs them. Without `migrate`, the engine gets there
      * first. It can bring the synced copy's ID (`ids`), finding its agreement
      * with none, and the keeping of the settings agreed on (`bases`), finding
-     * none kept.
+     * none kept, and the copies kept to merge against (`forks`), finding none
+     * either.
      */
-    async restart({ version: nextVersion, init = false, savedLists: keeps, migrate = false, ids: nextIds, bases: nextBases } = {}) {
+    async restart({ version: nextVersion, init = false, savedLists: keeps, migrate = false, ids: nextIds, bases: nextBases, forks: nextForks } = {}) {
       alarms = new Map()
       if (nextVersion !== undefined)
         deps.version = nextVersion
@@ -481,6 +540,9 @@ export function createDevice(cloud, name, { options = {}, meta = {}, version, on
         knowsIds = nextIds
       if (nextBases !== undefined)
         keepsBases = nextBases
+      if (nextForks !== undefined)
+        keepsForks = nextForks
+      keepsForks &&= keepsBases
       if (keeps !== undefined) {
         keepsSavedLists = keeps
         deps.prePull = keeps ? reconcile : undefined

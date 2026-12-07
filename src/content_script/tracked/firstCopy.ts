@@ -1,8 +1,9 @@
 import type { TrackedList } from '#common'
 import type { RefreshHolder } from '#content_script/searchView/listRefresh.ts'
 
-import { addressOf, cache, copyKeyOf, createLogger, storedListRefs, utcToday } from '#common'
+import { addressOf, copyKeyOf, createLogger, utcToday } from '#common'
 import { PATIENCE, WAIT_BUDGET } from '#content_script/archiveFetch.js'
+import { readStoredListRefs } from '#content_script/searchView/cache.ts'
 
 import { updateTrackedCopies } from './updateCopies.ts'
 
@@ -36,7 +37,7 @@ export async function keepFirstCopy(entries: readonly TrackedList[], id: string,
   if (!list || !cacheKey || !address)
     return false
   try {
-    const stored = storedListRefs(await cache.get('searchLists'))
+    const stored = await readStoredListRefs()
     if (stored.some(copy => copy.key === cacheKey || addressOf(copy.listUrl) === address))
       return false
     const outcome = await updateTrackedCopies({

@@ -3,7 +3,7 @@ import { after, before, describe, test } from 'node:test'
 
 import { isoDay, normalizeTrackedUrl, utcToday } from '../../src/common/trackedLists.ts'
 import { mentions } from '../facts.mjs'
-import { ensureBuilt, findChrome, until } from './helpers.mjs'
+import { ensureBuilt, findChrome, storedList, until } from './helpers.mjs'
 import {
   ARCHIVE,
   boxActions,
@@ -24,7 +24,6 @@ import {
   rerun,
   searchPage,
   SINCE_INPUT,
-  stored,
   storedOption,
   TITLE_INPUT,
   toastNamed,
@@ -165,8 +164,8 @@ describe('tracked lists: updating a list the page shares a root with', { skip },
 
   test('the list keeps a first copy of the search it now is, read from the day it is tracked from', async () => {
     const key = normalizeTrackedUrl(BOTH_OUT).key
-    await until('the first copy to be kept', async () => (await stored(tab, 'cache.searchLists'))?.[key]?.dated)
-    const copy = (await stored(tab, 'cache.searchLists'))[key]
+    await until('the first copy to be kept', async () => (await storedList(tab, key))?.dated)
+    const copy = await storedList(tab, key)
     assert.equal(copy.dated.from, NO_DRACO.since)
   })
 

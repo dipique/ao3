@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 
+import { bundleForPage } from '../siteExport/helpers.mjs'
+import { allStoredLists, holdsLists, seedLists, seedMisses, storedMisses } from './helpers.mjs'
 import { captureDownloads, skip, startOptions, until } from './optionsPage.mjs'
 import { toastTypes } from './toasts.mjs'
 
@@ -14,7 +19,9 @@ const learned = names => Object.fromEntries(names.map((name, i) => [name.toLower
 const SEED = {
   'option.verbose': false,
   'option.compressSearchUrls': false,
-  'cache.searchLists': {},
+  ...seedLists({ 'tag-works:x': { v: 3, scrapedAt: 1, ids: '' } }),
+  ...seedMisses({ 'tag-works:x': '1' }),
+  'chapterDates.12': ['2024-01-01'],
   'blurbIndex': {},
   'workTextIndex': {},
   'workText.12': 'The text of work 12',
@@ -37,7 +44,7 @@ const VARIANTS = [
   {
     item: 'cache',
     file: /^AO3-Enhancements_cache_\d{4}-\d{2}-\d{2}_[\d-]{8}\.json$/,
-    keeps: key => key.startsWith('cache.') || key.startsWith('blurb'),
+    keeps: key => key.startsWith('cache.') || key.startsWith('blurb') || key.startsWith('chapterDates.') || holdsLists(key),
   },
 ]
 
@@ -113,6 +120,97 @@ describe('options UI — Advanced', { skip }, () => {
     finally {
       await options.close()
     }
+  })
+
+  /**
+   * Import a settings file holding `items` into the options page over `seed`,
+   * through the row's Import button, and hand the page to `check` once the
+   * migrations it then asks the background for have run: the real ones, over
+   * the storage the page imported into.
+   */
+  async function importing(items, seed, check) {
+    const dir = await mkdtemp(join(tmpdir(), 'ao3e-import-'))
+    const file = join(dir, 'settings.json')
+    await writeFile(file, JSON.stringify(items))
+    const options = await session.open({ seed: { ...SEED, ...seed }, hash: '#your-data', viewport: WIDE })
+    try {
+      await options.page.evaluate(await bundleForPage('test/trackedLists/backgroundEntry.ts', 'Background'))
+      await options.page.evaluate(() => {
+        window.browser.runtime.sendMessage = async (message) => {
+          if (!('runMigrations' in message))
+            return
+          await window.Background.migrate()
+          window.__migrated = true
+        }
+      })
+
+      const button = await options.action(await options.row(IMPORT_EXPORT), 'import')
+      // A click of the pointer's: the browser opens a file chooser for nothing less.
+      const [chooser] = await Promise.all([options.page.waitForFileChooser(), button.click()])
+      await chooser.accept([file])
+      await until('the migrations to have run over the file', () => options.page.evaluate(() => window.__migrated === true))
+      await check(options)
+    }
+    finally {
+      await options.close()
+      await rm(dir, { recursive: true, force: true })
+    }
+  }
+
+  const listRead = scrapedAt => ({ v: 3, scrapedAt, ids: '' })
+
+  test('Import of a file an older version saved stores each work\'s chapter dates under a key of the work\'s own, over the ones stored there', async () => {
+    const file = { 'cache.chapterDates': { 12: ['2020-01-01', '2020-02-01'], 34: ['2021-03-04'] } }
+    await importing(file, { 'chapterDates.56': ['2022-05-06'] }, async (options) => {
+      assert.deepEqual(await options.stored('chapterDates.12'), ['2020-01-01', '2020-02-01'])
+      assert.deepEqual(await options.stored('chapterDates.34'), ['2021-03-04'])
+      assert.deepEqual(await options.stored('chapterDates.56'), ['2022-05-06'], 'a work the file does not hold keeps its own')
+      assert.equal(await options.stored('cache.chapterDates'), null, 'the dates are not stored as the file held them')
+    })
+  })
+
+  test('Import of a file an older version saved stores each of its lists under a key of its own, over the one stored there, with what the file says it failed to find', async () => {
+    const imported = listRead(5)
+    const other = listRead(6)
+    const untouched = listRead(7)
+    const file = {
+      'option.verbose': true,
+      'cache.searchLists': { 'tag-works:x': imported, 'tag-works:y': other },
+      'cache.searchMisses': { 'tag-works:y': '2' },
+    }
+    const seed = { ...seedLists({ 'tag-works:x': listRead(1), 'tag-works:z': untouched }), ...seedMisses({ 'tag-works:x': '1', 'tag-works:y': '8', 'tag-works:z': '3' }) }
+    await importing(file, seed, async (options) => {
+      assert.equal(await options.stored('option.verbose'), true)
+      assert.deepEqual(await allStoredLists(options.page), { 'tag-works:x': imported, 'tag-works:y': other, 'tag-works:z': untouched }, 'a list the file does not hold stays')
+      assert.deepEqual(await storedMisses(options.page), { 'tag-works:y': '2', 'tag-works:z': '3' }, 'a list the file holds has what the file says it failed to find, and nothing else')
+      assert.equal(await options.stored('cache.searchLists'), null, 'the lists are not stored as the file held them')
+      assert.equal(await options.stored('cache.searchMisses'), null)
+    })
+  })
+
+  test('Import of such a file replaces a stored list read later than the file\'s copy of it, as it replaces any other key', async () => {
+    const imported = listRead(5)
+    const file = { 'cache.searchLists': { 'tag-works:x': imported }, 'cache.searchMisses': { 'tag-works:x': '2' } }
+    const seed = { ...seedLists({ 'tag-works:x': listRead(9) }), ...seedMisses({ 'tag-works:x': '1' }) }
+    await importing(file, seed, async (options) => {
+      assert.deepEqual(await allStoredLists(options.page), { 'tag-works:x': imported })
+      assert.deepEqual(await storedMisses(options.page), { 'tag-works:x': '2' })
+    })
+  })
+
+  test('Import over lists still stored as an older version kept them moves those first, so none takes the place of the file\'s afterwards', async () => {
+    const imported = listRead(5)
+    const kept = listRead(8)
+    const file = { ...seedLists({ 'tag-works:x': imported }) }
+    const seed = {
+      'cache.searchLists': { 'tag-works:x': listRead(9), 'tag-works:w': kept },
+      'cache.searchMisses': { 'tag-works:x': '1', 'tag-works:w': '4' },
+    }
+    await importing(file, seed, async (options) => {
+      assert.deepEqual(await allStoredLists(options.page), { 'tag-works:x': imported, 'tag-works:w': kept })
+      assert.deepEqual(await storedMisses(options.page), { 'tag-works:w': '4' }, 'and the file\'s list has only what the file says it failed to find')
+      assert.equal(await options.stored('cache.searchLists'), null)
+    })
   })
 
   test('Learned fandom ids exports what was learned, and Clear forgets it', async () => {

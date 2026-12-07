@@ -1,8 +1,7 @@
-import type { CopySettled, LegacySearchSnapshot, SnapshotDescriptor, StoredList } from '#common'
+import type { CopySettled, LegacySearchSnapshot, SnapshotDescriptor, StoredList, StoredListRef } from '#common'
 import type { Work } from '#content_script/blurb.js'
 
 import {
-  cache,
   copySettled,
   dateFilterSpan,
   dayOf,
@@ -12,12 +11,15 @@ import {
   LEGACY_SNAPSHOTS_KEY,
   LIST_VERSION,
   listedIds,
+  lists,
   listsAtCopy,
   mergeWalk,
+  misses,
   options,
   packIds,
   packOrderedIds,
   putOnList,
+  storedListRefs,
   takeFromList,
   toShortId,
   unpackIds,
@@ -42,7 +44,7 @@ export { normalizeBlurb, pristineBlurb } from './pristine.ts'
  * string (e.g. `marked-for-later:USERID`), so a later visit can render the view
  * instantly from storage while a fresh scrape runs in the background.
  *
- * A list holds its works' short ids (`cache.searchLists`); each blurb is stored
+ * A list holds its works' short ids ({@link lists}); each blurb is stored
  * once, under its work, by the shared store ({@link file://./blurbStore.ts}),
  * however many lists hold it. The functions here keep the names and shapes they
  * had when a list carried its blurbs inline, so their callers never learned the
@@ -139,8 +141,7 @@ async function forgetLegacy(key: string): Promise<void> {
 
 /** Read a stored list and its works, or null if there is none this build can draw. */
 export async function readSnapshot(key: string): Promise<CachedSnapshot | null> {
-  const lists = await cache.get('searchLists')
-  const list = lists[key]
+  const list = await lists.read(key)
   if (!list) {
     // Not migrated yet — the background's migration runs on update, and a page
     // can open a list before it gets there.
@@ -165,7 +166,7 @@ export async function readSnapshot(key: string): Promise<CachedSnapshot | null> 
  * without reading its works. Null when there is none this build can draw.
  */
 export async function readCopyCatchUp(key: string): Promise<CopyCatchUp | null> {
-  const list = (await cache.get('searchLists'))[key]
+  const list = await lists.read(key)
   if (list) {
     if (!readable(list))
       return null
@@ -184,7 +185,7 @@ export async function readCopyCatchUp(key: string): Promise<CopyCatchUp | null> 
  * every blurb it names stored, and a read of `wanted`'s listing.
  */
 export async function copyTrustedButForAge(key: string, wanted: SnapshotDescriptor): Promise<boolean> {
-  const list = (await cache.get('searchLists'))[key]
+  const list = await lists.read(key)
   if (!list || !readable(list))
     return false
   const index = await readBlurbIndex()
@@ -198,8 +199,7 @@ export async function copyTrustedButForAge(key: string, wanted: SnapshotDescript
  * numbers, like the export job's queue.
  */
 export async function readSnapshotData(key: string): Promise<{ scrapedAt: number, descriptor?: SnapshotDescriptor, works: ParsedWork[] } | null> {
-  const lists = await cache.get('searchLists')
-  const list = lists[key]
+  const list = await lists.read(key)
   if (!list) {
     const snapshot = await readSnapshot(key)
     return snapshot && { scrapedAt: snapshot.scrapedAt, descriptor: snapshot.descriptor, works: snapshot.works }
@@ -215,9 +215,9 @@ export async function readSnapshotData(key: string): Promise<{ scrapedAt: number
  * far more than the one they actually pick.
  */
 export async function listSnapshots(): Promise<SnapshotSummary[]> {
-  const [lists, legacy, index] = await Promise.all([cache.get('searchLists'), readLegacy(), readBlurbIndex()])
+  const [all, legacy, index] = await Promise.all([lists.readAll(), readLegacy(), readBlurbIndex()])
   const out: SnapshotSummary[] = []
-  for (const [key, list] of Object.entries(lists)) {
+  for (const [key, list] of Object.entries(all)) {
     if (!readable(list))
       continue
     const workIds = unpackOrderedIds(list.ids)
@@ -233,7 +233,7 @@ export async function listSnapshots(): Promise<SnapshotSummary[]> {
     })
   }
   for (const [key, entry] of Object.entries(legacy)) {
-    if (key in lists || !legacyReadable(entry))
+    if (key in all || !legacyReadable(entry))
       continue
     const workIds = [...listedIds({}, { [key]: entry })]
     out.push({ key, scrapedAt: entry.scrapedAt, count: entry.blurbsHtml.length, workIds, unstored: 0, descriptor: entry.descriptor })
@@ -255,9 +255,9 @@ export async function listSnapshots(): Promise<SnapshotSummary[]> {
  * `except` leaves one stored list out: what else holds a work it holds.
  */
 export async function snapshotWorkIds(except?: string): Promise<Set<string>> {
-  const [all, legacy] = await Promise.all([cache.get('searchLists'), readLegacy()])
-  const lists = except === undefined ? all : Object.fromEntries(Object.entries(all).filter(([key]) => key !== except))
-  return listedIds(lists, legacy)
+  const [all, legacy] = await Promise.all([lists.readAll(), readLegacy()])
+  const held = except === undefined ? all : Object.fromEntries(Object.entries(all).filter(([key]) => key !== except))
+  return listedIds(held, legacy)
 }
 
 /**
@@ -269,7 +269,7 @@ export async function snapshotWorkIds(except?: string): Promise<Set<string>> {
  * cost of loading it to find out.
  */
 export async function snapshotSize(key: string): Promise<number> {
-  const list = (await cache.get('searchLists'))[key]
+  const list = await lists.read(key)
   if (list && typeof list.ids === 'string')
     return unpackOrderedIds(list.ids).length
   const entry = (await readLegacy())[key]
@@ -310,14 +310,10 @@ export async function snapshotSize(key: string): Promise<number> {
 export async function writeSnapshot(key: string, works: Work[], descriptor: SnapshotDescriptor, opts: { scrapedAt?: number, whole?: boolean, caughtUp?: boolean, distrust?: boolean, readFrom?: number } = {}): Promise<number> {
   // A tracked list's copy is read by date, and a whole read merges into it
   // rather than replacing what it has read. Asked first, so nothing waits
-  // between reading the stored lists and writing them back.
+  // between reading the stored list and writing it back.
   const tracked = listsAtCopy((await options.get('trackedLists')).lists, key)
   await storeWorks(works)
 
-  // Read after the blurbs are down, so a list another tab wrote meanwhile is kept.
-  // Copied: with nothing stored yet, what comes back is the storage defaults.
-  const lists = { ...await cache.get('searchLists') }
-  const previous = lists[key]
   const ids = works.map(work => work.workId).filter(Boolean)
   const ctx: { [sid: string]: string } = {}
   for (const work of works) {
@@ -326,18 +322,22 @@ export async function writeSnapshot(key: string, works: Work[], descriptor: Snap
     if (block && sid)
       ctx[sid] = block
   }
-  let list: StoredList = {
-    v: LIST_VERSION,
-    scrapedAt: opts.scrapedAt ?? Date.now(),
-    ids: packOrderedIds(ids),
-    descriptor,
-  }
-  if (Object.keys(ctx).length)
-    list.ctx = ctx
-  const caughtUpAt = opts.distrust && !opts.caughtUp ? 0 : caughtUpAtAfter(previous && readable(previous) ? previous : undefined, !!opts.caughtUp, list.scrapedAt)
-  if (caughtUpAt !== undefined)
-    list.caughtUpAt = caughtUpAt
-  if (tracked.length) {
+  const scrapedAt = opts.scrapedAt ?? Date.now()
+  // Made over the list stored once the blurbs are down.
+  const { before, after } = await lists.update(key, (previous) => {
+    const list: StoredList = {
+      v: LIST_VERSION,
+      scrapedAt,
+      ids: packOrderedIds(ids),
+      descriptor,
+    }
+    if (Object.keys(ctx).length)
+      list.ctx = ctx
+    const caughtUpAt = opts.distrust && !opts.caughtUp ? 0 : caughtUpAtAfter(previous && readable(previous) ? previous : undefined, !!opts.caughtUp, list.scrapedAt)
+    if (caughtUpAt !== undefined)
+      list.caughtUpAt = caughtUpAt
+    if (!tracked.length)
+      return list
     const base: StoredList = previous && readable(previous) ? { ...previous, descriptor } : { ...list, ids: '' }
     const rows = works.flatMap((work) => {
       const sid = toShortId(work.workId)
@@ -348,15 +348,13 @@ export async function writeSnapshot(key: string, works: Work[], descriptor: Snap
     const span = dateFilterSpan(descriptor.dateFilter)
     const from = opts.readFrom === undefined ? span.from : Math.max(span.from ?? opts.readFrom, opts.readFrom)
     const merged = mergeWalk(base, rows, tracked, utcToday(), list.scrapedAt, { whole: !!opts.whole && span.to === null, from })
-    list = opts.caughtUp ? { ...merged, caughtUpAt: list.scrapedAt } : merged
-  }
-  lists[key] = list
-  await cache.set({ searchLists: lists })
+    return opts.caughtUp ? { ...merged, caughtUpAt: list.scrapedAt } : merged
+  })
   await forgetLegacy(key)
 
-  if (previous && typeof previous.ids === 'string')
-    await pruneIfWanted(key, unpackOrderedIds(previous.ids), unpackOrderedIds(list.ids), lists)
-  return list.scrapedAt
+  if (after && before && typeof before.ids === 'string')
+    await pruneIfWanted(key, unpackOrderedIds(before.ids), unpackOrderedIds(after.ids))
+  return after?.scrapedAt ?? scrapedAt
 }
 
 /**
@@ -377,16 +375,12 @@ function listSignature(value: unknown): string {
  * changed. Returns the way to stop.
  */
 export function onStoredListsChanged(listener: (keys: Set<string>) => void): () => void {
-  const storageKey = 'cache.searchLists'
   const handle = (changes: Record<string, { oldValue?: unknown, newValue?: unknown }>, area: string): void => {
-    const change = changes[storageKey]
-    if (area !== 'local' || !change)
+    if (area !== 'local')
       return
-    const before = (change.oldValue ?? {}) as Record<string, unknown>
-    const after = (change.newValue ?? {}) as Record<string, unknown>
     const keys = new Set<string>()
-    for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
-      if (listSignature(before[key]) !== listSignature(after[key]))
+    for (const [key, { before, after }] of lists.changes(changes)) {
+      if (listSignature(before) !== listSignature(after))
         keys.add(key)
     }
     if (keys.size)
@@ -411,28 +405,29 @@ export function onStoredListsChanged(listener: (keys: Set<string>) => void): () 
   }
 }
 
-/** Every stored list, as stored, by key. */
-export async function readStoredLists(): Promise<{ [key: string]: StoredList }> {
-  return cache.get('searchLists')
+/** The lists stored under `keys`, as stored, by key; every stored list when no keys are named. */
+export async function readStoredLists(keys?: readonly string[]): Promise<{ [key: string]: StoredList }> {
+  return keys ? lists.readMany(keys) : lists.readAll()
+}
+
+/** Every stored list, as the saved lists' planner reads them ({@link storedListRefs}). */
+export async function readStoredListRefs(): Promise<StoredListRef[]> {
+  return storedListRefs(await lists.readAll())
 }
 
 /**
  * Write the list under `key` as `next` makes it from the one stored now, read
- * just before the write so a list another tab wrote meanwhile is kept. Nothing
- * is written when `next` hands back null. The blurbs the list names must be
- * stored already. Hands back the list written, or null.
+ * just before the write. Nothing is written when `next` hands back null. The
+ * blurbs the list names must be stored already. Hands back the list written,
+ * or null.
  */
 export async function writeStoredList(key: string, next: (current: StoredList | undefined) => StoredList | null): Promise<StoredList | null> {
-  const lists = { ...await cache.get('searchLists') }
-  const previous = lists[key]
-  const list = next(previous)
-  if (!list)
+  const { before, after } = await lists.update(key, next)
+  if (!after)
     return null
-  lists[key] = list
-  await cache.set({ searchLists: lists })
-  if (previous && typeof previous.ids === 'string')
-    await pruneIfWanted(key, unpackOrderedIds(previous.ids), unpackOrderedIds(list.ids), lists)
-  return list
+  if (before && typeof before.ids === 'string')
+    await pruneIfWanted(key, unpackOrderedIds(before.ids), unpackOrderedIds(after.ids))
+  return after
 }
 
 /**
@@ -443,14 +438,9 @@ export async function writeStoredList(key: string, next: (current: StoredList | 
  * written when nothing is stored under `key`, or it holds none of them.
  */
 export async function takeFromSnapshot(key: string, ids: Iterable<string>): Promise<void> {
-  const lists = { ...await cache.get('searchLists') }
-  const previous = lists[key]
-  const next = previous && takeFromList(previous, ids)
-  if (!next)
-    return
-  lists[key] = next
-  await cache.set({ searchLists: lists })
-  await pruneIfWanted(key, unpackOrderedIds(previous.ids), unpackOrderedIds(next.ids), lists)
+  const { before, after } = await lists.update(key, current => (current && takeFromList(current, ids)) || null)
+  if (before && after)
+    await pruneIfWanted(key, unpackOrderedIds(before.ids), unpackOrderedIds(after.ids))
 }
 
 /**
@@ -466,17 +456,11 @@ export async function takeFromSnapshot(key: string, ids: Iterable<string>): Prom
  */
 export async function putOnSnapshot(key: string, works: Work[]): Promise<void> {
   const ids = works.map(work => work.workId).filter(Boolean)
-  if (!readable((await cache.get('searchLists'))[key]))
+  if (!readable(await lists.read(key)))
     return
   // Blurbs first, list second, as {@link writeSnapshot} writes them.
   await storeWorks(works)
-  const lists = { ...await cache.get('searchLists') }
-  const previous = lists[key]
-  const next = previous && putOnList(previous, ids)
-  if (!next)
-    return
-  lists[key] = next
-  await cache.set({ searchLists: lists })
+  await lists.update(key, current => (current && putOnList(current, ids)) || null)
 }
 
 /**
@@ -490,21 +474,12 @@ export async function putOnSnapshot(key: string, works: Work[]): Promise<void> {
  * version of that action reads its answer from {@link snapshotWorkIds}.
  */
 export async function deleteSnapshot(key: string): Promise<void> {
-  const lists = { ...await cache.get('searchLists') }
-  const previous = lists[key]
-  if (previous) {
-    delete lists[key]
-    await cache.set({ searchLists: lists })
-  }
+  const previous = await lists.remove(key)
   await forgetLegacy(key)
   // What the list failed to find goes with the list.
-  const misses = { ...await cache.get('searchMisses') }
-  if (key in misses) {
-    delete misses[key]
-    await cache.set({ searchMisses: misses })
-  }
+  await misses.remove(key)
   if (previous && typeof previous.ids === 'string')
-    await pruneIfWanted(key, unpackOrderedIds(previous.ids), [], lists)
+    await pruneIfWanted(key, unpackOrderedIds(previous.ids), [])
 }
 
 /** A stored list taken out of storage whole ({@link detachSnapshot}), so it can be put back as it was. */
@@ -512,7 +487,7 @@ export interface DetachedSnapshot {
   key: string
   /** The list exactly as it was stored. */
   list: StoredList
-  /** What it failed to find, as `searchMisses` stored it, when it had anything there. */
+  /** What it failed to find, as {@link misses} stored it, when it had anything there. */
   misses?: string
 }
 
@@ -526,18 +501,10 @@ export interface DetachedSnapshot {
  * them go once it won't. Null when nothing is stored under `key`.
  */
 export async function detachSnapshot(key: string): Promise<DetachedSnapshot | null> {
-  const lists = { ...await cache.get('searchLists') }
-  const list = lists[key]
+  const list = await lists.remove(key)
   if (!list)
     return null
-  delete lists[key]
-  await cache.set({ searchLists: lists })
-  const misses = { ...await cache.get('searchMisses') }
-  const missed = misses[key]
-  if (missed !== undefined) {
-    delete misses[key]
-    await cache.set({ searchMisses: misses })
-  }
+  const missed = await misses.remove(key)
   return missed === undefined ? { key, list } : { key, list, misses: missed }
 }
 
@@ -547,16 +514,12 @@ export async function detachSnapshot(key: string): Promise<DetachedSnapshot | nu
  * then, and nothing is put back.
  */
 export async function restoreSnapshot(detached: DetachedSnapshot): Promise<boolean> {
-  const lists = { ...await cache.get('searchLists') }
-  if (detached.key in lists)
+  const { after } = await lists.update(detached.key, current => (current ? null : detached.list))
+  if (!after)
     return false
-  lists[detached.key] = detached.list
-  await cache.set({ searchLists: lists })
-  if (detached.misses !== undefined) {
-    const misses = { ...await cache.get('searchMisses') }
-    misses[detached.key] = detached.misses
-    await cache.set({ searchMisses: misses })
-  }
+  const missed = detached.misses
+  if (missed !== undefined)
+    await misses.update(detached.key, () => missed)
   return true
 }
 
@@ -566,22 +529,26 @@ export async function restoreSnapshot(detached: DetachedSnapshot): Promise<boole
  * asked for that.
  */
 export async function pruneDetached(detached: readonly DetachedSnapshot[]): Promise<void> {
-  const lists = await cache.get('searchLists')
   for (const { key, list } of detached) {
     if (typeof list.ids === 'string')
-      await pruneIfWanted(key, unpackOrderedIds(list.ids), [], lists)
+      await pruneIfWanted(key, unpackOrderedIds(list.ids), [])
   }
 }
 
-/** Discard the blurbs a list write stranded, if the reader has asked for that. */
-async function pruneIfWanted(key: string, before: string[], after: string[], lists: { [key: string]: StoredList }): Promise<void> {
-  if (!await options.get('pruneOrphanedBlurbs'))
+/**
+ * Discard the blurbs a write of the list under `key` stranded, if the reader
+ * has asked for that. Only a write that dropped a work can strand one, so only
+ * such a write reads every other list to see what they still hold.
+ */
+async function pruneIfWanted(key: string, before: string[], after: string[]): Promise<void> {
+  if (!droppedIds(before, after, []).length || !await options.get('pruneOrphanedBlurbs'))
     return
-  const others = Object.entries(lists).filter(([other]) => other !== key).map(([, list]) => list)
+  const all = await lists.readAll()
+  const others = Object.entries(all).filter(([other]) => other !== key).map(([, list]) => list)
   const candidates = droppedIds(before, after, others)
   if (!candidates.length)
     return
-  const referenced = listedIds(lists, await readLegacy())
+  const referenced = listedIds(all, await readLegacy())
   await pruneBlurbs(candidates, referenced)
 }
 
@@ -591,24 +558,19 @@ async function pruneIfWanted(key: string, before: string[], after: string[], lis
 
 /**
  * The work ids a source looked for in its listing and did not find, as of its
- * last scrape that could have found them. See the `searchMisses` cache entry.
+ * last scrape that could have found them. See {@link misses}.
  */
 export async function readMisses(key: string): Promise<Set<string>> {
-  const misses = await cache.get('searchMisses')
-  return unpackIds(misses[key] ?? '')
+  return unpackIds(await misses.read(key) ?? '')
 }
 
 /** Replace the recorded misses for `key` — the whole set, not an addition to it. */
 export async function writeMisses(key: string, ids: Iterable<string>): Promise<void> {
-  const misses = { ...await cache.get('searchMisses') }
   const packed = packIds(ids)
-  if (packed === (misses[key] ?? ''))
-    return
   if (packed)
-    misses[key] = packed
+    await misses.update(key, current => (current === packed ? null : packed))
   else
-    delete misses[key]
-  await cache.set({ searchMisses: misses })
+    await misses.remove(key)
 }
 
 /**

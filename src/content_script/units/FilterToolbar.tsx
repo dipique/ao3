@@ -14,7 +14,7 @@ import type { FloatingToolbar } from '#content_script/floatingToolbar.tsx'
 import type { DetachedSnapshot } from '#content_script/searchView/cache.ts'
 import type { TrackablePage } from '#content_script/tracked/createList.ts'
 
-import { ADDON_CLASS, aliasOf, alreadyTracked, cache, defaultTitle, describeList, describeUpdate, fillMeta, filteredKey, formatDay, getArchiveLink, isoDay, normalizeTrackedUrl, options, parseUser, planLetGo, planSaveBack, planStopTracking, planTrack, planTrackSearch, planUndoSaveBack, sameRoot, sameTitle, SAVE_BACK_UNDO_TIMEOUT, savedListAt, savedListsOf, savedListsWrite, sourceLabel, storedListRefs, tagSetIndexFor, titleAfterUpdate, titleRefusal, titleTakenBy, toast, toEpochDays, trackedKey, trackedRoot, uniqueTitle, utcToday } from '#common'
+import { ADDON_CLASS, aliasOf, alreadyTracked, defaultTitle, describeList, describeUpdate, fillMeta, filteredKey, formatDay, getArchiveLink, isoDay, normalizeTrackedUrl, options, parseUser, planLetGo, planSaveBack, planStopTracking, planTrack, planTrackSearch, planUndoSaveBack, sameRoot, sameTitle, SAVE_BACK_UNDO_TIMEOUT, savedListAt, savedListsOf, savedListsWrite, sourceLabel, storedListRefs, tagSetIndexFor, titleAfterUpdate, titleRefusal, titleTakenBy, toast, toEpochDays, trackedKey, trackedRoot, uniqueTitle, utcToday } from '#common'
 import { getMenusEnabled, setMenusEnabled } from '#content_script/contextTrigger.js'
 import { extensionAlive } from '#content_script/extensionAlive.js'
 import { BUTTON_CLASS, createFloatingToolbar, ICON_CLASS, toolbarButton } from '#content_script/floatingToolbar.tsx'
@@ -22,7 +22,7 @@ import { mutedBlurbSelector } from '#content_script/mutedUsers.ts'
 import { openOptionsPage } from '#content_script/openOptions.ts'
 import { originalTagsButton } from '#content_script/originalTagsPill.tsx'
 import { holdSearchPrompt } from '#content_script/pendingSearch.ts'
-import { detachSnapshot, pruneDetached, restoreSnapshot } from '#content_script/searchView/cache.ts'
+import { detachSnapshot, pruneDetached, readStoredListRefs, restoreSnapshot } from '#content_script/searchView/cache.ts'
 import { NATIVE_HIDDEN_CLASS, VIEW_HIDDEN_CLASS } from '#content_script/searchView/classes.ts'
 import { activeSearchFilter } from '#content_script/searchView/host.tsx'
 import { findWorkText } from '#content_script/textReplaceScope.ts'
@@ -1080,7 +1080,7 @@ export class FilterToolbar extends Unit {
           scan = await needsScan(page)
         }
         before = await readListState()
-        plan = planSaveBack(before, id, asked(scan), storedListRefs(await cache.get('searchLists')))
+        plan = planSaveBack(before, id, asked(scan), await readStoredListRefs())
       }
       if (plan.ok) {
         const detached = await detachCopies(plan.dropCopies)
@@ -1472,7 +1472,7 @@ async function letGo(detached: readonly DetachedSnapshot[]): Promise<void> {
     return
   try {
     const setAside = storedListRefs(Object.fromEntries(detached.map(one => [one.key, one.list])))
-    const { restore } = planLetGo(await readListState(), setAside, storedListRefs(await cache.get('searchLists')))
+    const { restore } = planLetGo(await readListState(), setAside, await readStoredListRefs())
     const gone: DetachedSnapshot[] = []
     for (const one of detached) {
       if (!restore.includes(one.key) || !await restoreSnapshot(one))

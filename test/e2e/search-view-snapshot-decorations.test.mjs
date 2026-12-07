@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 
-import { DIST, ensureBuilt, findChrome, installMock, launch, storedLists, until } from './helpers.mjs'
+import { allStoredLists, DIST, ensureBuilt, findChrome, installMock, launch, storedLists, until } from './helpers.mjs'
 import { openMenu, pickRow, rerun, settled, viewDrawn } from './trackedPages.mjs'
 
 const chromePath = findChrome()
@@ -130,14 +130,14 @@ describe('stored search-view lists hold undecorated blurbs', { skip }, () => {
   })
 
   /** The stored lists as last written, and the stored blurbs of the first of them, in its order. */
-  const storedListsNow = () => page.evaluate(async () =>
-    (await browser.storage.local.get('cache.searchLists'))['cache.searchLists'])
-  const storedBlurbs = () => page.evaluate(async () => {
-    const lists = (await browser.storage.local.get('cache.searchLists'))['cache.searchLists']
-    const sids = Object.values(lists)[0].ids.split(',')
-    const got = await browser.storage.local.get(sids.map(sid => `blurb.${sid}`))
-    return sids.map(sid => got[`blurb.${sid}`]?.html)
-  })
+  const storedListsNow = () => allStoredLists(page)
+  const storedBlurbs = async () => {
+    const [list] = Object.values(await storedListsNow())
+    return page.evaluate(async (sids) => {
+      const got = await browser.storage.local.get(sids.map(sid => `blurb.${sid}`))
+      return sids.map(sid => got[`blurb.${sid}`]?.html)
+    }, list.ids.split(','))
+  }
 
   const EXPECTED = {
     'Fluffy one': { tags: [1], clocks: 1 },

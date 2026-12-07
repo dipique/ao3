@@ -1,7 +1,8 @@
-import type { BlurbMeta, cache, Language, Rule, RuleColors, RuleTarget, StoredList, TagType as TagTypeT } from '#common'
+import type { BlurbMeta, Language, Rule, RuleColors, RuleTarget, TagType as TagTypeT } from '#common'
 
-import { BLURB_INDEX_KEY, blurbDataKey, blurbKey, createDefaultMarks, DEFAULT_RULE_COLORS, filterFromInvert, isTagTarget, LEGACY_SNAPSHOTS_KEY, legacyMarkIcon, MARKS_VERSION, migratedBlurbMeta, normalizeMarkOrder, packIds, planLanguageHideRetirement, planLegacyMigration, planTagSetMigration, RULE_TARGETS, TagType, unpackIds } from '#common'
+import { BLURB_INDEX_KEY, blurbDataKey, blurbKey, createDefaultMarks, DEFAULT_RULE_COLORS, filterFromInvert, isTagTarget, LEGACY_SNAPSHOTS_KEY, legacyMarkIcon, lists, MARKS_VERSION, migratedBlurbMeta, normalizeMarkOrder, packIds, planLanguageHideRetirement, planLegacyMigration, planTagSetMigration, RULE_TARGETS, TagType, unpackIds } from '#common'
 
+import { moveLegacyMapsLogged } from './legacyMaps.ts'
 import { reconcileSavedLists, refileListings, splitDateFilters } from './savedLists.ts'
 import { migrateReadRecords } from './trackedRecords.ts'
 
@@ -25,7 +26,7 @@ export async function migrate() {
   ])
 
   // In 0.5.0 we changed chapterDates to no longer be jsoned
-  const key = `cache.chapterDates` as cache.Id
+  const key = 'cache.chapterDates'
   const { [key]: val } = await browser.storage.local.get(key)
   if (typeof val === 'string') {
     const parsed = JSON.parse(val)
@@ -163,6 +164,9 @@ export async function migrate() {
   await migrateWorkMarks()
   await migrateMarkHideMode()
   await retireLanguageHiding()
+  // Ahead of every migration that reads the stored lists. One that fails here
+  // stops none of them: each reads a list from wherever it is.
+  await moveLegacyMapsLogged()
   await migrateSearchSnapshots()
   // Last, over the stored lists in their current layout: entries that aren't
   // tracked leave `trackedLists` for saved-list records, and every list gets a
@@ -392,7 +396,7 @@ const MIGRATION_CHUNK = 200
 
 /**
  * Stored lists used to carry every work's blurb inline, all in one value
- * (`cache.searchSnapshots`). They now hold short work ids (`cache.searchLists`),
+ * (`cache.searchSnapshots`). They now hold short work ids ({@link lists}),
  * and each blurb is stored once, under its work — see `blurbRecord.ts` in
  * common for the layout and why.
  *
@@ -415,13 +419,7 @@ async function migrateSearchSnapshots(): Promise<void> {
   if (legacy === undefined)
     return
 
-  const listsKey = 'cache.searchLists'
-  const readLists = async (): Promise<{ [key: string]: StoredList }> => {
-    const value = (await browser.storage.local.get(listsKey))[listsKey]
-    return value && typeof value === 'object' ? value as { [key: string]: StoredList } : {}
-  }
-
-  const plan = planLegacyMigration(legacy, await readLists())
+  const plan = planLegacyMigration(legacy, await lists.readAll())
 
   const ids = [...plan.blurbs.keys()]
   const existing = ids.length ? await browser.storage.local.get(ids.map(blurbDataKey)) : {}
@@ -447,16 +445,7 @@ async function migrateSearchSnapshots(): Promise<void> {
     await browser.storage.local.set({ [BLURB_INDEX_KEY]: packIds(index) })
   }
 
-  const lists = await readLists()
-  let added = false
-  for (const [key, list] of Object.entries(plan.lists)) {
-    if (key in lists)
-      continue
-    lists[key] = list
-    added = true
-  }
-  if (added)
-    await browser.storage.local.set({ [listsKey]: lists })
+  await lists.rewrite(all => ({ ...plan.lists, ...all }))
 
   if (!plan.skipped.length)
     await browser.storage.local.remove(LEGACY_SNAPSHOTS_KEY)

@@ -3,9 +3,9 @@ import { after, before, describe, test } from 'node:test'
 
 import { planSavedLists, storedListRefs } from '../../src/common/savedLists.ts'
 import { figures } from '../facts.mjs'
-import { ensureBuilt, findChrome, storedListIds, storedLists } from './helpers.mjs'
+import { allStoredLists, ensureBuilt, findChrome, listsIn, listWrites, storedList, storedListIds, storedLists } from './helpers.mjs'
 import { startOptions, stubArchive, until } from './optionsPage.mjs'
-import { ARCHIVE, blurb, keptStore, launch, listingPage, navigateBy, openTab, pillRow, stored, visit } from './trackedPages.mjs'
+import { ARCHIVE, blurb, keptStore, launch, listingPage, navigateBy, openTab, pillRow, visit } from './trackedPages.mjs'
 
 const chromePath = findChrome()
 const skip = chromePath ? false : 'Chrome not found (set CHROME_PATH to a Chrome/Chromium binary)'
@@ -127,7 +127,7 @@ describe('search a filtered listing\'s works', { skip }, () => {
       // Page 1 is the page on screen.
       assert.deepEqual(walks(requests), [`${LISTING}?page=2`])
 
-      const lists = await stored(tab, 'cache.searchLists')
+      const lists = await allStoredLists(tab)
       assert.deepEqual(Object.keys(lists), [KEY])
       assert.deepEqual(storedListIds(lists[KEY]), IDS)
       // The options page has no `location` and no AO3 document, so everything a
@@ -159,8 +159,8 @@ describe('search a filtered listing\'s works', { skip }, () => {
 
       held.resolve()
       held = null
-      await until('the copy to be read again, sorted by title', async () => storedListIds((await stored(tab, 'cache.searchLists'))?.[KEY]).join() === [...IDS].reverse().join())
-      const lists = await stored(tab, 'cache.searchLists')
+      await until('the copy to be read again, sorted by title', async () => storedListIds(await storedList(tab, KEY)).join() === [...IDS].reverse().join())
+      const lists = await allStoredLists(tab)
       assert.deepEqual(Object.keys(lists), [KEY], 'one copy, under the listing\'s address')
       assert.equal(lists[KEY].descriptor.listUrl, BY_TITLE)
     })
@@ -180,7 +180,7 @@ describe('search a filtered listing\'s works', { skip }, () => {
 
       await tab.click('.AO3E--search-host--gate-cancel')
       await tab.waitForFunction(() => document.querySelector('.AO3E--search-host') === null)
-      assert.equal(await stored(tab, 'cache.searchLists'), null, 'nothing kept')
+      assert.deepEqual(await allStoredLists(tab), {}, 'nothing kept')
       assert.deepEqual(walks(requests), [])
 
       await tab.click(BUTTON)
@@ -188,7 +188,7 @@ describe('search a filtered listing\'s works', { skip }, () => {
       await tab.click('.AO3E--search-host--gate-load')
       await tab.waitForFunction(selector => document.querySelectorAll(selector).length === 20, {}, RESULTS)
       assert.deepEqual(walks(requests), [], 'the first page alone, which is the page on screen')
-      assert.deepEqual(storedListIds((await stored(tab, 'cache.searchLists'))[KEY]), IDS.slice(0, PER_PAGE))
+      assert.deepEqual(storedListIds(await storedList(tab, KEY)), IDS.slice(0, PER_PAGE))
     }
     finally {
       await tab.close()
@@ -246,12 +246,12 @@ describe('search a filtered listing\'s works', { skip }, () => {
         await tab.click(BUTTON)
         // The listing is one page, the page on screen: the copy is read again
         // from it, with nothing asked of AO3.
-        await until('the copy to be read again', async () => storedListIds((await stored(tab, 'cache.searchLists'))?.[ADDRESS]).join() === LIVE.join())
+        await until('the copy to be read again', async () => storedListIds(await storedList(tab, ADDRESS)).join() === LIVE.join())
 
         const kept = await keptStore(tab)
-        assert.deepEqual(Object.keys(kept['cache.searchLists']), [ADDRESS], 'one copy, at the link\'s address')
+        assert.deepEqual(Object.keys(listsIn(kept)), [ADDRESS], 'one copy, at the link\'s address')
         assert.deepEqual(kept['option.savedLists'], SEED['option.savedLists'])
-        const plan = planSavedLists({ tracked: { lists: [] }, saved: kept['option.savedLists'] }, storedListRefs(kept['cache.searchLists']))
+        const plan = planSavedLists({ tracked: { lists: [] }, saved: kept['option.savedLists'] }, storedListRefs(listsIn(kept)))
         assert.deepEqual(plan.changed, { tracked: false, saved: false }, 'the planner makes no second list of it')
       }
       finally {
@@ -320,7 +320,7 @@ describe('a listing between dates', { skip }, () => {
       await until('the view to show the works updated between the dates', async () => (await shownIds(tab)).join() === RECENT.join())
       assert.ok(walks(requests).every(between), 'the page as shown, which is the page on screen')
       kept = await keptStore(tab)
-      assert.deepEqual(kept['cache.searchLists'][KEY].descriptor, { sourceId: 'works-filter', label: 'Tag: Bees', listUrl: WHOLE, dateFilter: DATES })
+      assert.deepEqual(listsIn(kept)[KEY].descriptor, { sourceId: 'works-filter', label: 'Tag: Bees', listUrl: WHOLE, dateFilter: DATES })
     }
     finally {
       await tab.close()
@@ -329,7 +329,7 @@ describe('a listing between dates', { skip }, () => {
 
   test('the options page\'s Refresh reads the whole listing, and the copy is then its read; the list\'s links open it whole', async () => {
     // The record the background files the copy under.
-    const { state } = planSavedLists({ tracked: { lists: [] }, saved: { lists: {} } }, storedListRefs(kept['cache.searchLists']))
+    const { state } = planSavedLists({ tracked: { lists: [] }, saved: { lists: {} } }, storedListRefs(listsIn(kept)))
     const [list] = Object.values(state.saved.lists)
     let archive
     const options = await session.open({
@@ -345,11 +345,11 @@ describe('a listing between dates', { skip }, () => {
     })
     try {
       await options.press(await options.action(await options.savedListDetails(list.id), 'refresh'))
-      await until('the refresh to write the copy', async () => (await options.lastWrite('cache.searchLists'))?.[KEY] != null)
+      await until('the refresh to write the copy', async () => (await listWrites(options.page, KEY)).length > 0)
       const read = archive.asked.filter(url => isListing(new URL(url)))
       assert.ok(read.length > 0)
       assert.deepEqual(read.filter(between), [], 'never between the dates')
-      const copy = (await options.stored('cache.searchLists'))[KEY]
+      const copy = await storedList(options.page, KEY)
       assert.deepEqual(copy.descriptor, { sourceId: 'works-filter', label: 'Tag: Bees', listUrl: WHOLE })
       assert.deepEqual(storedListIds(copy).sort(), [...IDS].sort(), 'every work of the listing')
 

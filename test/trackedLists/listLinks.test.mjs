@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
-import { BUILTIN_TITLES, builtinOpens, copyKeyOf, hostPage, listUrlFor, openAsk, openLink, openTarget, ownPageLink, tagWorksKey, textSearchKey } from '../../src/common/listLinks.ts'
+import { BUILTIN_TITLES, builtinOpens, copyKeyOf, copyKeysOf, hostPage, listUrlFor, openAsk, openLink, openTarget, ownPageLink, tagWorksKey, textSearchKey } from '../../src/common/listLinks.ts'
 import { isListId, normalizeTrackedUrl, onListPage } from '../../src/common/trackedLists.ts'
 import { mentions } from '../facts.mjs'
 
@@ -391,5 +391,18 @@ describe('copyKeyOf', () => {
   test('none for a list at no address on the archive, or at one of another kind', () => {
     assert.equal(copyKeyOf(record('x', 'tag-works', 'https://example.com/tags/x')), null)
     assert.equal(copyKeyOf(record('x', 'series-works', '/tags/Bees/works')), null)
+  })
+})
+
+describe('copyKeysOf', () => {
+  test('the keys of the lists\' copies, each once, a list with none left out', () => {
+    const tea = record('s34rch', 'text-search', '/works/search?work_search[query]=tea')
+    const bees = record('t4g', 'tag-works', '/tags/Bees')
+    const lists = [tea, bees, { ...tea, id: 'again' }, record('x', 'tag-works', 'https://example.com/tags/x')]
+    assert.deepEqual(copyKeysOf(lists), [copyKeyOf(tea), copyKeyOf(bees)])
+  })
+
+  test('none for no lists', () => {
+    assert.deepEqual(copyKeysOf([]), [])
   })
 })

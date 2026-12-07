@@ -3,8 +3,8 @@ import { after, before, describe, test } from 'node:test'
 
 import { createDefaultMarks, packIds } from '../../src/common/workMarks.ts'
 import { isFresh, refreshIntervalMs } from '../../src/content_script/searchView/freshness.ts'
-import { ensureBuilt, findChrome, storedListIds, storedLists, until } from './helpers.mjs'
-import { ARCHIVE, blurb, keptStore, launch, openMenu, openTab, pickRow, rerun, stored, visit } from './trackedPages.mjs'
+import { ensureBuilt, findChrome, listsIn, storedList, storedListIds, storedLists, until } from './helpers.mjs'
+import { ARCHIVE, blurb, keptStore, launch, openMenu, openTab, pickRow, rerun, visit } from './trackedPages.mjs'
 
 const chromePath = findChrome()
 const skip = chromePath ? false : 'Chrome not found (set CHROME_PATH to a Chrome/Chromium binary)'
@@ -61,7 +61,7 @@ function keptCopy(listUrl) {
 /** {@link keptCopy} of this page's own read, also naming a work whose blurb has gone from the store. */
 function copyMissingABlurb() {
   const items = keptCopy(TO_READ)
-  items['cache.searchLists'][KEY].ids += `,${Number(903).toString(36)}`
+  listsIn(items)[KEY].ids += `,${Number(903).toString(36)}`
   return items
 }
 
@@ -71,7 +71,7 @@ function copyMissingABlurb() {
  */
 async function storedClaim(tab) {
   const store = await keptStore(tab)
-  const copy = store['cache.searchLists'][KEY]
+  const copy = listsIn(store)[KEY]
   const missing = copy.ids.split(',').filter(sid => !store[`blurb.${sid}`]).length
   return {
     ids: storedListIds(copy),
@@ -161,7 +161,7 @@ describe('a kept copy written back while the read behind it is unfinished', { sk
           await until('the list to be read again behind it', () => walks(requests).length > 0)
 
           await taking.take(tab)
-          await until('the work to come off the copy', async () => !storedListIds((await stored(tab, 'cache.searchLists'))?.[KEY]).includes(TAKEN))
+          await until('the work to come off the copy', async () => !storedListIds(await storedList(tab, KEY)).includes(TAKEN))
           await tab.goto(`${ARCHIVE}/`, { waitUntil: 'domcontentloaded' })
           held.resolve()
 
