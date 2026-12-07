@@ -41,6 +41,14 @@ describe('TAG_SET_ACTIONS', () => {
       assert.ok(config.addOutputs || config.removeInputs, action)
   })
 
+  test('an action whose lists may match fixed tags has a list it fires on and never changes', () => {
+    for (const [action, config] of actions.filter(([, config]) => config.fixedTagsAsConditions)) {
+      const readsInputs = !config.removeInputs && config.inputs.triggerIfPresent
+      const readsOutputs = !config.addOutputs && config.outputs.triggerIfPresent
+      assert.ok(readsInputs || readsOutputs, action)
+    }
+  })
+
   test('every list is named for the dialog and its messages', () => {
     for (const [action, config] of actions) {
       for (const list of [config.inputs, config.outputs])
@@ -144,9 +152,16 @@ describe('applyTagSets: consolidate', () => {
     ])
   })
 
-  test('rating and category tags never trigger a set and are never removed', () => {
-    const tags = [{ name: 'Explicit', type: 'r' }, { name: 'F/F', type: 'c' }]
-    assert.deepEqual(applyTagSets(tags, on([consolidate('Mature', 'Explicit', 'F/F')])), tags)
+  test('rating, warning and category tags never trigger a set and are never removed', () => {
+    const tags = [{ name: 'Explicit', type: 'r' }, { name: 'Major Character Death', type: 'w' }, { name: 'F/F', type: 'c' }]
+    assert.deepEqual(applyTagSets(tags, on([consolidate('Mature', 'Explicit', 'Major Character Death', 'F/F')])), tags)
+  })
+
+  test('a prime the work carries as a fixed tag is neither added again nor changed', () => {
+    const tags = [{ name: 'Major Character Death', type: 'w' }, { name: 'Character Death', type: 'F' }]
+    assert.deepEqual(applyTagSets(tags, on([consolidate('Major Character Death', 'Character Death')])), [
+      { name: 'Major Character Death', type: 'w' },
+    ])
   })
 })
 
@@ -164,6 +179,26 @@ describe('applyTagSets: deduplicate', () => {
   test('without the prime, nothing changes', () => {
     const tags = [{ name: 'Gore', type: 'F' }, { name: 'Guts', type: 'F' }]
     assert.deepEqual(applyTagSets(tags, index), tags)
+  })
+
+  test('a rating, warning or category as the prime removes its synonyms, and stays as AO3 drew it', () => {
+    const fixed = on([
+      deduplicate('Major Character Death', 'Character Death'),
+      deduplicate('Explicit', 'Smut'),
+      deduplicate('F/F', 'Female/Female'),
+    ])
+    const tags = [
+      { name: 'Explicit', type: 'r' },
+      { name: 'Major Character Death', type: 'w' },
+      { name: 'F/F', type: 'c' },
+      { name: 'Character Death', type: 'F' },
+      { name: 'Smut', type: 'F' },
+      { name: 'Female/Female', type: 'F' },
+      { name: 'Fluff', type: 'F' },
+    ]
+    const out = applyTagSets(tags, fixed)
+    assert.deepEqual(out, [tags[0], tags[1], tags[2], tags[6]])
+    assert.deepEqual(applyTagSets(out, fixed), out)
   })
 })
 
@@ -194,6 +229,12 @@ describe('applyTagSets: specify', () => {
       [{ name: 'Tree', type: 'F' }, { name: 'Birch Tree', type: 'F' }],
     ])
       assert.deepEqual(applyTagSets(tags, on([TREE])), applyTagSets(tags, asDeduplicate))
+  })
+
+  test('a warning as a specific tag hides the general tag', () => {
+    const tags = [{ name: 'Graphic Depictions Of Violence', type: 'w' }, { name: 'Violence', type: 'F' }, { name: 'Fluff', type: 'F' }]
+    const VIOLENCE = specify('Violence', 'Graphic Depictions Of Violence', 'Gore')
+    assert.deepEqual(applyTagSets(tags, on([VIOLENCE])), [tags[0], tags[2]])
   })
 
   test('without a specific tag, or without the general tag, nothing changes', () => {
@@ -293,6 +334,43 @@ describe('applyTagSets: transform', () => {
       { name: 'Hurt/Comfort', type: 'F', addedFor: ['Hurt', 'Comfort'] },
       { name: 'Hurt', type: 'F' },
       { name: 'Comfort', type: 'F' },
+    ])
+  })
+})
+
+describe('applyTagSets: fixed tags as conditions', () => {
+  const withFlag = (action, fixedTagsAsConditions) => ({ ...TAG_SET_ACTIONS, [action]: { ...TAG_SET_ACTIONS[action], fixedTagsAsConditions } })
+  const indexWith = (actions, sets) => tagSetIndex({ enabled: true, sets }, actions)
+  const EXPLICIT = { name: 'Explicit', type: 'r' }
+
+  test('an action without the flag never fires on a fixed tag', () => {
+    const tags = [{ name: 'Major Character Death', type: 'w' }, { name: 'Character Death', type: 'F' }]
+    const index = indexWith(withFlag('deduplicate', false), [deduplicate('Major Character Death', 'Character Death')])
+    assert.deepEqual(applyTagSets(tags, index), tags)
+  })
+
+  test('a list the action changes never fires on a fixed tag, whatever the flag', () => {
+    const tags = [EXPLICIT, { name: 'Smut', type: 'F' }]
+    const index = indexWith(withFlag('consolidate', true), [consolidate('Porn', 'Explicit')])
+    assert.deepEqual(applyTagSets(tags, index), tags)
+  })
+
+  test('an input list the action only reads fires on a fixed tag, which the added tag names', () => {
+    const index = indexWith(withFlag('transform', true), [transform(['Explicit', 'Hurt'], ['Whump'])])
+    assert.deepEqual(applyTagSets([EXPLICIT, { name: 'Hurt', type: 'F' }, { name: 'Fluff', type: 'F' }], index), [
+      EXPLICIT,
+      { name: 'Hurt', type: 'F' },
+      { name: 'Whump', type: 'F', addedFor: ['Explicit', 'Hurt'] },
+      { name: 'Fluff', type: 'F' },
+    ])
+  })
+
+  test('an untyped tag added for fixed tags alone is an additional tag', () => {
+    const index = indexWith(withFlag('transform', true), [transform(['Explicit'], ['Smut'])])
+    assert.deepEqual(applyTagSets([EXPLICIT, { name: 'Harry', type: 'C' }], index), [
+      EXPLICIT,
+      { name: 'Harry', type: 'C' },
+      { name: 'Smut', type: 'F', addedFor: ['Explicit'] },
     ])
   })
 })

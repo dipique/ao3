@@ -68,6 +68,12 @@ export interface TagSetActionConfig {
   sidebarExclusion: 'withInputs' | 'alone'
   /** Whether saving the set offers to move exact rules off its inputs. Absent means `'none'`. */
   ruleRetargetBehavior?: 'none' | 'standard'
+  /**
+   * Whether the work's rating, warning and category tags count toward the
+   * trigger of a list the action never changes: its inputs when it keeps them,
+   * its outputs when it adds none. The sets never change those tags.
+   */
+  fixedTagsAsConditions?: boolean
 }
 
 const SYNONYMS: TagListConfig = { displayName: 'Synonyms', itemName: 'synonym', allowMultiple: true, triggerIfPresent: 'atLeastOne' }
@@ -96,6 +102,7 @@ export const TAG_SET_ACTIONS: Readonly<Record<TagSetAction, TagSetActionConfig>>
     addOutputs: false,
     sidebarExclusion: 'alone',
     ruleRetargetBehavior: 'none',
+    fixedTagsAsConditions: true,
   },
   specify: {
     label: 'Specify',
@@ -106,6 +113,7 @@ export const TAG_SET_ACTIONS: Readonly<Record<TagSetAction, TagSetActionConfig>>
     addOutputs: false,
     sidebarExclusion: 'alone',
     ruleRetargetBehavior: 'none',
+    fixedTagsAsConditions: true,
   },
   deconstruct: {
     label: 'Deconstruct',
@@ -136,6 +144,7 @@ export const TAG_SET_ACTIONS: Readonly<Record<TagSetAction, TagSetActionConfig>>
     addOutputs: true,
     sidebarExclusion: 'alone',
     ruleRetargetBehavior: 'none',
+    fixedTagsAsConditions: true,
   },
 }
 
@@ -192,9 +201,9 @@ function actionConfig(actions: Readonly<Record<string, TagSetActionConfig>>, act
   return Object.hasOwn(actions, action) ? actions[action] : undefined
 }
 
-/** Rating and category tags are AO3's fixed values, drawn as symbols, and never touched. */
+/** Rating, warning and category tags are AO3's fixed values, and never touched. */
 function isFixedTag(tag: Tag): boolean {
-  return tag.type === TagType.Rating || tag.type === TagType.Category
+  return tag.type === TagType.Rating || tag.type === TagType.ArchiveWarning || tag.type === TagType.Category
 }
 
 /** A tag an earlier pass of {@link applyTagSets} produced. */
@@ -314,7 +323,7 @@ const GROUP_ORDER: readonly TagType[] = [TagType.Fandom, TagType.ArchiveWarning,
 interface Entry {
   tag: Tag
   key: string
-  /** A rating or category tag, or one an earlier call produced: passed through, firing nothing. */
+  /** A rating, warning or category tag, or one an earlier call produced: passed through, never changed. */
   frozen: boolean
   /** Removed by a set: no longer shown, but still read by the inputs of the sets after it. */
   removed?: boolean
@@ -353,7 +362,7 @@ function insertTyped(entries: Entry[], entry: Entry, type: TagType): void {
  * Where an added tag goes:
  * - one already there, or removed and added back, keeps its own place and type;
  * - one with no type of its own goes after the first input that fired the set,
- *   with that input's type;
+ *   with that input's type, or, when only fixed tags fired it, is an additional tag;
  * - one with its own type goes after the last tag of that type, or where AO3
  *   starts that type's group when there's none.
  *
@@ -361,8 +370,11 @@ function insertTyped(entries: Entry[], entry: Entry, type: TagType): void {
  * replaced, through every set it went through, itself included when the work
  * carries it) and `addedFor` (tags that added it, or a tag it replaced, and
  * stay). A tag carrying either is passed through untouched and fires nothing,
- * so applying the sets again to the result changes nothing. Rating and category
- * tags are left alone.
+ * so applying the sets again to the result changes nothing.
+ *
+ * Rating, warning and category tags are left alone, and fire a set only through
+ * a list its action never changes, when the action allows it
+ * ({@link TagSetActionConfig.fixedTagsAsConditions}).
  */
 export function applyTagSets<T extends Tag>(tags: readonly T[], index: TagSetIndex | null): (T | TagSetTag)[] {
   if (!index)
@@ -386,9 +398,13 @@ export function applyTagSets<T extends Tag>(tags: readonly T[], index: TagSetInd
     const shown = new Map<string, number>()
     const onWork = new Set<string>()
     const frozen = new Set<string>()
+    const fixed = new Map<string, number>()
     entries.forEach((entry, at) => {
-      if (isFixedTag(entry.tag))
+      if (isFixedTag(entry.tag)) {
+        if (!fixed.has(entry.key))
+          fixed.set(entry.key, at)
         return
+      }
       if (!entry.removed)
         onWork.add(entry.key)
       if (entry.frozen)
@@ -398,16 +414,22 @@ export function applyTagSets<T extends Tag>(tags: readonly T[], index: TagSetInd
       if (!entry.frozen && !entry.removed && !shown.has(entry.key))
         shown.set(entry.key, at)
     })
-    if (!listFires(config.inputs, set.inputs, present, onWork) || !listFires(config.outputs, set.outputs, shown, onWork))
+    /** What a list's trigger reads: the fixed tags join in when the action lets them fire a list it never changes. */
+    const readBy = (changesList: boolean, tags: ReadonlyMap<string, number>) => config.fixedTagsAsConditions && !changesList
+      ? { tags: new Map([...fixed, ...tags]), onWork: new Set([...onWork, ...fixed.keys()]) }
+      : { tags, onWork }
+    const inputsRead = readBy(config.removeInputs, present)
+    const outputsRead = readBy(config.addOutputs, shown)
+    if (!listFires(config.inputs, set.inputs, inputsRead.tags, inputsRead.onWork) || !listFires(config.outputs, set.outputs, outputsRead.tags, outputsRead.onWork))
       continue
 
-    const fired = set.inputs.map(i => present.get(i.key)).filter((at): at is number => at !== undefined).sort((a, b) => a - b)
+    const fired = set.inputs.map(i => inputsRead.tags.get(i.key)).filter((at): at is number => at !== undefined).sort((a, b) => a - b)
     const firedKeys = fired.map(at => entries[at]!.key)
     const added: { entry: Entry, ownType?: TagType }[] = []
     const revived = new Set<string>()
     for (const output of set.outputs) {
       const own = present.get(output.key)
-      if (frozen.has(output.key) || (!config.addOutputs && own === undefined))
+      if (frozen.has(output.key) || fixed.has(output.key) || (!config.addOutputs && own === undefined))
         continue
       if (own !== undefined && entries[own]!.removed)
         revived.add(output.key)
@@ -429,8 +451,13 @@ export function applyTagSets<T extends Tag>(tags: readonly T[], index: TagSetInd
 
     const outputKeys = new Set(set.outputs.map(o => o.key))
     const removed = new Set(config.removeInputs ? firedKeys.filter(key => !outputKeys.has(key)) : [])
-    const anchor = fired.length > 0 ? entries[fired[0]!] : undefined
+    const anchor = fired.map(at => entries[at]!).find(entry => !isFixedTag(entry.tag))
     const type = anchor?.tag.type
+    // Fired by fixed tags alone, an untyped output has no tag of the work's own to follow, and is an additional tag.
+    if (!anchor && fired.length > 0) {
+      for (const a of added)
+        a.ownType ??= TagType.Freeform
+    }
     const untyped = added.filter(a => a.ownType === undefined).map(({ entry }) => ({
       ...entry,
       tag: { name: entry.tag.name, ...type !== undefined ? { type } : {} },
@@ -458,7 +485,7 @@ export function applyTagSets<T extends Tag>(tags: readonly T[], index: TagSetInd
   /** Where each tag left on the work first is, by key. */
   const finalAt = new Map<string, number>()
   entries.forEach((entry, at) => {
-    if (!isFixedTag(entry.tag) && !finalAt.has(entry.key))
+    if (!finalAt.has(entry.key))
       finalAt.set(entry.key, at)
   })
   /**
