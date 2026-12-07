@@ -34,6 +34,8 @@ const query = ref('')
 /** The sets the search keeps, each with its place in the list and what its row shows. */
 const rows = computed(() => shownSets(sets.value, query.value).map(at => ({ at, ...setRow(sets.value[at]!) })))
 const count = computed(() => listCount(query.value, rows.value.length, sets.value.length, ['set', 'sets']))
+/** Room for the widest place number and its period, so the rows' text lines up whatever the search keeps. */
+const ordinalWidth = computed(() => `${String(sets.value.length).length + 1}ch`)
 const orderOff = computed(() => setOrderOff(query.value))
 const orderOffId = useId()
 
@@ -230,6 +232,11 @@ function setFix(rule: Rule, fix: SynonymRuleFix) {
             </button>
           </template>
           <span class="truncate text-[12.5px]" data-set-row>
+            <span
+              class="mr-1.5 inline-block text-right text-muted-fg tabular-nums"
+              :style="{ minWidth: ordinalWidth }"
+              data-set-part="ordinal"
+            >{{ at + 1 }}.</span>
             <b data-set-part="action">{{ label }}</b>
             <span text="muted-fg">: </span>
             <span data-set-part="inputs">{{ inputs }}</span>
