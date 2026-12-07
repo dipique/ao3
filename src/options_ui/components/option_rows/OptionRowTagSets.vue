@@ -3,10 +3,11 @@ import type { Rule, SynonymRuleFix, TagSet, TagSetAction, TagType } from '#commo
 
 import { ruleSubject, TAG_SET_ACTIONS } from '#common'
 
+import type { DropTarget } from '../../model/rowDrag.ts'
 import type { SetDraft } from '../../model/tagSets.ts'
 
 import { listCount } from '../../model/listView.ts'
-import { arrangeRows } from '../../model/rowDrag.ts'
+import { dropPlace } from '../../model/rowDrag.ts'
 import { RULE_ACTIONS } from '../../model/ruleEditor.ts'
 import { addSlotLabel, draftProblems, findSet, fixesAt, moveSet, newRetargetConflicts, openSetDraft, OUTPUT_TYPE_CHOICES, planSetSave, retargetTarget, rulesStep, setOrderOff, setRow, shownSets, showsSlotList, synonymRuleFixes, synonymRulesIntro, withoutSet } from '../../model/tagSets.ts'
 
@@ -43,16 +44,25 @@ function move(index: number, delta: number) {
     sets.value = next
 }
 
-/** A set dragged by its grip, which the order only allows with every set shown, so its place among the rows is its place in the list. */
-const { dragging, order: dragOrder, start: startDrag, cancel: cancelDrag } = useListRowDrag((key, to) => move(Number(key), to - Number(key)))
-/** A change to the sets from elsewhere mid-drag leaves the places the drag was given meaningless. */
-watch(sets, cancelDrag)
-const shownRows = computed(() => arrangeRows(rows.value, row => String(row.at), dragOrder.value))
-
-function grab(event: PointerEvent, at: number) {
-  if (!orderOff.value)
-    startDrag(event, String(at))
+/** Where a set dropped on `target` goes in the whole list, which a search may show only part of; null where it moves nothing. */
+function dropAt(key: string, target: DropTarget): number | null {
+  return dropPlace(Number(key), Number(target.key), target.side)
 }
+
+/** A set dragged by its grip lands beside the set it is dropped on, each keyed by its place in the list. */
+const { dragging, target: dragTarget, start: startDrag, cancel: cancelDrag } = useListRowDrag((key, target) => {
+  const to = dropAt(key, target)
+  if (to !== null)
+    move(Number(key), to - Number(key))
+})
+/** A change to the sets from elsewhere, or to the search, mid-drag leaves the places the drag was given meaningless. */
+watch([sets, query], cancelDrag)
+/** The drop to mark, which a drop that moves nothing has none of. */
+const dropEdge = computed(() => {
+  const key = dragging.value
+  const target = dragTarget.value
+  return key !== null && target && dropAt(key, target) !== null ? target : null
+})
 
 /** Where the set being edited is now; one gone from the list is saved as a new set. */
 const editing = computed(() => editingSet.value ? findSet(sets.value, editingSet.value) : null)
@@ -174,26 +184,25 @@ function setFix(rule: Rule, fix: SynonymRuleFix) {
         </template>
 
         <ListRow
-          v-for="{ at, action: label, inputs, outputs } in shownRows"
+          v-for="{ at, action: label, inputs, outputs } in rows"
           :key="at"
           :row-id="at"
           :template="ROW"
           :narrow-template="NARROW_ROW"
           :lifted="dragging === String(at)"
+          :drop-edge="dropEdge?.key === String(at) ? dropEdge.side : null"
         >
           <template #order>
             <!-- Below 768 px the buttons answer a touch 10 px past their edges, so
                  the grip keeps that far from them to take every press on it. -->
             <span
-              class="touch-target inline-grid h-6 w-4 shrink-0 touch-none place-items-center lt-md:mr-2.5"
-              :class="orderOff ? undefined : 'cursor-grab hover:text-default-fg'"
-              :title="orderOff ?? 'Drag to move: sets apply from the top down'"
-              :data-off="orderOff ? '' : undefined"
+              class="touch-target inline-grid h-6 w-4 shrink-0 cursor-grab touch-none place-items-center lt-md:mr-2.5 hover:text-default-fg"
+              title="Drag to move: sets apply from the top down"
               data-drag-handle
               aria-hidden="true"
-              @pointerdown="grab($event, at)"
+              @pointerdown="startDrag($event, String(at))"
             >
-              <span class="i-tabler-grip-vertical" :class="{ 'op-48': orderOff }" text="[15px]" />
+              <span class="i-tabler-grip-vertical" text="[15px]" />
             </span>
             <button
               type="button"

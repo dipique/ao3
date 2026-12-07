@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import type { DropSide } from '../../model/rowDrag.ts'
+
 /**
  * One row of a `ListFrame`: 32 px, parted from the row above by a hair line,
  * tinted while hovered. Its parts are slots, each in the grid area of its name:
@@ -41,6 +43,11 @@ defineProps<{
   identityControls?: boolean
   /** The row being dragged: drawn lifted over the rows around it. */
   lifted?: boolean
+  /**
+   * The row a dragged row would land beside, and on which side: tinted, with
+   * a bar along that edge inside it, so the bar says which row it belongs to.
+   */
+  dropEdge?: DropSide | null
 }>()
 </script>
 
@@ -55,8 +62,10 @@ defineProps<{
       'list-row--ordered': !!$slots.order,
       'list-row--identity-controls': identityControls,
       'list-row--lifted': lifted,
+      [`list-row--drop-${dropEdge}`]: !!dropEdge,
     }"
     :data-lifted="lifted ? '' : undefined"
+    :data-drop-edge="dropEdge ?? undefined"
     :style="{ '--row-template': template, '--row-template-narrow': narrowTemplate }"
   >
     <div v-if="$slots.order" class="list-row__order">
@@ -110,6 +119,21 @@ defineProps<{
   z-index: 1;
   background-color: rgb(var(--color-muted));
   box-shadow: var(--pop-shadow);
+}
+/* Where a dragged row would land: the row it lands beside is tinted, with a
+   bar inside it along the edge it lands on, so the top of one row and the
+   bottom of the row above it never look alike. */
+.list-row--drop-before,
+.list-row--drop-after,
+.list-row--drop-before:hover,
+.list-row--drop-after:hover {
+  background-color: rgb(var(--color-ring) / 0.12);
+}
+.list-row--drop-before {
+  box-shadow: inset 0 3px 0 rgb(var(--color-ring));
+}
+.list-row--drop-after {
+  box-shadow: inset 0 -3px 0 rgb(var(--color-ring));
 }
 /* Switched off, the row stands back from the rows that act: its glyphs and
    controls fade to 48%, and its words, still there to be read, are the text

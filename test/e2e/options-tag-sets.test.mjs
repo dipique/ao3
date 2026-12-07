@@ -210,7 +210,17 @@ describe('options UI — tag sets', { skip }, () => {
     await options.page.mouse.up()
   }
 
-  const gripOff = async (options, row) => (await options.listRow(LIST, row)).$eval('[data-drag-handle]', el => el.dataset.off !== undefined)
+  /** The rows marked as where a drag would drop, each as `row:side`. */
+  const dropEdges = options => options.page.$$eval(
+    `[data-list="${LIST}"] [data-list-row][data-drop-edge]`,
+    rows => rows.map(row => `${row.dataset.listRow}:${row.dataset.dropEdge}`),
+  )
+
+  /** A point in row `row`, `fraction` of the way down it. */
+  const within = async (options, row, fraction) => {
+    const box = await (await options.listRow(LIST, row)).boundingBox()
+    return box.y + box.height * fraction
+  }
 
   // Below 768 px the buttons beside the grip answer a touch well past their
   // edges, and the first row's Move up is off: the grip still takes the press.
@@ -218,8 +228,6 @@ describe('options UI — tag sets', { skip }, () => {
     test(`dragging a set by its grip stores the order it was dropped in, ${width} px wide`, async () => {
       const options = await open([BLOOD, FLUFF, ANGST], [], width)
       try {
-        assert.equal(await gripOff(options, 0), false)
-
         await drag(options, 0, 2)
         await until('the order to be stored', async () => (await options.stored(KEY)).sets[2].outputs[0].name === 'Blood')
         assert.deepEqual((await options.stored(KEY)).sets, [FLUFF, ANGST, BLOOD])
@@ -238,10 +246,11 @@ describe('options UI — tag sets', { skip }, () => {
     const options = await open([BLOOD, FLUFF, ANGST])
     try {
       await drag(options, 0, 2, async () => {
-        await until('the set to move under the pointer', async () => (await options.listRowIds(LIST)).join() === '1,2,0')
+        await until('the drop to be marked', async () => (await dropEdges(options)).join() === '2:after')
         await options.page.keyboard.press('Escape')
       })
-      await until('the rows to go back', async () => (await options.listRowIds(LIST)).join() === '0,1,2')
+      await until('the mark to go', async () => (await dropEdges(options)).length === 0)
+      assert.equal((await options.listRowIds(LIST)).join(), '0,1,2')
 
       // The next write is this move alone, so the drag wrote nothing.
       await options.press(await options.action(await options.listRow(LIST, 1), 'move-down'))
@@ -260,7 +269,6 @@ describe('options UI — tag sets', { skip }, () => {
       await (await frame.$('[data-list-filter]')).type('fluffy')
       await until('the search to apply', async () => (await options.listRowIds(LIST)).join() === '1')
       assert.deepEqual(await orderButton(options, 1, 'move-up'), { disabled: true, why: SET_ORDER_OFF })
-      assert.equal(await gripOff(options, 1), true)
 
       const dialog = await options.openDialog(await options.action(await options.listRow(LIST, 1), 'edit-set'))
       await options.press(await options.action(dialog, 'add-input'))
@@ -272,7 +280,35 @@ describe('options UI — tag sets', { skip }, () => {
       await options.press(await options.action(await options.list(LIST), 'clear'))
       await until('every set to show', async () => (await options.listRowIds(LIST)).length === 3)
       assert.deepEqual(await orderButton(options, 1, 'move-up'), { disabled: false, why: '' })
-      assert.equal(await gripOff(options, 1), false)
+    }
+    finally {
+      await options.close()
+    }
+  })
+
+  test('under a search, a drag marks the set it lands beside and stores the move past the sets hidden around it', async () => {
+    const A = consolidate('Alpha', ['Kept A'])
+    const B = consolidate('Beta', ['Hidden B'])
+    const C = consolidate('Gamma', ['Kept C'])
+    const D = consolidate('Delta', ['Hidden D'])
+    const E = consolidate('Epsilon', ['Kept E'])
+    const options = await open([A, B, C, D, E])
+    try {
+      await (await (await options.list(LIST)).$('[data-list-filter]')).type('kept')
+      await until('the search to apply', async () => (await options.listRowIds(LIST)).join() === '0,2,4')
+
+      const grip = await middle(await (await options.listRow(LIST, 4)).$('[data-drag-handle]'))
+      await options.page.mouse.move(grip.x, grip.y)
+      await options.page.mouse.down()
+      await options.page.mouse.move(grip.x, await within(options, 2, 0.25), { steps: 8 })
+      await until('the top of Gamma to be marked', async () => (await dropEdges(options)).join() === '2:before')
+      await options.page.mouse.move(grip.x, await within(options, 0, 0.75), { steps: 8 })
+      await until('the bottom of Alpha to be marked', async () => (await dropEdges(options)).join() === '0:after')
+      await options.page.mouse.up()
+
+      await until('the order to be stored', async () => (await options.stored(KEY)).sets[1].outputs[0].name === 'Epsilon')
+      assert.deepEqual((await options.stored(KEY)).sets, [A, E, B, C, D])
+      assert.deepEqual(await dropEdges(options), [])
     }
     finally {
       await options.close()

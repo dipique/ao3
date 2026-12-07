@@ -1,8 +1,13 @@
 /**
- * Dragging a row of a `ListFrame` to a new place: the rows in the order the
- * drag shows them, and how fast the list scrolls while the pointer is held
- * near one of its edges. Where the dragged row goes is the search view's
- * `dropSlot`, so the two drags behave alike.
+ * Dragging a row of a `ListFrame` to a new place: the row the pointer points
+ * at and which side of it the dragged row would land on, where that puts the
+ * dragged row in the whole list, and how fast the list scrolls while the
+ * pointer is held near one of its edges.
+ *
+ * The rows stay put while one is dragged, and the drop is named by the row it
+ * lands beside rather than by a slot between rows, so it stays exact when the
+ * list shown is a search's: rows the search hides between two shown ones
+ * stay above the bottom of the upper and below the top of the lower.
  */
 
 /** How near an edge of the list, in px, the pointer starts it scrolling. */
@@ -11,19 +16,41 @@ export const ROW_DRAG_EDGE = 32
 /** The most the list scrolls in a frame, in px, with the pointer on or past an edge. */
 export const ROW_DRAG_MAX_SPEED = 12
 
+export type DropSide = 'before' | 'after'
+
+/** The row a drag would land beside, by its key, and on which side of it. */
+export interface DropTarget {
+  key: string
+  side: DropSide
+}
+
+/** A row on screen, between `top` and `bottom` in the pointer's coordinates. */
+export interface RowBox {
+  key: string
+  top: number
+  bottom: number
+}
+
 /**
- * `rows` in `order`, the keys of the rows as the drag shows them; `rows`
- * themselves with no drag under way. A row whose key `order` lacks, such as
- * one added while the drag was under way, goes last.
+ * Where a row dragged to a pointer at `y` would land among `rows`, given top
+ * to bottom: beside the last row whose top the pointer is at or below (the
+ * first row, above them all), before it in its top half and after it in its
+ * bottom half. Nothing while the pointer is on the dragged row itself.
  */
-export function arrangeRows<T>(rows: readonly T[], key: (row: T) => string, order: readonly string[] | null): readonly T[] {
-  if (!order)
-    return rows
-  const place = new Map(order.map((k, i) => [k, i]))
-  return rows
-    .map((row, i) => ({ row, at: place.get(key(row)) ?? order.length + i }))
-    .sort((a, b) => a.at - b.at)
-    .map(({ row }) => row)
+export function dropTarget(rows: readonly RowBox[], dragged: string, y: number): DropTarget | null {
+  const row = rows.findLast(r => r.top <= y) ?? rows[0]
+  if (!row || row.key === dragged)
+    return null
+  return { key: row.key, side: y < (row.top + row.bottom) / 2 ? 'before' : 'after' }
+}
+
+/**
+ * The place in the whole list of the row at `from` once it is moved to the
+ * `side` of the row at `to`, or null where that moves nothing.
+ */
+export function dropPlace(from: number, to: number, side: DropSide): number | null {
+  const place = (to < from ? to : to - 1) + (side === 'after' ? 1 : 0)
+  return to === from || place === from ? null : place
 }
 
 /**

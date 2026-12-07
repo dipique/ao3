@@ -213,9 +213,14 @@ export function shownSets(sets: readonly TagSet[], query: string): number[] {
   })
 }
 
-export const SET_ORDER_OFF = 'Clear the search to rearrange'
+export const SET_ORDER_OFF = 'Drag to move while searching'
 
-/** Why the sets' order buttons are inert, or null while they are live: under a search, moving a set past its neighbour in the list shown could pass others hidden between them. */
+/**
+ * Why the sets' Move up and Move down are inert, or null while they are live:
+ * under a search, moving a set past its neighbour in the list shown could pass
+ * others hidden between them. A drag names the set it lands beside, so it
+ * stays live.
+ */
 export function setOrderOff(query: string): string | null {
   return query.trim() ? SET_ORDER_OFF : null
 }

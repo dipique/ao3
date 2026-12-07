@@ -1,14 +1,14 @@
 import type { Ref } from 'vue'
 
-import { dropSlot, moveGroupKey } from '#content_script/searchView/groupOrder.ts'
+import type { DropTarget } from '../model/rowDrag.ts'
 
-import { edgeScroll } from '../model/rowDrag.ts'
+import { dropTarget, edgeScroll } from '../model/rowDrag.ts'
 
 export interface ListRowDrag {
   /** The `data-list-row` of the row being dragged, or null with no drag under way. */
   dragging: Readonly<Ref<string | null>>
-  /** The rows' `data-list-row`s in the order the drag shows them, or null with no drag under way ({@link arrangeRows}). */
-  order: Readonly<Ref<readonly string[] | null>>
+  /** The row the dragged row would land beside, and on which side ({@link dropTarget}), or null with none. */
+  target: Readonly<Ref<DropTarget | null>>
   /** Start dragging the row with this `data-list-row` by its grip, from the grip's `pointerdown`. */
   start: (event: PointerEvent, key: string) => void
   /** End the drag with the rows where they were, such as when the list changes under it. */
@@ -16,18 +16,18 @@ export interface ListRowDrag {
 }
 
 /**
- * Drag a `ListFrame`'s rows by their grips. As the pointer moves, the dragged
- * row takes the place {@link dropSlot} gives it, and `drop` is told the key of
- * the row and its new place among the rows once it is let go somewhere new.
+ * Drag a `ListFrame`'s rows by their grips. The rows stay put; as the pointer
+ * moves, `target` names the row the dragged one would land beside, and `drop`
+ * is told the dragged row's key and that target once it is let go on one.
  * Held near the top or bottom of a list that scrolls, the list scrolls.
- * Escape, or a cancelled pointer, ends the drag with the rows where they were.
+ * Escape, or a cancelled pointer, ends the drag with nothing dropped.
  *
  * The list's row container holds the pointer, since it stays put while the
- * rows move inside it.
+ * list scrolls inside its frame.
  */
-export function useListRowDrag(drop: (key: string, to: number) => void): ListRowDrag {
+export function useListRowDrag(drop: (key: string, target: DropTarget) => void): ListRowDrag {
   const dragging = shallowRef<string | null>(null)
-  const order = shallowRef<readonly string[] | null>(null)
+  const target = shallowRef<DropTarget | null>(null)
   let finish: ((commit: boolean) => void) | null = null
 
   function start(event: PointerEvent, key: string) {
@@ -36,23 +36,18 @@ export function useListRowDrag(drop: (key: string, to: number) => void): ListRow
       return
     event.preventDefault()
     const view = list.closest<HTMLElement>('[data-list-body]')
-    const rows = () => [...list.children].filter((el): el is HTMLElement => el instanceof HTMLElement && el.dataset.listRow !== undefined)
-    const from = rows().findIndex(row => row.dataset.listRow === key)
     let y = event.clientY
 
-    function place() {
-      const shown = rows()
-      const keys = shown.map(row => row.dataset.listRow!)
-      const at = keys.indexOf(key)
-      if (at === -1)
-        return
-      const mids = shown.map((row) => {
-        const box = row.getBoundingClientRect()
-        return box.top + box.height / 2
-      })
-      const slot = dropSlot(mids, at, y)
-      if (slot !== at)
-        order.value = moveGroupKey(keys, keys, key, slot)
+    const aim = () => {
+      const boxes = [...list.children]
+        .filter((el): el is HTMLElement => el instanceof HTMLElement && el.dataset.listRow !== undefined)
+        .map((row) => {
+          const { top, bottom } = row.getBoundingClientRect()
+          return { key: row.dataset.listRow!, top, bottom }
+        })
+      const next = dropTarget(boxes, key, y)
+      if (next?.key !== target.value?.key || next?.side !== target.value?.side)
+        target.value = next
     }
 
     let frame = 0
@@ -62,7 +57,7 @@ export function useListRowDrag(drop: (key: string, to: number) => void): ListRow
         const by = edgeScroll(y, top, bottom)
         if (by !== 0 && view.scrollHeight > view.clientHeight) {
           view.scrollTop += by
-          place()
+          aim()
         }
       }
       frame = requestAnimationFrame(scroll)
@@ -70,7 +65,7 @@ export function useListRowDrag(drop: (key: string, to: number) => void): ListRow
 
     const moved = (e: PointerEvent) => {
       y = e.clientY
-      place()
+      aim()
     }
     const released = () => finish?.(true)
     const cancelled = () => finish?.(false)
@@ -93,11 +88,11 @@ export function useListRowDrag(drop: (key: string, to: number) => void): ListRow
       if (list.hasPointerCapture(event.pointerId))
         list.releasePointerCapture(event.pointerId)
       list.style.removeProperty('cursor')
-      const to = order.value?.indexOf(key) ?? -1
+      const landed = target.value
       dragging.value = null
-      order.value = null
-      if (commit && to !== -1 && to !== from)
-        drop(key, to)
+      target.value = null
+      if (commit && landed)
+        drop(key, landed)
     }
 
     list.setPointerCapture(event.pointerId)
@@ -114,5 +109,5 @@ export function useListRowDrag(drop: (key: string, to: number) => void): ListRow
   const cancel = () => finish?.(false)
   onScopeDispose(cancel)
 
-  return { dragging, order, start, cancel }
+  return { dragging, target, start, cancel }
 }
