@@ -360,7 +360,7 @@ export async function openBox(tab) {
 
 /**
  * Do `action`, which writes an option the page's units re-run on, and wait for
- * the re-run to finish, every unit built again from what was written.
+ * the re-run to finish, each unit that reads what was written built again.
  */
 export async function rerun(tab, action) {
   const before = await runs(tab)

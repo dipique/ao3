@@ -5,7 +5,7 @@ import { after, before, describe, test } from 'node:test'
 
 import { figures } from '../facts.mjs'
 import { allStoredLists, DIST, ensureBuilt, findChrome, installMock, launch, storedListIds } from './helpers.mjs'
-import { settled, viewDrawn } from './trackedPages.mjs'
+import { rerun, settled, viewDrawn } from './trackedPages.mjs'
 
 const chromePath = findChrome()
 const skip = chromePath ? false : 'Chrome not found (set CHROME_PATH to a Chrome/Chromium binary)'
@@ -216,6 +216,27 @@ describe('search an uncommon tag\'s works', { skip }, () => {
       return notice.nextElementSibling === view
     })
     assert.ok(order, 'the view container should be the notice\'s next sibling')
+  })
+
+  test('drawn again for a change it reads, the view keeps the offer hidden in that sentence, and stays below it', async () => {
+    const shape = () => tab.evaluate(() => {
+      const links = [...document.querySelectorAll('.AO3E--search-tag-works--link')]
+      const notice = links[0]?.parentElement
+      return {
+        links: links.length,
+        hidden: links.every(link => getComputedStyle(link).display === 'none'),
+        sentence: notice?.textContent,
+        paragraphs: document.querySelectorAll('#main p').length,
+        below: notice?.nextElementSibling === document.querySelector('.AO3E--search-host'),
+      }
+    })
+    const before = await shape()
+    await tab.evaluate(() => {
+      document.querySelector('.AO3E--search-view').dataset.stale = ''
+    })
+    await rerun(tab, () => tab.evaluate(() => browser.storage.local.set({ 'option.searchPerPage': 100 })))
+    await tab.waitForFunction(() => document.querySelector('.AO3E--search-view')?.dataset.stale === undefined)
+    assert.deepEqual(await shape(), { ...before, links: 1, hidden: true, below: true })
   })
 
   test('the works are cached under the tag, and the layout under the feature', async () => {

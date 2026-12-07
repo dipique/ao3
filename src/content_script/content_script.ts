@@ -1,18 +1,23 @@
-import { debounce } from '@antfu/utils'
+import type { Options } from '#common'
 
-import { ADDON_CLASS, api, followImpersonateUserRequests, isExtensionContextValid, logBanner, logger, options, toast } from '#common'
+import { api, followImpersonateUserRequests, isExtensionContextValid, logBanner, logger, options, toast } from '#common'
 
 import type { RunProgress } from './runProgress.ts'
+import type { Unit, UnitClass } from './Unit.ts'
 
-import { setMenusEnabled } from './contextTrigger.tsx'
+import { pruneDetachedTriggers, setMenusEnabled } from './contextTrigger.tsx'
 import { applyDarkSkin, applyRememberedDarkSkin } from './darkSkin.ts'
 import { readListLinks } from './lists/openLink.ts'
 import { serveListForms } from './markForLater.ts'
+import { applyOptions, pageOptions } from './pageOptions.ts'
 import { captureSearchBaseline, installPendingSearch } from './pendingSearch.ts'
+import { changedKeys, handOutMarks, planRun, separateMarks } from './runPlan.ts'
 import { NO_RUNS, runAsked, runFinished, runProgressMarks, runStarted } from './runProgress.ts'
-import { settleSearchView } from './searchView/host.tsx'
+import { createRunQueue } from './runQueue.ts'
+import { closeSearchView, detachSearchView, patchSearchViewMarks, reattachSearchView, searchViewOpener } from './searchView/host.tsx'
 import { captureLivePage } from './searchView/livePage.ts'
 import { applySurfaceTheme } from './theme.ts'
+import { sweepOwned, unitFacts } from './Unit.ts'
 import { UNITS } from './units/index.ts'
 import { getTag } from './utils.tsx'
 import { workPageRedirect } from './workPageRedirect.ts'
@@ -21,21 +26,22 @@ logBanner()
 
 const impersonationFollowed = followImpersonateUserRequests()
 
+/** What the planner knows of each unit, in registry order. */
+const FACTS = UNITS.map(unitFacts)
+
 /**
- * Clears any old DOM elements added by the extension.
+ * The units whose `ready()` their last run called, by name: what a `clean()` has
+ * to take down, and what a mark set or cleared is shown on without a re-run.
  */
-async function clean() {
+const drawn = new Map<string, Unit<any>>()
+
+/** Takes down what `units` drew, and the nodes each stamped as its own. */
+async function clean(units: readonly UnitClass[]) {
   logger.info('Cleaning up...')
 
-  await Promise.all(UNITS.map(u => u.clean()))
-
-  const toRemove = document.querySelectorAll(`.${ADDON_CLASS}`)
-  if (toRemove.length) {
-    logger.debug('Removing old elements: ', toRemove)
-    toRemove.forEach((el) => {
-      el.remove()
-    })
-  }
+  await Promise.all(units.map(u => u.clean()))
+  for (const U of units)
+    sweepOwned(U.name)
 }
 
 let progress: RunProgress = NO_RUNS
@@ -58,18 +64,34 @@ function stepProgress(step: (progress: RunProgress) => RunProgress): void {
     delete html.dataset.ao3eBusy
 }
 
+/**
+ * The option changes heard since the last run started: each key, with its value
+ * from before the first of them. The value stored now is read as the run starts.
+ */
+interface Batch {
+  previous: Partial<Options>
+}
+
+/** `more` folded into `into`, keeping each key's earliest previous value. */
+function mergeBatches(into: Batch, more: Batch): Batch {
+  return { previous: { ...more.previous, ...into.previous } }
+}
+
+/** Whether the page options have been read once: the first run has nothing on the page to clean. */
+let loaded = false
+
 /** {@link run}, with the page's run progress kept around it. */
-async function runTracked(): Promise<void> {
+async function runTracked(batch: Batch): Promise<void> {
   stepProgress(runStarted)
   try {
-    await run()
+    await run(batch)
   }
   finally {
     stepProgress(runFinished)
   }
 }
 
-async function run() {
+async function run(batch: Batch) {
   // Bail before touching the page if the extension was reloaded, updated, or
   // disabled under this tab. Storage answers from defaults once that happens
   // (see `#common/extensionContext`), so re-running here would re-render every
@@ -81,7 +103,13 @@ async function run() {
     return
   }
 
-  const opts = await options.get()
+  const next = await options.get()
+  const { changed, marks } = loaded
+    ? separateMarks(changedKeys(batch.previous, next), batch.previous, next)
+    : { changed: null, marks: null }
+  loaded = true
+  applyOptions(next)
+  const opts = pageOptions()
   // Once per page, as it opens: an options change made while reading a work
   // leaves the reader where they are.
   if (!redirectChecked) {
@@ -103,40 +131,74 @@ async function run() {
   // Before any unit is built: a list's own link can switch on the unit that
   // opens its view. A no-op on every run after the first.
   readListLinks(opts)
-  const units = UNITS.map(U => new U(opts))
+  const plan = planRun(changed, FACTS, marks)
+  const chosen = UNITS.filter(U => plan.units.includes(U.name))
+  logger.info('Changed options:', changed && [...changed], 'Marks changed on:', marks, 'Re-running:', plan.units)
+  const units = chosen.map(U => new U(opts))
   const enabled = units.filter(u => u.enabled)
 
   logger.info('Enabled units:', enabled.map(u => u.name))
 
-  if (document.readyState !== 'loading') {
-    await clean()
-  }
-  else {
-    await waitForReady()
-  }
-
-  // The floating-surface palette. Our menu/popover/toast are drawn entirely by
-  // us, so they have to be told which skin they're sitting on — and that reads
-  // the body's computed background, so it can only be measured once the body
-  // exists and AO3's stylesheet has applied. Hence here, not at the top of the
-  // run: at `document_start` there is no body to sample.
-  applySurfaceTheme(opts.theme?.chosen)
-
-  // Before any unit fills the filter form in: what it says now is the search the
-  // listing on screen came from. A no-op on every run after the first.
-  captureSearchBaseline()
-  // Likewise the page as AO3 served it, for a view reading the listing it is
-  // a page of.
-  captureLivePage()
-
   try {
+    if (document.readyState !== 'loading') {
+      // A search view is out of reach of the cleans and the readies: its unit
+      // draws it again when the change reaches it.
+      detachSearchView()
+      await clean(chosen.filter(U => drawn.has(U.name)))
+    }
+    else {
+      await waitForReady()
+    }
+
+    // The floating-surface palette. Our menu/popover/toast are drawn entirely by
+    // us, so they have to be told which skin they're sitting on — and that reads
+    // the body's computed background, so it can only be measured once the body
+    // exists and AO3's stylesheet has applied. Hence here, not at the top of the
+    // run: at `document_start` there is no body to sample.
+    applySurfaceTheme(opts.theme?.chosen)
+
+    // Before any unit fills the filter form in: what it says now is the search the
+    // listing on screen came from. A no-op on every run after the first.
+    captureSearchBaseline()
+    // Likewise the page as AO3 served it, for a view reading the listing it is
+    // a page of.
+    captureLivePage()
+
+    for (const U of chosen)
+      drawn.delete(U.name)
+    for (const u of enabled)
+      drawn.set(u.name, u)
     await Promise.all(enabled.map(u => u.ready()))
   }
   finally {
-    // A search view still opening when this run took the page down, which no
-    // unit took back as it ran, is stopped and the listing put back.
-    settleSearchView()
+    // A view, or one on its way, whose unit this run switched off goes, and the
+    // listing comes back.
+    const opener = searchViewOpener()
+    if (opener && chosen.some(U => U.name === opener) && !enabled.some(u => u.name === opener))
+      closeSearchView()
+    reattachSearchView()
+    // With the page whole again, so that pruning keeps the menus of a view the
+    // run took out of it. Even after a unit failed: nothing re-runs for a mark.
+    if (plan.marks)
+      showMarks(new Set(plan.marks), plan.units)
   }
+}
+
+/** Show the marks of `works` changed on what the run didn't draw again. */
+function showMarks(works: ReadonlySet<string>, rerun: readonly string[]): void {
+  handOutMarks(works, drawn, rerun, (name, error) => logger.error(`${name} could not show a mark`, error))
+  // A view whose unit this run re-ran is already drawn under the marks now.
+  const opener = searchViewOpener()
+  if (!opener || !rerun.includes(opener)) {
+    try {
+      patchSearchViewMarks(works)
+    }
+    catch (error) {
+      logger.error('The search view could not show a mark', error)
+    }
+  }
+  // What the patches drew over took its menus with it.
+  pruneDetachedTriggers()
 }
 
 function waitForReady(): Promise<void> {
@@ -145,16 +207,18 @@ function waitForReady(): Promise<void> {
   })
 }
 
-const debouncedRun = debounce(500, () => {
-  runTracked().catch((err) => {
-    logger.error(err)
-  })
+const runs = createRunQueue<Batch>({
+  delay: 500,
+  run: runTracked,
+  merge: mergeBatches,
+  empty: () => ({ previous: {} }),
+  onError: err => logger.error(err),
 })
 
-options.addListener(() => {
+options.addListener((_changes, previous) => {
   logger.info('Options have changed, reloading.')
   stepProgress(runAsked)
-  debouncedRun()
+  runs.ask({ previous })
 })
 
 api.getTag.addListener(async (linkUrl) => {
@@ -179,6 +243,4 @@ serveListForms()
 // The "your search filters changed" prompt and its Ctrl/⌘+Enter shortcut.
 installPendingSearch()
 
-runTracked().catch((err) => {
-  logger.error(err)
-})
+runs.start()

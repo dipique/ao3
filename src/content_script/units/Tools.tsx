@@ -4,11 +4,11 @@ import MdiOpenInNew from '~icons/mdi/openInNew.jsx'
 import { ADDON_CLASS } from '#common'
 import { extensionAlive } from '#content_script/extensionAlive.js'
 import { openOptionsPage } from '#content_script/openOptions.ts'
-import { Unit } from '#content_script/Unit.js'
+import { unitReading } from '#content_script/Unit.js'
 import React from '#dom'
 
-export class Tools extends Unit {
-  override get name() { return 'Tools' }
+export class Tools extends unitReading() {
+  static override get name() { return 'Tools' }
   override get enabled() { return true }
 
   override async ready(): Promise<void> {
@@ -37,7 +37,7 @@ export class Tools extends Unit {
       </li>
     )
 
-    primaryNavigation.insertBefore(dropdownEl, lastDropdown.nextElementSibling)
+    primaryNavigation.insertBefore(this.own(dropdownEl), lastDropdown.nextElementSibling)
 
     this.addTool(
       'options',

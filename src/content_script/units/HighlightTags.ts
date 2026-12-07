@@ -1,6 +1,12 @@
+import type { UnitClass } from '#content_script/Unit.js'
+
 import { ADDON_CLASS, highlightingRules, ruleMatchesTag } from '#common'
-import { Unit } from '#content_script/Unit.js'
+import { undoClass } from '#content_script/attributes.ts'
+import { unitReading } from '#content_script/Unit.js'
 import { getTagFromElement } from '#content_script/utils.js'
+
+import { ApplyTagSets } from './ApplyTagSets.ts'
+import { TextReplace } from './TextReplace.ts'
 
 const HIGHLIGHT_CLASS = `${ADDON_CLASS}--highlight-tag`
 const COLOR_PROP = '--ao3e-highlight-color'
@@ -14,18 +20,13 @@ const TAG_SELECTOR = 'a.tag'
  * coloured background wherever it appears. Purely visual: it never hides or
  * force-shows a work (that's HideWorks' job).
  */
-export class HighlightTags extends Unit {
+export class HighlightTags extends unitReading('rules') {
   static override get name() { return 'HighlightTags' }
+  static override get follows(): readonly UnitClass[] { return [ApplyTagSets, TextReplace] }
   override get enabled() { return this.options.rules.enabled }
 
   static override async clean(): Promise<void> {
-    // The highlight class sits on native page elements (not our own nodes), so
-    // the generic ADDON_CLASS cleanup won't catch it — undo it by hand.
-    for (const el of document.querySelectorAll(`.${HIGHLIGHT_CLASS}`)) {
-      el.classList.remove(HIGHLIGHT_CLASS)
-      if (el instanceof HTMLElement)
-        el.style.removeProperty(COLOR_PROP)
-    }
+    undoClass(HIGHLIGHT_CLASS, [COLOR_PROP])
   }
 
   override async ready(): Promise<void> {

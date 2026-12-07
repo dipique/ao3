@@ -1,5 +1,7 @@
 import { attachReaderSizing } from '#content_script/readerSizing.ts'
-import { Unit } from '#content_script/Unit.js'
+import { unitReading } from '#content_script/Unit.js'
+
+import { StyleTweaks } from './StyleTweaks.tsx'
 
 /**
  * ReaderMode — makes the work text (`#workskin`) comfortable to resize: a zoom
@@ -19,8 +21,9 @@ function teardown(): void {
   detach = null
 }
 
-export class ReaderMode extends Unit {
+export class ReaderMode extends unitReading('readerMode') {
   static override get name() { return 'ReaderMode' }
+  static override get follows() { return [StyleTweaks] }
   override get enabled() { return this.options.readerMode }
 
   static override async clean(): Promise<void> {

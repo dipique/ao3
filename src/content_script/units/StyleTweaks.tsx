@@ -1,8 +1,8 @@
 import { ADDON_CLASS } from '#common'
-import { Unit } from '#content_script/Unit.js'
+import { unitReading } from '#content_script/Unit.js'
 
-export class StyleTweaks extends Unit {
-  override get name() { return 'StyleTweaks' }
+export class StyleTweaks extends unitReading('forceAlignment', 'hideMutedAuthorNotices', 'showStatsColumns', 'styleWidth', 'styleWidthEnabled') {
+  static override get name() { return 'StyleTweaks' }
   // Every tweak this unit draws has to be named here, `forceAlignment` included:
   // a reader whose only change is the alignment would otherwise have the unit
   // filtered out before `ready()` ran, and nothing would be applied at all.
@@ -16,7 +16,7 @@ export class StyleTweaks extends Unit {
   override async ready(): Promise<void> {
     const styleTag = document.createElement('style')
     styleTag.classList.add(ADDON_CLASS)
-    document.head.appendChild(styleTag)
+    document.head.appendChild(this.own(styleTag))
 
     const sheet = styleTag.sheet!
 

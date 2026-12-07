@@ -19,7 +19,8 @@ interface StorageShape {
 type StorageArea = 'local' | 'sync' | 'managed' | 'session'
 type StorageId<Shape extends StorageShape> = keyof Shape & string
 type StorageChange<Shape extends StorageShape> = Partial<Shape>
-type StorageListener<Shape extends StorageShape> = (changes: StorageChange<Shape>) => void
+/** `previous` holds each changed key's value before the change, its default where none was stored. */
+type StorageListener<Shape extends StorageShape> = (changes: StorageChange<Shape>, previous: StorageChange<Shape>) => void
 
 const onChanged = browser.storage.onChanged
 
@@ -150,13 +151,14 @@ export function createStorage<Shape extends StorageShape>(details: StorageDetail
 
     const entries = keys.map((key) => {
       const id = key.slice(prefix.length) as StorageId<Shape>
-      return ignoredEvents.includes(id) ? undefined : [id, changes[key]!.newValue] as [StorageId<Shape>, unknown]
+      return ignoredEvents.includes(id) ? undefined : [id, changes[key]!] as const
     }).filter(notUndefined)
 
     if (entries.length) {
       logger.debug('Change:', entries)
-      const change = Object.fromEntries(entries) as StorageChange<Shape>
-      listeners.forEach(l => l(change))
+      const change = Object.fromEntries(entries.map(([id, c]) => [id, c.newValue])) as StorageChange<Shape>
+      const previous = Object.fromEntries(entries.map(([id, c]) => [id, c.oldValue ?? defaultFor(id)])) as StorageChange<Shape>
+      listeners.forEach(l => l(change, previous))
     }
   }
 

@@ -1,9 +1,10 @@
 import type { Options } from '#common'
-import type { Unit } from '#content_script/Unit.js'
+import type { UnitClass } from '#content_script/Unit.js'
 
 import { ruleMatchesTag } from '#common'
 import { pruneDetachedTriggers } from '#content_script/contextTrigger.js'
 import { FACET_TAG_TYPES } from '#content_script/filterTarget.js'
+import { VIEW_OWNER } from '#content_script/Unit.js'
 import { ApplyTagSets, undoTagSets } from '#content_script/units/ApplyTagSets.ts'
 import { CacheStateButton } from '#content_script/units/CacheStateButton.tsx'
 import { CompletionToolbar } from '#content_script/units/CompletionToolbar.tsx'
@@ -38,7 +39,7 @@ import type { FacetKey } from './engine.ts'
  * `decorated` set), which is what keeps HideWorks — the one unit here that
  * rewrites a blurb rather than adding to it — from wrapping the same work twice.
  */
-const BLURB_UNITS = [CacheStateButton, ApplyTagSets, HideWorks, Stats, HighlightTags, HideFilters, HighlightAuthors, HighlightWorks, HighlightSeries] as typeof Unit[]
+const BLURB_UNITS = [CacheStateButton, ApplyTagSets, HideWorks, Stats, HighlightTags, HideFilters, HighlightAuthors, HighlightWorks, HighlightSeries] as UnitClass[]
 
 /**
  * Context-menu toolbars — units that keep a shared registry of every decorated
@@ -46,9 +47,12 @@ const BLURB_UNITS = [CacheStateButton, ApplyTagSets, HideWorks, Stats, Highlight
  * run once over the whole results container, not per blurb. Their menus open on
  * right-click / long-press (and the indicators they add open on click).
  */
-const CONTAINER_UNITS = [TagToolbar, RequiredTagsToolbar, FandomToolbar, HideAuthorToolbar, FilterWorkToolbar, FilterSeriesToolbar, WordCountToolbar, CompletionToolbar] as typeof Unit[]
+const CONTAINER_UNITS = [TagToolbar, RequiredTagsToolbar, FandomToolbar, HideAuthorToolbar, FilterWorkToolbar, FilterSeriesToolbar, WordCountToolbar, CompletionToolbar] as UnitClass[]
 
-function runUnit(U: typeof Unit, options: Options, root: ParentNode): void {
+/** The units whose drawing a view repeats on its own blurbs and container: a view's unit re-runs with them. */
+export const VIEW_UNITS: readonly UnitClass[] = [...BLURB_UNITS, ...CONTAINER_UNITS]
+
+function runUnit(U: UnitClass, options: Options, root: ParentNode): void {
   const unit = new U(options, root)
   if (unit.enabled)
     void unit.ready().catch(err => console.error('[searchView] blurb decoration failed', err))
@@ -112,7 +116,7 @@ export function decorateWorkTags(root: HTMLElement, options: Options): void {
  * view is meant to know nothing about the units decorating its blurbs.
  */
 export function collapseWork(blurb: HTMLElement, reason: string): void {
-  collapseBlurb(blurb, reason)
+  collapseBlurb(blurb, reason, VIEW_OWNER)
 }
 
 /**
@@ -121,7 +125,7 @@ export function collapseWork(blurb: HTMLElement, reason: string): void {
  * Returns undefined when no such rule applies, so the view skips the check
  * entirely.
  */
-export function makeFacetHider(options: Options): ((key: FacetKey, value: string) => boolean) | undefined {
+export function makeFacetHider(options: Pick<Options, 'rules'>): ((key: FacetKey, value: string) => boolean) | undefined {
   const { enabled, filters } = options.rules
   const hidden = enabled ? filters.filter(f => f.behavior === 'hideFilter') : []
   if (hidden.length === 0)

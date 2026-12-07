@@ -3,6 +3,7 @@ import type { Work } from '#content_script/blurb.js'
 
 import { ADDON_CLASS, logger, toast } from '#common'
 import { watchWaitLine } from '#content_script/archiveFetch.js'
+import { dropStyles } from '#content_script/attributes.ts'
 import { hasNode } from '#content_script/blurb.js'
 import { pruneDetachedTriggers } from '#content_script/contextTrigger.js'
 import { extensionAlive } from '#content_script/extensionAlive.js'
@@ -14,7 +15,6 @@ import React from '#dom'
 
 import type { CachedSnapshot } from './cache.ts'
 import type { FacetValueRef, FilterState } from './engine.ts'
-import type { Handover, OnPage } from './handover.ts'
 import type { ListRefresh, RefreshOutcome } from './listRefresh.ts'
 import type { SearchViewPrefs } from './prefs.ts'
 import type { Hold } from './refreshClaim.ts'
@@ -28,7 +28,6 @@ import { cx, HOST, NATIVE_HIDDEN_CLASS } from './classes.ts'
 import { collapseWork, decorateBlurb, decorateContainer, makeFacetHider } from './decorate.ts'
 import { isDeletedEntry, keepDeletedWorks } from './deletedWorks.ts'
 import { isFresh } from './freshness.ts'
-import { onClaim, onClose, onOpen, onRelease, onRunEnd, onSuspend } from './handover.ts'
 import { applyHidden } from './hidden.ts'
 import { followState, sharesRefresh, updatingNote } from './listRefresh.ts'
 import { livePageOne } from './livePage.ts'
@@ -132,8 +131,8 @@ export interface SearchSource {
    * The Marked for Later list uses it for works the reader has marked read: AO3
    * may well still list one (the request to take it off can fail), but the
    * reader has said they're done with it, so it goes the moment they say so
-   * rather than at the next reload. A view is reopened on every options change,
-   * and each reopen asks this again, which is what makes that immediate.
+   * rather than at the next reload. A mark set on a work the view holds asks
+   * this again ({@link patchSearchViewMarks}), which is what makes that immediate.
    *
    * A source that sets it keeps its side records ({@link onPersist}) in step with
    * the *listing*, not with the pruned list — only a scrape has that, so only a
@@ -248,7 +247,7 @@ export interface SearchSource {
   /**
    * Undo whatever {@link mount} did to the page besides inserting the container
    * — which the host removes itself — however the view closes: Back, Cancel, a
-   * failed load, or a global re-run suspending it. Anything native it hid should
+   * failed load, or its feature switched off. Anything native it hid should
    * be in {@link nativeElements}, which the host puts back on its own.
    */
   unmount?: () => void
@@ -304,8 +303,8 @@ export interface SearchSource {
 export interface LoadOptions {
   /**
    * Aborted when the view is closed, another list is opened in its place, or
-   * the list is refreshed again. A global re-run that takes the view down and
-   * puts it back leaves it going.
+   * the list is refreshed again. A view drawn again in its place leaves it
+   * going.
    */
   signal: AbortSignal
   /**
@@ -529,10 +528,13 @@ async function complete(
  * know it: a list cut short by the reader's own ceiling is not a list with
  * anything missing from it.
  */
-export function limitFor(options: Options): number {
+export function limitFor(options: Pick<Options, 'searchMaxResults'>): number {
   // A ceiling under one page would fetch nothing at all; one page is the floor.
   return Math.max(WORKS_PER_PAGE, Math.floor(options.searchMaxResults) || WORKS_PER_PAGE)
 }
+
+/** What every view reads of the options, past what the units it decorates with read: a view's unit reads these too. */
+export const VIEW_READS = ['searchPerPage', 'searchMaxResults', 'autoExcludeHidden', 'autoExcludeMinPriority'] as const
 
 /** Whether `budget` leaves part of the listing unread. */
 function isTruncated(budget: Budget): boolean {
@@ -547,11 +549,12 @@ function applyLimit(works: Work[], limit: number): Work[] {
 }
 
 /**
- * The view on screen, with what a re-run needs to put it straight back: when its
- * works were last fetched, and the layout prefs it is drawn with (kept in step
- * with every change the reader makes to them).
+ * The view on screen, with what drawing it again needs: when its
+ * works were last fetched, the layout prefs it is drawn with (kept in step
+ * with every change the reader makes to them), and the options it was opened
+ * under.
  */
-let active: { source: SearchSource, view: SearchView, scrapedAt: number, prefs: Partial<SearchViewPrefs> } | null = null
+let active: { source: SearchSource, view: SearchView, scrapedAt: number, prefs: Partial<SearchViewPrefs>, by: string | null, options: Options } | null = null
 /**
  * The source whose container is in the page, from the moment it is mounted —
  * which is before {@link active}, while a scrape is still running — so a close
@@ -597,8 +600,8 @@ let shared: SharedRefresh | null = null
 
 /**
  * A load of a list under way behind its view, held by the host rather than by
- * the view, so that a global re-run — every mark click is one — takes the view
- * down without stopping it. The view put back attaches to it and hears the rest;
+ * the view, so that a view drawn again, or taken down by a run of the page,
+ * leaves it going. The view drawn next attaches to it and hears the rest;
  * until then it goes on with no view, and still stores what it read. A refresh
  * is one, and so is the rest of a first walk once its first pages are on screen.
  * {@link closeSearchView} stops it.
@@ -611,7 +614,7 @@ interface LoadJob {
   /** The source and options of the open the job last fed: a reopen brings its own, which the rest of the load answers to. */
   source: SearchSource
   options: Options
-  /** The view it feeds; null while a re-run has the view down. */
+  /** The view it feeds; null while its view is being drawn again. */
   view: SearchView | null
   /** This page's claim on the list's refresh, while it holds one ({@link sharesRefresh}). */
   hold: Hold | null
@@ -674,8 +677,8 @@ function feedWalk(job: LoadJob, listing: Work[], limit: number): void {
 }
 
 /**
- * Put what `job` finished with on its view, or keep it for the view put back
- * when a re-run has the view down. A load that has been feeding the view grows
+ * Put what `job` finished with on its view, or keep it for the view drawn next
+ * when its view is being drawn again. A load that has been feeding the view grows
  * it into the result; `force` as for {@link SearchView.update} otherwise.
  * `at` is when the works count as read: the date their copy is stored under,
  * or now where none was stored.
@@ -698,15 +701,13 @@ function land(job: LoadJob, works: Work[], how: { grow?: boolean, force?: boolea
     active.scrapedAt = at
 }
 /**
- * An open view a global re-run took down, with everything needed to put it back
- * as it was — without going back to storage for any of it.
+ * A view being drawn again in place ({@link rebuildSearchView}), with
+ * everything the new one needs — without going back to storage for any of it.
  *
- * Every options change re-runs the page, and most of them are one mark on one
- * work: something the stored list has nothing new to say about. Reopening from
- * the snapshot meant reading every list the reader has ever stored and parsing
- * every blurb in this one again, while the list was off the screen. Its works are
- * still in memory, so they come back from there: the reopen starts and finishes
- * inside the re-run that closed it, and the list is never seen to leave.
+ * Most changes that reach a view are one mark on one work: something the stored
+ * list has nothing new to say about. Drawing from the snapshot would mean
+ * reading every list the reader has ever stored and parsing every blurb in this
+ * one again. Its works are still in memory, so they come from there.
  */
 interface Reopen {
   cacheKey: string
@@ -721,65 +722,51 @@ interface Reopen {
 /**
  * A view on its way to the screen: from the moment its container goes into the
  * page until its view is drawn there, or it closes. A first open of a list
- * spends most of that walking the listing, which can take minutes, and a global
- * re-run in the middle hands it over whole rather than closing it — walk,
- * progress panel and all — for the re-run's own open of the list to take back
- * ({@link file://./handover.ts}).
+ * spends most of that walking the listing, which can take minutes, and a run of
+ * the page in the middle leaves it be.
  */
 interface Opening {
   cacheKey: string
-  /** What it was opened with, which the open that takes it back is given too. */
+  /** What it was opened with. */
   opts: OpenOptions
   /** The view's container, holding the walk's progress, or its limit gate. */
   container: HTMLElement
   /** The walk of its listing, once it has had to start one. */
   walk: Walk | null
-  /**
-   * Settles when the opening is over: its view drawn, or closed, by whichever
-   * open has it by then, or stopped. An open that has handed its opening over
-   * waits for this, so that it settles when its view does.
-   */
-  done: Promise<void>
-  end: () => void
-}
-
-function newOpening(cacheKey: string, opts: OpenOptions, container: HTMLElement): Opening {
-  let end = (): void => {}
-  const done = new Promise<void>((resolve) => {
-    end = resolve
-  })
-  return { cacheKey, opts, container, walk: null, done, end }
 }
 
 /** The opening in the page, from its mount until it shows or closes. */
 let current: Opening | null = null
 /**
- * What the last global re-run took down and no unit has taken back yet: a view
- * to put back where the reader left it, or an opening still under way. Cleared
- * by {@link closeSearchView}, so a close the reader asked for (Back) stays
- * closed.
+ * The view a run of the page took out of its container while the page's units
+ * clean up and draw again ({@link detachSearchView}), and the container, held
+ * at its height, it goes back into.
  */
-let handover: Handover<Reopen, Opening> | null = null
+let detached: { view: SearchView, container: HTMLElement } | null = null
 /**
- * A view its unit has claimed from the {@link handover}, waiting for the
- * {@link openSearchView} the claim leads to. Matched to it by the very state
- * object the claim handed out, so nothing but that open can pick it up.
+ * The view {@link rebuildSearchView} is rebuilding, for the open it leads to:
+ * that open draws in the same container, from these works and this state,
+ * rather than closing the view and starting over. Matched by the very state
+ * object it handed its open.
  */
-let claimed: Reopen | null = null
+let rebuilding: (Reopen & { container: HTMLElement, reuseWorks: boolean }) | null = null
+/**
+ * The states of rebuilds overtaken before their open got here: by a newer
+ * rebuild, or by the view closing. Their opens give up rather than open a view
+ * of their own.
+ */
+const dropped = new WeakSet<ViewState>()
+
+/** Overtake the rebuild under way, if there is one. */
+function dropRebuild(): void {
+  if (rebuilding)
+    dropped.add(rebuilding.state)
+  rebuilding = null
+}
 
 /** Whether a view is currently mounted (by this host, for any source). */
 export function isSearchViewOpen(): boolean {
   return document.querySelector(`.${HOST}`) !== null
-}
-
-/**
- * Whether the view for `cacheKey` is on its way to the screen: an open of it has
- * started and not yet finished. A caller whose own open has just returned can
- * tell from this whether a newer one has taken over: two runs of the page that
- * overlap can each open the same list.
- */
-export function isOpening(cacheKey: string): boolean {
-  return busy && mounted?.cacheKey === cacheKey
 }
 
 /**
@@ -798,10 +785,9 @@ export function activeSearchFilter(): { descriptor: SnapshotDescriptor, filter: 
   return { descriptor: active.source.descriptor(), filter: active.view.getReaderFilter() }
 }
 
-/** End an opening for good: stop its walk, and let whatever waits on it settle. */
+/** End an opening for good: stop its walk. */
 function stopOpening(opening: Opening): void {
   opening.walk?.controller.abort()
-  opening.end()
 }
 
 /** Restore the native page: abort any scrape, remove the view, un-hide the list. */
@@ -818,15 +804,11 @@ function takeDown(): void {
   shared?.watching.abort()
   shared = null
   active = null
+  detached = null
+  dropRebuild()
   stopLeaving?.()
   stopLeaving = null
   busy = false
-  // A close means "don't come back" unless the caller re-arms a reopen after,
-  // and an opening a re-run took down is over with it.
-  const { stopped } = onClose(handover)
-  handover = null
-  if (stopped)
-    stopOpening(stopped)
   if (current)
     stopOpening(current)
   current = null
@@ -847,115 +829,103 @@ function takeDown(): void {
   refreshFilterToolbar()
 }
 
-/** Hand what a re-run took down over ({@link file://./handover.ts}), stopping an opening it replaces. */
-function handOver(page: OnPage<Reopen, Opening>): void {
-  const next = onSuspend(handover, page)
-  handover = next.handover
-  if (next.stopped)
-    stopOpening(next.stopped)
+/**
+ * Take the view on screen out of the page while a run of the page cleans up and
+ * draws again, so that nothing the page's units do reaches the view's blurbs,
+ * which the view decorates itself. The container stays, held at its height, so
+ * the page doesn't move. A view still opening has drawn no blurbs, and is left
+ * as it is. For the content script, before a run cleans any unit.
+ */
+export function detachSearchView(): void {
+  const view = active?.view
+  const container = view?.el.parentElement
+  if (!view || !container || detached)
+    return
+  container.style.minHeight = `${container.offsetHeight}px`
+  view.el.remove()
+  detached = { view, container }
 }
 
 /**
- * Take the view down for a global re-run, handing it over for the unit's next
- * `ready()` to take back ({@link resumeSearchView}). A view on screen is closed,
- * and remembered as the reader left it. A view still opening is not closed: its
- * walk carries on off the page, the native listing stays hidden behind it, and
- * the open that was bringing it up leaves it to whichever open takes it back.
- * A load under way behind a view carries on without it ({@link LoadJob}).
- * For a unit's static `clean()`, which runs on every global re-run.
+ * The end of a run of the page: put the view {@link detachSearchView} took out
+ * back where it was. For the content script, after every unit is ready.
  */
-export function suspendSearchView(): void {
-  // Every unit's clean() runs on a re-run, so this is called once per search-view
-  // unit. Only the one that had a view up has anything to suspend; the rest must
-  // leave what is already handed over alone.
-  if (active) {
-    const { source, view, scrapedAt, prefs } = active
-    const snapshot: Reopen = {
-      cacheKey: source.cacheKey,
-      state: view.getState(),
-      works: view.getWorks(),
-      scrapedAt,
-      prefs,
-      scrollY: window.scrollY,
-    }
-    for (const job of jobs.values())
-      job.view = null
-    takeDown()
-    handOver({ view: { cacheKey: source.cacheKey, view: snapshot } })
+export function reattachSearchView(): void {
+  const was = detached
+  detached = null
+  if (!was)
     return
+  // The view drawn while the run went on, if one was: a rebuild's.
+  const view = active?.view
+  if (view && !view.el.isConnected && was.container.isConnected && mounted) {
+    was.container.append(view.el)
+    // A unit that re-ran put back what the view stands in for: its button.
+    for (const el of mounted.nativeElements())
+      el.classList.add(NATIVE_HIDDEN_CLASS)
   }
-  const opening = current
-  if (!opening)
-    return
-  generation++
-  busy = false
-  controller = null
-  current = null
-  opening.container.remove()
-  const was = mounted
-  mounted = null
-  was?.unmount?.()
-  handOver({ opening: { cacheKey: opening.cacheKey, opening } })
+  dropStyles(was.container, 'min-height')
+  // The page's units counted the works with the view out of the page.
+  refreshFilterToolbar()
 }
 
 /**
- * Put back what a global re-run took down of `cacheKey`'s view, through `open`,
- * the unit's own way of opening it: a view, where the reader left it, or one
- * still opening, as far as it had got — its walk is not started again. False
- * when the re-run took down nothing of this list's.
- *
- * For a unit's `ready()`, which has to call this as it runs rather than after
- * anything it awaits: an opening no unit has claimed by the end of the re-run
- * is stopped ({@link settleSearchView}). One whose `open` gives up before
- * taking it back is stopped then.
+ * Draw `cacheKey`'s view on screen again, through `open`, its unit's own way of
+ * opening it, under that unit's options now: in the same container, with the
+ * reader's filters, sort, page and works kept, and the view on screen staying
+ * until the new one replaces it — and, while a run of the page goes on, until
+ * the run is over. False when no view of `cacheKey` is on screen. With
+ * `reuseWorks: false`, the list has moved on: the reader's filters come across
+ * and the works are read again; a rebuild overtaken before it got there passes
+ * that on to the one that overtook it. For the unit that opened the view, when
+ * a run of the page re-runs it.
  */
-export function resumeSearchView(cacheKey: string, open: (opts: OpenOptions) => Promise<void>): boolean {
-  const next = onClaim(handover, cacheKey)
-  handover = next.handover
-  const taken = next.claimed
-  if (!taken)
+export function rebuildSearchView(cacheKey: string, open: (opts: OpenOptions) => Promise<void>, { reuseWorks = true } = {}): boolean {
+  const container = (detached?.container ?? active?.view.el.parentElement) || null
+  if (!active || active.source.cacheKey !== cacheKey || !container)
     return false
-  if (taken.kind === 'view') {
-    claimed = taken.view
-    void open({ initialState: taken.view.state, refresh: false })
-  }
-  else {
-    void open(taken.opening.opts).finally(() => {
-      const released = onRelease(handover, cacheKey)
-      handover = released.handover
-      if (released.stopped) {
-        stopOpening(released.stopped)
-        closeSearchView()
-      }
-    })
-  }
+  const keep = reuseWorks && rebuilding?.reuseWorks !== false
+  dropRebuild()
+  const { view, scrapedAt, prefs } = active
+  const next = { cacheKey, state: view.getState(), works: view.getWorks(), scrapedAt, prefs, scrollY: window.scrollY, container, reuseWorks: keep }
+  rebuilding = next
+  void open({ initialState: next.state, refresh: false, ...(keep ? {} : { reuseWorks: false }) })
   return true
 }
 
-/**
- * The end of a global re-run, every unit ready: an opening the re-run took down
- * that no unit claimed — its feature switched off by the change, say — is
- * stopped, and the native page put back; so is the load under way behind a
- * view the re-run took down that no unit put back. For the content script,
- * after every run of the page.
- */
-export function settleSearchView(): void {
-  const next = onRunEnd(handover)
-  handover = next.handover
-  if (next.stopped) {
-    stopOpening(next.stopped)
-    closeSearchView()
-  }
-  const job = handover?.kind === 'view' ? jobs.get(handover.cacheKey) : undefined
-  if (job && !job.view)
-    stopJob(job)
+/** The unit whose view is on the page, or on its way there. */
+export function searchViewOpener(): string | null {
+  return active?.by ?? current?.opts.by ?? null
 }
 
-/** The claimed reopen this open was handed, if it is one. One-shot, like the claim. */
-function takeClaimed(source: SearchSource, opts: OpenOptions): Reopen | null {
-  const carried = claimed
-  claimed = null
-  return carried && carried.cacheKey === source.cacheKey && carried.state === opts.initialState ? carried : null
+/**
+ * Show marks set or cleared on `works` in the view on screen, where it is: each
+ * of them the view holds is stamped again and drawn again, one the list no
+ * longer has leaves (and comes off the stored copy), and the facets are counted
+ * again. The view's node, page, filters, sort and the scroll stay.
+ */
+export function patchSearchViewMarks(works: ReadonlySet<string>): void {
+  if (!active)
+    return
+  const { source, view, options } = active
+  const touched = view.getWorks().filter(work => works.has(work.workId))
+  if (!touched.length)
+    return
+  for (const work of touched) {
+    if (!selected(source, [work]).length)
+      view.remove(work.workId)
+  }
+  const held = view.getWorks()
+  const autoExcludes = prepare(source, held, options, false)
+  view.redraw(new Set(held.filter(work => works.has(work.workId)).map(work => work.workId)), autoExcludes)
+}
+
+/** The rebuild this open is, if it is one ({@link rebuildSearchView}). One-shot. */
+function takeRebuild(source: SearchSource, opts: OpenOptions): (Reopen & { container: HTMLElement, reuseWorks: boolean }) | null {
+  const next = rebuilding
+  if (!next || next.cacheKey !== source.cacheKey || next.state !== opts.initialState)
+    return null
+  rebuilding = null
+  return next
 }
 
 /**
@@ -1019,16 +989,23 @@ function takeOff(source: SearchSource, works: Work[]): void {
 }
 
 /**
- * Hide the source's native listing and insert a view container for it: an
- * empty one, or the container of an opening a re-run handed over, which puts
- * that opening's progress back where it was.
+ * Hide the source's native listing and insert an empty view container for it.
  */
-function mountContainer(source: SearchSource, existing?: HTMLElement): HTMLElement {
+function mountContainer(source: SearchSource): HTMLElement {
   for (const el of source.nativeElements())
     el.classList.add(NATIVE_HIDDEN_CLASS)
-  const container = existing ?? (<div class={`${ADDON_CLASS}  ${HOST}  ${ADDON_CLASS}--${source.id}`} />) as HTMLElement
+  const container = (<div class={`${ADDON_CLASS}  ${HOST}  ${ADDON_CLASS}--${source.id}`} />) as HTMLElement
   mounted = source
   source.mount(container)
+  return container
+}
+
+/** Take over the container of a view being rebuilt, which is in the page and mounted already. */
+function adoptContainer(source: SearchSource, container: HTMLElement): HTMLElement {
+  // The source was built afresh, and may stand in for elements drawn since.
+  for (const el of source.nativeElements())
+    el.classList.add(NATIVE_HIDDEN_CLASS)
+  mounted = source
   return container
 }
 
@@ -1171,9 +1148,8 @@ function mountLimitGate(
 /**
  * A first walk of a source's listing, or its own {@link SearchSource.load}: what
  * an open with no stored copy has to do before there is anything to show. It
- * runs apart from the open that started it, so that a global re-run can hand it
- * to another open rather than lose it ({@link file://./handover.ts}). The open
- * that has it draws the view once the listing's first pages are in, and a
+ * runs apart from the open that started it, whose staleness check decides
+ * whether what it finds is still that open's to show. The open that has it draws the view once the listing's first pages are in, and a
  * {@link LoadJob} takes the rest of the walk on from there; a walk over before
  * then (a source's own load, a refusal, a listing with nothing worth showing
  * until its end) is the open's to finish.
@@ -1405,8 +1381,8 @@ async function finishWalk(job: LoadJob, walked: Walk): Promise<void> {
       return
     }
     const { budget, result, completed } = outcome
-    // As the view now on screen was opened: a re-run may have marked works
-    // since, or brought a new ceiling.
+    // As the view now on screen was opened: it may have been drawn again since,
+    // with works marked or a new ceiling.
     let works = applyLimit(renumber(belonging(job.source, completed.works)), limitFor(job.options))
     if (!result.blocked)
       works = await withDeleted(job.source, works, result.works, () => storedWorks(job.cacheKey))
@@ -1536,7 +1512,7 @@ async function refresh(
       },
       onChange: () => job.draw(),
     })
-    // A re-run may have put another view in this one's place while the claim
+    // Another view may have been drawn in this one's place while the claim
     // was being made: what is known of the refresh is that view's now.
     const sharing = sharedOf(job)
     if (acquired.kind === 'follow' || own.signal.aborted) {
@@ -1719,8 +1695,8 @@ async function refresh(
     const completed = await complete(job.source, kept, { signal: own.signal, full: !topUp })
     if (own.signal.aborted)
       return
-    // The ceiling as the view now on screen was opened with: a re-run may have
-    // brought a new one. Works AO3 deleted stay, where they stood on the pages
+    // The ceiling as the view now on screen was opened with: drawn again, it
+    // may have brought a new one. Works AO3 deleted stay, where they stood on the pages
     // read; the stored works those didn't reach go after them.
     const limit = limitFor(job.options)
     const placed = await withDeleted(job.source, behind ? renumber(completed.works) : applyLimit(renumber(completed.works), limit), result.works, stored)
@@ -1852,7 +1828,9 @@ async function showStored(source: SearchSource, view: SearchView, options: Optio
 }
 
 export interface OpenOptions {
-  /** Restore a prior view state (a reopen after a global re-run). */
+  /** The unit opening the view, whose switch closes it. */
+  by?: string
+  /** Restore a prior view state (a view drawn again, or a list's link). */
   initialState?: ViewState
   /**
    * Open with these selections rather than a blank filter — a tracked list's
@@ -1863,10 +1841,9 @@ export interface OpenOptions {
   /** Skip the background re-scrape, when the cache is known to be fresh. */
   refresh?: boolean
   /**
-   * Whether a reopen may show the works the closed view was holding. True by
-   * default, and right for nearly every reopen: a mark click closes and reopens
-   * the view within one re-run, and the works it was showing are the works it
-   * should show — going back to storage for them would cost a read and a reparse
+   * Whether a view drawn again may show the works the old one was holding. True
+   * by default, and right nearly every time: a mark click draws the view again,
+   * and the works it was showing are the works it should show — going back to storage for them would cost a read and a reparse
    * to arrive at the same list.
    *
    * `false` is for the case where the source itself has moved the list on in the
@@ -1882,22 +1859,21 @@ export interface OpenOptions {
  * Open the in-memory view for `source`, in place of its native listing. Renders
  * instantly from the cached snapshot when there is one (refreshing behind it);
  * otherwise walks the listing behind a progress bar until its first pages are
- * in, and grows the view as the rest arrive. An opening of the same list that
- * a global re-run handed over is taken back instead, as far as it had got, and
- * a load of it still under way feeds the view this open draws.
+ * in, and grows the view as the rest arrive. A load of the list still under
+ * way feeds the view this open draws. A rebuild ({@link rebuildSearchView})
+ * draws over the view on screen, in its container.
  *
- * Settles when the view is drawn or closed — whichever open has the opening by
- * then, should a re-run hand it on.
+ * Settles when the view is drawn or closed.
  */
 export async function openSearchView(source: SearchSource, options: Options, opts: OpenOptions = {}): Promise<void> {
-  // Claimed before anything can return early, so a reopen never outlives the
+  if (opts.initialState && dropped.has(opts.initialState))
+    return
+  // Taken before anything can return early, so a rebuild never outlives the
   // open it was meant for.
-  const carried = takeClaimed(source, opts)
+  const rebuilt = takeRebuild(source, opts)
   // This list is already on screen, or on its way there: a second click, or a
-  // unit re-running, has nothing to add. "On screen" is the container being in
-  // the page; a global re-run takes it out, and hands over the opening it held.
-  const step = onOpen(handover, source.cacheKey, isSearchViewOpen() && mounted?.cacheKey === source.cacheKey)
-  if (step.plan === 'stay')
+  // unit re-running, has nothing to add.
+  if (!rebuilt && isSearchViewOpen() && mounted?.cacheKey === source.cacheKey)
     return
   // An orphaned page could still scrape the listing — the fetches are the
   // reader's own session, not ours — but nothing it learned would survive:
@@ -1911,33 +1887,33 @@ export async function openSearchView(source: SearchSource, options: Options, opt
   // has moved its list on since (`reuseWorks: false`) is loading something new,
   // and a load of the old list would only bring back the old answer.
   stopJobs(opts.reuseWorks === false ? undefined : source.cacheKey)
-  handover = step.handover
-  if (step.stopped)
-    stopOpening(step.stopped)
   // A different list is up, or loading: this one replaces it. Two readings lists
   // share one page, and the reader moving from one to the other should get the
   // one they asked for, not a refusal because the other got there first.
-  if (step.stopped || busy || isSearchViewOpen())
+  if (!rebuilt && (busy || isSearchViewOpen()))
     closeSearchView()
+  if (rebuilt) {
+    // The view on screen goes when the new one is drawn; until then nothing
+    // it was following feeds it.
+    shared?.watching.abort()
+    shared = null
+    for (const job of jobs.values())
+      job.view = null
+  }
   const gen = ++generation
   const stale = (): boolean => gen !== generation
   busy = true
   let opening: Opening | null = null
   try {
-    const container = mountContainer(source, step.adopted?.container)
-    opening = step.adopted ?? newOpening(source.cacheKey, opts, container)
+    const container = rebuilt ? adoptContainer(source, rebuilt.container) : mountContainer(source)
+    opening = { cacheKey: source.cacheKey, opts, container, walk: null }
     current = opening
-    // A walk taken back is this open's to cancel now, and to stop if the page
-    // moves on.
-    if (opening.walk)
-      controller = opening.walk.controller
     // Local (never-synced) layout prefs for this application of the view. A
-    // reopen has the ones it was showing — and nothing on its way back to the
-    // screen may wait on storage, or the page is drawn without it. The works
-    // whose text is cached, for their Status, are read alongside: a reopen has
-    // them from the open it carries on.
-    const cachedText = carried ? null : loadCachedTextIds().catch(err => log.error('Could not read the cached work text index', err))
-    let prefs = carried ? carried.prefs : await loadPrefs(source.id)
+    // rebuild has the ones it was showing, and waits on no storage for them.
+    // The works whose text is cached, for their Status, are read alongside: a
+    // rebuild has them from the open it carries on.
+    const cachedText = rebuilt ? null : loadCachedTextIds().catch(err => log.error('Could not read the cached work text index', err))
+    let prefs = rebuilt ? rebuilt.prefs : await loadPrefs(source.id)
     await cachedText
     if (stale())
       return
@@ -1950,7 +1926,6 @@ export async function openSearchView(source: SearchSource, options: Options, opt
     let onDeferred: ((update: DeferredUpdate) => void) | null = null
     const reusingWorks = opts.reuseWorks !== false
     const config: SearchViewConfig = {
-      perPage: options.searchPerPage,
       decorateBlurb: blurb => decorateBlurb(blurb, options, { hidesNothing: source.hidesNothing }),
       decorateContainer: root => decorateContainer(root, options),
       onRendered: refreshFilterToolbar,
@@ -2037,8 +2012,9 @@ export async function openSearchView(source: SearchSource, options: Options, opt
     let fresh = false
     const show = (works: Work[], refreshedAt: number): SearchView => {
       const autoExcludes = prepare(source, works, options, fresh)
-      const view = createSearchView(works, handlers, { ...config, autoExcludes, refreshedAt })
-      active = { source, view, scrapedAt: refreshedAt, prefs }
+      // Read as it is drawn: a walk can outlast a change to the page length.
+      const view = createSearchView(works, handlers, { ...config, perPage: options.searchPerPage, autoExcludes, refreshedAt })
+      active = { source, view, scrapedAt: refreshedAt, prefs, by: opts.by ?? null, options }
       stopLeaving?.()
       stopLeaving = source.leaving?.((workId) => {
         if (active?.view === view)
@@ -2049,7 +2025,11 @@ export async function openSearchView(source: SearchSource, options: Options, opt
       // an open shows twice and a rebuild would throw away whatever the reader
       // had set on it.
       headerEl ??= source.header?.(headerCtl) ?? null
-      container.replaceChildren(...(headerEl ? [headerEl, view.el] : [view.el]))
+      // A rebuild landing while a run of the page goes on waits out of the page
+      // for the run to put it in ({@link reattachSearchView}), where the
+      // page's units can't reach it.
+      const held = rebuilt && detached?.container === container
+      container.replaceChildren(...(headerEl ? [headerEl] : []), ...(held ? [] : [view.el]))
       return view
     }
 
@@ -2066,13 +2046,11 @@ export async function openSearchView(source: SearchSource, options: Options, opt
       }
     }
 
-    // An opening taken back may have walked as far as it was going to already:
-    // a walk is never started twice, and its works don't wait on the copy.
-    if (!opening.walk) {
-      // A load that finished while a re-run had the view down has newer works
-      // than the view it took down carried; this open is what it waited for.
-      // One still under way has the works it has loaded so far, for an open
-      // that carries none: a first walk has nothing stored to read.
+    {
+      // A load that finished while its view was being drawn again has newer
+      // works than the view carried; this open is what it waited for. One still
+      // under way has the works it has loaded so far, for an open that carries
+      // none: a first walk has nothing stored to read.
       const pending = jobs.get(source.cacheKey)
       const landed = pending?.ended ? pending.latest : null
       if (pending?.ended) {
@@ -2082,8 +2060,8 @@ export async function openSearchView(source: SearchSource, options: Options, opt
       const inHand = (works: Work[], scrapedAt: number): CachedSnapshot => ({ works, scrapedAt, missing: 0, descriptor: source.descriptor() })
       const cached = landed
         ? inHand(undecorated(landed.works), landed.at)
-        : carried && reusingWorks
-          ? inHand(undecorated(carried.works), carried.scrapedAt)
+        : rebuilt && reusingWorks
+          ? inHand(undecorated(rebuilt.works), rebuilt.scrapedAt)
           : pending?.latest
             ? inHand(undecorated(pending.latest.works), pending.latest.at)
             : await readSnapshot(source.cacheKey)
@@ -2092,10 +2070,10 @@ export async function openSearchView(source: SearchSource, options: Options, opt
       const kept = cached ? selected(source, cached.works) : []
       if (cached && kept.length) {
         // Works that stopped belonging since the snapshot was taken, or since the
-        // view a re-run closed was drawn — marked read off Marked for Later, or
+        // view being drawn again was — marked read off Marked for Later, or
         // unmarked off the read list — come out of the stored copy now, not at the
         // next reload. This is also how the change reaches the screen: an options
-        // change reopens the view through here.
+        // change draws the view again through here.
         if (kept.length < cached.works.length) {
           const stays = new Set(kept)
           takeOff(source, cached.works.filter(work => !stays.has(work)))
@@ -2113,19 +2091,19 @@ export async function openSearchView(source: SearchSource, options: Options, opt
         if (!source.belongs && !pending)
           void source.onPersist?.(stored, { caughtUp: false }).catch(err => log.error(`Failed to seed records for ${source.id}`, err))
         // Render instantly, then refresh in the background (unless the caller
-        // knows the works are fresh, e.g. a reopen right after a re-run).
+        // knows the works are fresh, e.g. a view drawn again).
         const view = show(stored, cached.scrapedAt)
         // A first walk's view follows the list's refresh once the walk is done.
         if (jobs.get(source.cacheKey)?.kind !== 'walk')
           followShared(source, view, options, Date.now())
         // Taking the old view down can shorten the page for as long as a layout
         // lasts, and a shorter page pulls the scroll position up with it.
-        if (carried && window.scrollY !== carried.scrollY)
-          window.scrollTo({ top: carried.scrollY, behavior: 'instant' })
+        if (rebuilt && window.scrollY !== rebuilt.scrollY)
+          window.scrollTo({ top: rebuilt.scrollY, behavior: 'instant' })
         fresh = false
-        // A load of this list still under way, a re-run having taken its view
-        // down, feeds this view instead of a new one starting: even a reopen,
-        // which reads nothing itself, gets what it brings.
+        // A load of this list still under way feeds this view instead of a new
+        // one starting: even a view drawn again, which reads nothing itself,
+        // gets what it brings.
         const job = jobs.get(source.cacheKey)
         if (job) {
           adopt(job, view)
@@ -2148,7 +2126,7 @@ export async function openSearchView(source: SearchSource, options: Options, opt
 
       // No cache: walk the listing behind a progress bar until there is
       // something to show. Its controller is registered before the count and the gate so a
-      // "Back", or a re-run's stop, which aborts the live controller, releases
+      // "Back", or its feature switched off, which aborts the live controller, releases
       // either of them rather than leaving one running behind a page that has
       // moved on. A load of the list under way whose works have all stopped
       // belonging since is still the load to wait on.
@@ -2165,8 +2143,7 @@ export async function openSearchView(source: SearchSource, options: Options, opt
     }
     const walked = opening.walk
     await walked.first
-    // Handed on by a re-run, or replaced: what the walk found is the newer
-    // open's to show, and the view on screen now is not this one's to close.
+    // Replaced: the view on screen now is not this one's to close.
     if (stale())
       return
     if (controller === walked.controller)
@@ -2260,16 +2237,7 @@ export async function openSearchView(source: SearchSource, options: Options, opt
   finally {
     if (!stale())
       busy = false
-    if (opening) {
-      if (!stale()) {
-        if (current === opening)
-          current = null
-        opening.end()
-      }
-      else {
-        // Handed on by a re-run, this open settles when the view does.
-        await opening.done
-      }
-    }
+    if (opening && !stale() && current === opening)
+      current = null
   }
 }

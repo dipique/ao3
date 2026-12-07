@@ -1,6 +1,7 @@
 import { ADDON_CLASS, authorFromURL, highlightingRules, ruleMatchesAuthor } from '#common'
+import { undoClass } from '#content_script/attributes.ts'
 import { isOrphanAccount } from '#content_script/authorPage.js'
-import { Unit } from '#content_script/Unit.js'
+import { unitReading } from '#content_script/Unit.js'
 
 const HIGHLIGHT_CLASS = `${ADDON_CLASS}--highlight-author`
 const COLOR_PROP = '--ao3e-highlight-color'
@@ -15,18 +16,12 @@ const AUTHOR_LINK_SELECTOR = 'a[rel=author]'
  * Purely visual: it never hides or force-shows a work (that's HideWorks' job).
  * The author analogue of {@link HighlightTags}.
  */
-export class HighlightAuthors extends Unit {
+export class HighlightAuthors extends unitReading('rules') {
   static override get name() { return 'HighlightAuthors' }
   override get enabled() { return this.options.rules.enabled }
 
   static override async clean(): Promise<void> {
-    // The highlight class sits on native page elements (not our own nodes), so
-    // the generic ADDON_CLASS cleanup won't catch it — undo it by hand.
-    for (const el of document.querySelectorAll(`.${HIGHLIGHT_CLASS}`)) {
-      el.classList.remove(HIGHLIGHT_CLASS)
-      if (el instanceof HTMLElement)
-        el.style.removeProperty(COLOR_PROP)
-    }
+    undoClass(HIGHLIGHT_CLASS, [COLOR_PROP])
   }
 
   override async ready(): Promise<void> {

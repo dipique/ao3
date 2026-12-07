@@ -10,7 +10,7 @@ import { blurbOf } from '#content_script/blurb.js'
  * where the rules hide nothing, since a score only orders the list. With the
  * rules switched off every score is 0.
  */
-export function applyScores(works: readonly Work[], options: Options): void {
+export function applyScores(works: readonly Work[], options: Pick<Options, 'rules' | 'tagSets'>): void {
   const rules = options.rules.enabled ? options.rules.filters : []
   const index = tagSetIndexFor(options)
   for (const work of works)

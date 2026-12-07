@@ -1,10 +1,14 @@
 import type { Rule, Tag } from '#common'
+import type { UnitClass } from '#content_script/Unit.js'
 
 import { ruleMatchesTag, TagType } from '#common'
 import { checkboxTagName } from '#content_script/filterSidebar.js'
 import { hideElement, hideTagLink, settleTrailingCommas, unhideTags } from '#content_script/tagLists.ts'
-import { Unit } from '#content_script/Unit.js'
+import { unitReading } from '#content_script/Unit.js'
 import { getTagFromElement } from '#content_script/utils.js'
+
+import { ApplyTagSets } from './ApplyTagSets.ts'
+import { HighlightTags } from './HighlightTags.ts'
 
 /** Tag links, in blurb tag lists and in a work's own meta list. */
 const TAG_SELECTOR = 'a.tag'
@@ -39,8 +43,9 @@ const SIDEBAR_GROUPS: [key: string, type: TagType][] = [
  * While the reader shows the original tags (`showOriginalTags`), nothing is
  * hidden: the page lists every tag as AO3 sent it.
  */
-export class HideFilters extends Unit {
+export class HideFilters extends unitReading('rules', 'showOriginalTags') {
   static override get name() { return 'HideFilters' }
+  static override get follows(): readonly UnitClass[] { return [ApplyTagSets, HighlightTags] }
   override get enabled() { return this.options.rules.enabled }
 
   static override async clean(): Promise<void> {

@@ -10,7 +10,7 @@ import type { FacetKey } from './searchView/engine.ts'
 import { attachMenuTrigger, buildIndicators, existingIndicator, standardLinkItems } from './contextTrigger.js'
 import { activeFilterDirs, facetForTagType, filterMenuItems, filterTargetFor } from './filterTarget.js'
 import { matchedRuleItems, ruleBehaviorItems } from './ruleMenuItems.tsx'
-import { Unit } from './Unit.js'
+import { stampOwner, unitReading } from './Unit.js'
 
 /**
  * The shared half of the toolbars that decorate a *tag link* — a link standing
@@ -49,6 +49,8 @@ export interface TagLinkEntry {
    * scope, with no unit in hand.
    */
   noun: string
+  /** The unit that decorated the link ({@link Unit.owner}), whose clean takes its indicator and menus down. */
+  owner: string
 }
 
 function computeStates(entry: TagLinkEntry): IndicatorState[] {
@@ -72,8 +74,10 @@ export async function buildTagLinkMenu(entry: TagLinkEntry): Promise<MenuItem[]>
 export function syncTagLinkIndicator(entry: TagLinkEntry): void {
   const states = computeStates(entry)
   const next = buildIndicators(states, { highlightColor: entry.highlightColor, rules: entry.rules })
-  if (next)
-    attachMenuTrigger(next, () => buildTagLinkMenu(entry), { indicator: true, link: entry.link })
+  if (next) {
+    stampOwner(next, entry.owner)
+    attachMenuTrigger(next, () => buildTagLinkMenu(entry), { indicator: true, link: entry.link, owner: entry.owner })
+  }
 
   if (entry.indicator && next)
     entry.indicator.replaceWith(next)
@@ -96,7 +100,7 @@ export function syncTagLinkEntries(entries: TagLinkEntry[]): void {
     syncTagLinkIndicator(entry)
 }
 
-export abstract class TagLinkToolbar extends Unit {
+export abstract class TagLinkToolbar extends unitReading('fandomToolbar', 'openMenuOnClick', 'rules', 'tagToolbar') {
   /** Names this toolbar's links in menu labels and logs — "tag", "fandom". */
   protected abstract get noun(): string
   /** The links this toolbar claims. */
@@ -148,10 +152,11 @@ export abstract class TagLinkToolbar extends Unit {
         filter: filterTargetFor(link, this.facetFor(tag), this.nativeTargetFor(link)),
         indicator: existingIndicator(link),
         noun: this.noun,
+        owner: this.owner,
       }
       entries.push(entry)
 
-      attachMenuTrigger(link, () => buildTagLinkMenu(entry), { clickToOpen: this.options.openMenuOnClick })
+      attachMenuTrigger(link, () => buildTagLinkMenu(entry), { clickToOpen: this.options.openMenuOnClick, owner: this.owner })
       syncTagLinkIndicator(entry)
     }
 

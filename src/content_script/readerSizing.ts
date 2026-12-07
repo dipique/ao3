@@ -1,6 +1,7 @@
 import type { ChapterJumps, NavDirection } from '#content_script/chapterNav.ts'
 
 import { ADDON_CLASS } from '#common'
+import { dropStyles } from '#content_script/attributes.ts'
 import { CHAPTER_NAV_ACTIONS, CHAPTER_NAV_LABELS, chapterJumps, pageJumps } from '#content_script/chapterNav.ts'
 import { borrowMenuTrigger } from '#content_script/contextTrigger.js'
 import { workPageTitle } from '#content_script/workPage.ts'
@@ -293,8 +294,7 @@ export function attachReaderSizing(workskin: HTMLElement): ReaderSizing {
       leftHandle.remove()
       rightHandle.remove()
       document.body.classList.remove(RESIZING_CLASS)
-      for (const prop of ['font-size', 'width', 'max-width', 'margin-left', 'margin-right'])
-        workskin.style.removeProperty(prop)
+      dropStyles(workskin, 'font-size', 'width', 'max-width', 'margin-left', 'margin-right')
     },
   }
 }

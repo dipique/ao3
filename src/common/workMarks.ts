@@ -378,6 +378,25 @@ export function readWorkIds(workMarks: WorkMarks): Set<string> {
   return workMarks.enabled ? readWorkIdsIn(workMarks.marks) : new Set()
 }
 
+const readIdsByMarks = new WeakMap<Record<MarkId, MarkConfig>, ReadonlySet<string>>()
+const NO_IDS: ReadonlySet<string> = new Set()
+
+/**
+ * {@link readWorkIds}, worked out once per mark table: every write gives the
+ * table new marks, so this follows the table as it changes. For a source that
+ * asks about one work at a time. Shared, so read-only.
+ */
+export function readWorkIdsCached(workMarks: WorkMarks): ReadonlySet<string> {
+  if (!workMarks.enabled)
+    return NO_IDS
+  let ids = readIdsByMarks.get(workMarks.marks)
+  if (!ids) {
+    ids = readWorkIdsIn(workMarks.marks)
+    readIdsByMarks.set(workMarks.marks, ids)
+  }
+  return ids
+}
+
 /** {@link readWorkIds} over a mark table alone, whether or not marks are switched on. */
 export function readWorkIdsIn(marks: Record<MarkId, MarkConfig>): Set<string> {
   const ids = new Set<string>()
@@ -990,6 +1009,55 @@ export function offeredMarkIds(marks: Record<MarkId, MarkConfig>, carries: (id: 
 /** Which marks a work carries, in table order. */
 export function marksForWork(marks: Record<MarkId, MarkConfig>, workId: string): MarkId[] {
   return localMarkIds(marks).filter(id => workHasMark(marks, id, workId))
+}
+
+/**
+ * The works whose marks differ between two tables that differ in nothing else:
+ * which works carry which mark, and each work's progress. Sorted. Null when
+ * anything else differs — the feature switch, the hide mode or priority, a mark
+ * added, or any field of a mark but its works — since that changes how every
+ * work is drawn, not just these.
+ */
+export function markMembershipChange(before: WorkMarks, after: WorkMarks): string[] | null {
+  if (before.enabled !== after.enabled || before.hideMode !== after.hideMode
+    || before.hidePriority !== after.hidePriority || before.version !== after.version) {
+    return null
+  }
+  const ids = Object.keys(before.marks)
+  if (ids.length !== Object.keys(after.marks).length || !ids.every(id => Object.hasOwn(after.marks, id)))
+    return null
+  const changed = new Set<string>()
+  for (const id of ids) {
+    const { items: _was, progress: _wasAt, ...was } = before.marks[id]!
+    const { items: _now, progress: _nowAt, ...now } = after.marks[id]!
+    if (!sameFields(was, now))
+      return null
+    const had = markItems(before.marks, id)
+    const has = markItems(after.marks, id)
+    for (const workId of had) {
+      if (!has.has(workId))
+        changed.add(workId)
+    }
+    for (const workId of has) {
+      if (!had.has(workId))
+        changed.add(workId)
+    }
+    const wasAt = markProgress(before.marks, id)
+    const nowAt = markProgress(after.marks, id)
+    for (const workId of new Set([...wasAt.keys(), ...nowAt.keys()])) {
+      const a = wasAt.get(workId)
+      const b = nowAt.get(workId)
+      if (a?.chapter !== b?.chapter || a?.waitUntil !== b?.waitUntil)
+        changed.add(workId)
+    }
+  }
+  return [...changed].sort()
+}
+
+/** Whether two flat records hold the same values under the same keys. */
+function sameFields(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  const keys = Object.keys(a)
+  return keys.length === Object.keys(b).length && keys.every(key => Object.hasOwn(b, key) && Object.is(a[key], b[key]))
 }
 
 // ---------------------------------------------------------------------------

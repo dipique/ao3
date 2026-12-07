@@ -1,9 +1,16 @@
 import type { TagSetIndex, TagSetTag } from '#common'
+import type { UnitClass } from '#content_script/Unit.js'
 
 import { ADDON_CLASS, applyTagSets, tagSetHover, tagSetIndexFor, TagType, tagUrlFromName } from '#common'
 import { hideElement, hideTagLink, isTagHidden, restoreTagHovers, SEPARATOR_CLASS, setTagHover, settleTrailingCommas, tagItem, unhideTags } from '#content_script/tagLists.ts'
-import { Unit } from '#content_script/Unit.js'
+import { unitReading } from '#content_script/Unit.js'
 import { getTagFromElement } from '#content_script/utils.js'
+
+import { CacheStateButton } from './CacheStateButton.tsx'
+import { CacheWorkPage } from './CacheWorkPage.ts'
+import { HideFilters } from './HideFilters.ts'
+import { KeepMarkedForLater } from './KeepMarkedForLater.ts'
+import { UpdateWorkBlurb } from './UpdateWorkBlurb.ts'
 
 /**
  * The tag links of one work, as AO3 drew them: a blurb's fandoms and tag list
@@ -67,8 +74,10 @@ export function undoTagSets(root: ParentNode): void {
  *
  * AO3's own Sort & Filter sidebar is left alone: its rows filter by AO3's tags.
  */
-export class ApplyTagSets extends Unit {
+export class ApplyTagSets extends unitReading('showOriginalTags', 'tagSets') {
   static override get name() { return 'ApplyTagSets' }
+  // HideFilters' clean shows every hidden tag again, the ones a set removed too.
+  static override get follows(): readonly UnitClass[] { return [CacheWorkPage, CacheStateButton, KeepMarkedForLater, UpdateWorkBlurb, HideFilters] }
 
   private get index(): TagSetIndex | null {
     return tagSetIndexFor(this.options)

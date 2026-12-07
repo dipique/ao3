@@ -12,7 +12,7 @@ import { resetFilterSidebarCaches } from '#content_script/filterSidebar.js'
 import { filterMenuItems, filterTargetFor, nativeCheckboxTarget } from '#content_script/filterTarget.js'
 import { WIP_VALUE } from '#content_script/searchView/engine.ts'
 import { findFacetBridge } from '#content_script/searchView/facetBridge.ts'
-import { Unit } from '#content_script/Unit.js'
+import { unitReading } from '#content_script/Unit.js'
 import React from '#dom'
 
 /**
@@ -123,13 +123,13 @@ function buildSymbolMenu(anchor: HTMLAnchorElement, span: Element): MenuItem[] {
   return items
 }
 
-export class RequiredTagsToolbar extends Unit {
+export class RequiredTagsToolbar extends unitReading('openMenuOnClick', 'tagToolbar') {
   static override get name() { return 'RequiredTagsToolbar' }
   // Rides with the tag context menu — the same include/exclude-in-filter feature.
   override get enabled() { return this.options.tagToolbar }
 
   static override async clean(): Promise<void> {
-    clearMenuTriggers()
+    clearMenuTriggers(this.name)
     resetFilterSidebarCaches()
   }
 
@@ -142,7 +142,7 @@ export class RequiredTagsToolbar extends Unit {
       // Inside the search view a plain click must open the menu (AO3's native
       // modal isn't wired to the re-mounted blurbs), so hijack clicks there too.
       const clickToOpen = this.options.openMenuOnClick || !!findFacetBridge(anchor)
-      attachMenuTrigger(anchor, () => buildSymbolMenu(anchor, span), { clickToOpen })
+      attachMenuTrigger(anchor, () => buildSymbolMenu(anchor, span), { clickToOpen, owner: this.owner })
       count++
     }
     this.logger.debug(`Added required-tags menus to ${count} symbols.`)

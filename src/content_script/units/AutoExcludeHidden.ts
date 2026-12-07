@@ -6,18 +6,18 @@ import { hasFilterSidebar, loadFandomIdLookup, resolveFandomIdSync } from '#cont
 import { nativeTargetForTag, withArchiveNames } from '#content_script/filterTarget.js'
 import { searchFilterChanged } from '#content_script/pendingSearch.js'
 import { findFacetBridge } from '#content_script/searchView/facetBridge.js'
-import { Unit } from '#content_script/Unit.js'
+import { unitReading } from '#content_script/Unit.js'
 
 import type { ExcludeTarget } from './HideWorks.tsx'
 
-import { hideVerdict } from './HideWorks.tsx'
+import { hideVerdict, HideWorks } from './HideWorks.tsx'
 
 /**
  * The values (see {@link valueKey}) this page has already had its say about.
  *
- * Every options change re-runs every unit, and picking a rule from a context menu
- * is one. Once a value has been excluded it's the reader's: unticking it before
- * they search is a decision, and a re-run that ticked it again — or ticked a
+ * A change to the rules re-runs this unit, picking one from a context menu
+ * included, and a mark weighs the page again. Once a value has been excluded
+ * it's the reader's: unticking it before they search is a decision, and a re-run that ticked it again — or ticked a
  * different value to take the same work out — would quietly overrule them. So a
  * hidden work carrying a value weighed earlier counts as dealt with. A work that
  * only turns up hidden later, by the rule just added, is still new, which is the
@@ -74,8 +74,9 @@ const handled = new Set<string>()
  * every work it holds, not just the page on screen, so its exclusions are worked
  * out there instead (see {@link file://../searchView/hidden.ts}).
  */
-export class AutoExcludeHidden extends Unit {
+export class AutoExcludeHidden extends unitReading('autoExcludeHidden', 'autoExcludeMinPriority', 'hideCrossovers', 'hideMarkedForLater', 'hideShowMatchedValues', 'hideShowReason', 'rules', 'tagSets', 'workMarks') {
   static override get name() { return 'AutoExcludeHidden' }
+  static override get follows() { return [HideWorks] }
 
   override get enabled(): boolean {
     return this.options.autoExcludeHidden && this.options.rules.enabled
@@ -87,6 +88,11 @@ export class AutoExcludeHidden extends Unit {
    * their own. A re-run doesn't put it back either: see {@link handled}.
    */
   static override async clean(): Promise<void> {}
+
+  /** A work a mark hid or showed changes what the page has to say, weighed as a re-run would weigh it. */
+  override marksChanged(): void {
+    this.ready().catch(err => this.logger.error('Could not weigh the page again after a mark', err))
+  }
 
   override async ready(): Promise<void> {
     if (!hasFilterSidebar())

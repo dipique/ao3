@@ -1,7 +1,7 @@
 import { parseWork } from '#content_script/blurb.js'
 import { readRecords, storeWorks } from '#content_script/searchView/blurbStore.ts'
 import { blurbFromLivePage } from '#content_script/searchView/workPageBlurb.tsx'
-import { Unit } from '#content_script/Unit.js'
+import { unitReading } from '#content_script/Unit.js'
 import { workPageId } from '#content_script/workPage.ts'
 
 /** This page's blurb has been offered to the store: the page says the same on every re-run. */
@@ -13,7 +13,7 @@ let offered = false
  * blurb is second-best to a listing's, so it replaces one only where it knows
  * something newer (`decideBlurbWrite`); a work with no stored blurb gets none.
  */
-export class UpdateWorkBlurb extends Unit {
+export class UpdateWorkBlurb extends unitReading('opportunisticBlurbs') {
   static override get name() { return 'UpdateWorkBlurb' }
   override get enabled() { return this.options.opportunisticBlurbs }
 

@@ -17,9 +17,10 @@ const workMarks = readIds => ({
 })
 
 /**
- * A mark click re-runs the page, which takes the Marked for Later view down and
- * puts it straight back. A refresh of the list running behind the view at that
- * moment carries on into the view put back, and lands in storage.
+ * A refresh of the Marked for Later list running behind its view carries on
+ * through a run of the page, and lands in storage: through a mark, which the
+ * view shows in place, and through a change the view reads, which draws it
+ * again in place.
  */
 describe('Marked for Later: a refresh outlives a re-run', { skip }, () => {
   let browser
@@ -33,7 +34,11 @@ describe('Marked for Later: a refresh outlives a re-run', { skip }, () => {
     await browser?.close()
   })
 
-  test('a work marked read while the list refreshes leaves the refresh to finish', async () => {
+  /**
+   * Hold the refresh at page 2, make `change` while it waits, let it go, and
+   * say what it stored and the view shows.
+   */
+  async function refreshThrough(change, wanted) {
     const held = []
     let holding = true
     const answer = (url) => {
@@ -49,8 +54,7 @@ describe('Marked for Later: a refresh outlives a re-run', { skip }, () => {
       await until('the refresh to be held at page 2', () => held.length > 0)
       await until('page 1 to be on screen', async () => JSON.stringify(await shownTitles(tab)) === JSON.stringify(liveTitles().slice(0, 2)))
 
-      // What the work menu's "Mark as read" writes; every options change re-runs the page.
-      await rerun(tab, () => tab.evaluate(marks => browser.storage.local.set({ 'option.workMarks': marks }), workMarks('1')))
+      await rerun(tab, () => tab.evaluate(change => browser.storage.local.set(change), change))
       holding = false
       for (const go of held.splice(0))
         go()
@@ -58,12 +62,21 @@ describe('Marked for Later: a refresh outlives a re-run', { skip }, () => {
       await until('the refresh to end', async () => (await storedClaim(tab))?.outcome)
       assert.equal((await storedClaim(tab)).outcome, 'written', 'the refresh ran to the end')
       const list = await storedList(tab, KEY)
-      assert.deepEqual(storedListIds(list), ['2', '3', '4', '5', '6'], 'the refreshed list is stored, less the work marked read')
+      assert.deepEqual(storedListIds(list), wanted.map(String), 'the refreshed list is stored')
       await until('the view to show the refreshed list', async () =>
-        JSON.stringify(await shownTitles(tab)) === JSON.stringify(liveTitles().slice(1)))
+        JSON.stringify(await shownTitles(tab)) === JSON.stringify(liveTitles().filter((_, i) => wanted.includes(i + 1))))
     }
     finally {
       await tab.close()
     }
+  }
+
+  test('a work marked read while the list refreshes leaves the refresh to finish', async () => {
+    // What the work menu's "Mark as read" writes.
+    await refreshThrough({ 'option.workMarks': workMarks('1') }, [2, 3, 4, 5, 6])
+  })
+
+  test('a change the view reads, made while the list refreshes, leaves the refresh to finish', async () => {
+    await refreshThrough({ 'option.searchPerPage': 25 }, [1, 2, 3, 4, 5, 6])
   })
 })

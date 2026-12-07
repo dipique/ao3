@@ -1,9 +1,9 @@
 import { options, parseUser } from '#common'
-import { Unit } from '#content_script/Unit.js'
+import { unitReading } from '#content_script/Unit.js'
 
 import { isDarkTheme } from '../utils.tsx'
 
-export class OptionsUpdater extends Unit {
+export class OptionsUpdater extends unitReading('theme', 'user') {
   // Make sure this only runs once
   static hasUpdated = false
 

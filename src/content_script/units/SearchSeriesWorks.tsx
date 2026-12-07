@@ -1,12 +1,15 @@
 import type { OpenOptions, SearchSource } from '#content_script/searchView/host.tsx'
+import type { UnitClass } from '#content_script/Unit.js'
 
 import { ADDON_CLASS, getArchiveLink } from '#common'
 import { linkedTo, resumeView } from '#content_script/lists/openLink.ts'
+import { pageOptions } from '#content_script/pageOptions.ts'
+import { VIEW_UNITS } from '#content_script/searchView/decorate.ts'
 import { refreshIntervalMs } from '#content_script/searchView/freshness.ts'
-import { openSearchView, suspendSearchView } from '#content_script/searchView/host.tsx'
+import { openSearchView, VIEW_READS } from '#content_script/searchView/host.tsx'
 import { detectPageCount, SERIES_BLURB_SELECTOR } from '#content_script/searchView/scrape.ts'
 import { applyStatus } from '#content_script/searchView/status.ts'
-import { Unit } from '#content_script/Unit.js'
+import { unitReading } from '#content_script/Unit.js'
 import React from '#dom'
 
 const FEATURE = `${ADDON_CLASS}--search-series-works`
@@ -63,13 +66,14 @@ function seriesName(): string {
  * shared search-view host ({@link file://./../searchView/host.tsx}); this unit
  * only describes where the works come from and where the view goes.
  */
-export class SearchSeriesWorks extends Unit {
+export class SearchSeriesWorks extends unitReading('savedLists', 'searchListingsRefreshHours', 'searchSeriesWorks', 'trackedLists', 'workMarks', ...VIEW_READS) {
   static override get name() { return 'SearchSeriesWorks' }
   override get enabled() { return this.options.searchSeriesWorks || linkedTo('series-works') }
 
-  static override async clean(): Promise<void> {
-    suspendSearchView()
-  }
+  static override get follows(): readonly UnitClass[] { return VIEW_UNITS }
+
+  /** The view is the search host's to patch, and nothing else this unit draws shows a mark. */
+  override marksChanged(): void {}
 
   override async ready(): Promise<void> {
     const id = seriesId()
@@ -94,18 +98,18 @@ export class SearchSeriesWorks extends Unit {
       button.addEventListener('click', () => {
         void this.openView(id, list)
       })
-      subnav.append(<li class={ADDON_CLASS}>{button}</li>)
+      subnav.append(this.own(<li class={ADDON_CLASS}>{button}</li>))
       this.logger.debug('Search series works button added.')
     }
 
-    // If a global re-run (say a "Hide tag" from a context menu) closed an open
-    // view, put it back from cache where the reader left off. Failing that, a
+    // A view on screen is drawn again under the options now, where the reader
+    // left it (say after a "Hide tag" from a context menu). Failing that, a
     // saved list's open URL or refining link opens on the list's filter.
     resumeView(this.options, 'series-works', snapshotKey(id), opts => this.openView(id, list, opts))
   }
 
   async openView(id: string, list: HTMLElement, opts: OpenOptions = {}): Promise<void> {
-    await openSearchView(this.source(id, list), this.options, opts)
+    await openSearchView(this.source(id, list), pageOptions(), { ...opts, by: this.name })
   }
 
   /** Everything the shared host needs to know about a series' works listing. */

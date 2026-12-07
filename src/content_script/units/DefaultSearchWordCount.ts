@@ -12,7 +12,7 @@ import { getWordCountRange, setWordCountRange, wordCountControl } from '#content
  */
 
 /** The default range, or null when the setting is off or its bounds are unusable. */
-export function resolveDefaultWordCount(options: Options): WordCountRange | null {
+export function resolveDefaultWordCount(options: Pick<Options, 'searchWordCount'>): WordCountRange | null {
   const { enabled, from, to } = options.searchWordCount
   if (!enabled)
     return null

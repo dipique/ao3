@@ -7,12 +7,15 @@ import type { WordCountBound, WordCountRange } from '#common'
 import type { MenuItem } from '#content_script/contextMenu.js'
 
 import { ADDON_CLASS, formatBoundPick, formatWordCountRange, isValidRange, sameRange, serializeWordCountQuery, uniqueBounds, withBound } from '#common'
+import { undoClass } from '#content_script/attributes.ts'
 import { attachMenuTrigger, clearMenuTriggers } from '#content_script/contextTrigger.js'
 import { searchFilterChanged } from '#content_script/pendingSearch.js'
 import { findFacetBridge } from '#content_script/searchView/facetBridge.ts'
-import { Unit } from '#content_script/Unit.js'
+import { unitReading } from '#content_script/Unit.js'
 import { getWordCountRange, hasWordCountFields, setWordCountRange } from '#content_script/wordCountFilter.js'
 import React from '#dom'
+
+import { Stats } from './Stats/Stats.ts'
 
 /**
  * Turns the word count in a work's stats line into a length filter: click (or
@@ -149,14 +152,14 @@ function buildWordCountMenu(target: WordCountTarget, ranges: WordCountRange[]): 
   return items
 }
 
-export class WordCountToolbar extends Unit {
+export class WordCountToolbar extends unitReading('wordCountToolbar') {
   static override get name() { return 'WordCountToolbar' }
+  static override get follows() { return [Stats] }
   override get enabled() { return this.options.wordCountToolbar.enabled }
 
   static override async clean(): Promise<void> {
-    clearMenuTriggers()
-    for (const el of document.querySelectorAll(`.${WORD_COUNT_CLASS}`))
-      el.classList.remove(WORD_COUNT_CLASS)
+    clearMenuTriggers(this.name)
+    undoClass(WORD_COUNT_CLASS)
   }
 
   override async ready(): Promise<void> {
@@ -171,7 +174,7 @@ export class WordCountToolbar extends Unit {
       // to weigh against: a plain click always opens the menu (while the menus
       // are enabled at all).
       el.classList.add(WORD_COUNT_CLASS)
-      attachMenuTrigger(el, () => buildWordCountMenu(target, ranges), { clickToOpen: true })
+      attachMenuTrigger(el, () => buildWordCountMenu(target, ranges), { clickToOpen: true, owner: this.owner })
       count++
     }
 

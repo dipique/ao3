@@ -1,9 +1,16 @@
 import type { TextSpan } from '#common'
+import type { UnitClass } from '#content_script/Unit.js'
 
 import { replaceTextSegments, textReplacementActive } from '#common'
 import { REPLACED_CLASS, REPLACED_RULE_ATTR } from '#content_script/textReplaceMarks.ts'
 import { collectTextRuns, findWorkText } from '#content_script/textReplaceScope.ts'
-import { Unit } from '#content_script/Unit.js'
+import { unitReading } from '#content_script/Unit.js'
+
+import { ApplyTagSets } from './ApplyTagSets.ts'
+import { CacheStateButton } from './CacheStateButton.tsx'
+import { CacheWorkPage } from './CacheWorkPage.ts'
+import { KeepMarkedForLater } from './KeepMarkedForLater.ts'
+import { UpdateWorkBlurb } from './UpdateWorkBlurb.ts'
 
 /**
  * What we did to one text node, so a re-run (e.g. after the rules change in
@@ -43,8 +50,9 @@ const applied = new Map<Text, Applied>()
  * carry `ADDON_CLASS`: the global clean-up sweep removes every `.AO3E` element
  * outright, and these hold the work's own words.
  */
-export class TextReplace extends Unit {
+export class TextReplace extends unitReading('textReplacements') {
   static override get name() { return 'TextReplace' }
+  static override get follows(): readonly UnitClass[] { return [CacheWorkPage, CacheStateButton, KeepMarkedForLater, UpdateWorkBlurb, ApplyTagSets] }
   override get enabled() {
     return this.options.textReplacements.enabled
       && this.options.textReplacements.rules.some(textReplacementActive)

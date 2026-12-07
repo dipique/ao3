@@ -5,8 +5,10 @@ import { extensionAlive } from '#content_script/extensionAlive.js'
 import { openTextReplaceEditor } from '#content_script/textReplaceEditor.js'
 import { REPLACED_CLASS, REPLACED_RULE_ATTR } from '#content_script/textReplaceMarks.ts'
 import { findWorkText, isInWorkText } from '#content_script/textReplaceScope.ts'
-import { Unit } from '#content_script/Unit.js'
+import { unitReading } from '#content_script/Unit.js'
 import React from '#dom'
+
+import { TextReplace } from './TextReplace.ts'
 
 const BUTTON_CLASS = `${ADDON_CLASS}--replace-selection`
 
@@ -50,8 +52,9 @@ function teardown(): void {
  * make the work unreadable by keyboard for the sake of an edit shortcut. The
  * options page is the route that stays open to everyone.
  */
-export class TextReplaceTools extends Unit {
+export class TextReplaceTools extends unitReading('textReplacements') {
   static override get name() { return 'TextReplaceTools' }
+  static override get follows() { return [TextReplace] }
 
   override get enabled() {
     return this.options.textReplacements.enabled && this.options.textReplacements.tools

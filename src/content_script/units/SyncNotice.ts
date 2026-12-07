@@ -1,6 +1,6 @@
 import { staleBackgroundMessage, SYNC_SCHEMA_VERSION, syncMeta, syncPauseMessage, toast } from '#common'
 import { openOptionsPage } from '#content_script/openOptions.ts'
-import { Unit } from '#content_script/Unit.js'
+import { unitReading } from '#content_script/Unit.js'
 
 /** How long a notice stays up. Long enough to read; it's shown once per tab. */
 const NOTICE_TIMEOUT_MS = 20_000
@@ -21,7 +21,7 @@ const NOTICE_TIMEOUT_MS = 20_000
  * Once per tab session for each distinct pause, since units re-run on every
  * options change and navigation.
  */
-export class SyncNotice extends Unit {
+export class SyncNotice extends unitReading() {
   static override get name() { return 'SyncNotice' }
   override get enabled() { return true }
 

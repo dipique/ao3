@@ -1,6 +1,6 @@
 import { ADDON_CLASS, chapterDates } from '#common'
 import { fetchArchiveDocument } from '#content_script/archiveDoc.ts'
-import { Unit } from '#content_script/Unit.js'
+import { unitReading } from '#content_script/Unit.js'
 import React from '#dom'
 
 import { lacksChapter } from './chapterDates.ts'
@@ -12,7 +12,7 @@ type StatElements = {
   klass: string
 }[]
 
-export class ChapterStats extends Unit {
+export class ChapterStats extends unitReading('showChapterDate', 'showChapterFinish', 'showChapterTime', 'showChapterWords', 'wordsPerMinute') {
   static override get name() { return 'ChapterStats' }
   override get enabled() {
     return (
@@ -87,7 +87,7 @@ export class ChapterStats extends Unit {
 
       // Insert the stats mode at the end of the modules
       lastPrefaceModule.parentNode!.insertBefore(
-        moduleElement,
+        this.own(moduleElement),
         lastPrefaceModule.nextSibling,
       )
     }

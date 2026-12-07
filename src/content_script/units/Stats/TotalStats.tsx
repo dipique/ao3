@@ -1,10 +1,10 @@
 import { ADDON_CLASS } from '#common'
-import { Unit } from '#content_script/Unit.js'
+import { unitReading } from '#content_script/Unit.js'
 import React from '#dom'
 
 import { finishAtValueElement, formatDuration } from './utils.tsx'
 
-export class TotalStats extends Unit {
+export class TotalStats extends unitReading('showKudosHitsRatio', 'showTotalFinish', 'showTotalTime', 'wordsPerMinute') {
   static override get name() { return 'TotalStats' }
   override get enabled() { return true }
 
@@ -14,6 +14,9 @@ export class TotalStats extends Unit {
     this.logger.debug('Cleaning stats elements: ', statsElements)
 
     for (const statsElement of statsElements) {
+      // The stats this unit added, then the wrappers it put around AO3's own.
+      for (const added of statsElement.querySelectorAll(`:scope > div.${ADDON_CLASS}`))
+        added.remove()
       const divs = statsElement.querySelectorAll('div')
       for (const div of divs) {
         statsElement.append(...div.childNodes)

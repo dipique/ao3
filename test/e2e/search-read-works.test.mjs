@@ -352,6 +352,15 @@ describe('search read items', { skip }, () => {
     await empty.close()
   })
 
+  test('switched off beside the to-read list, it leaves Clear Entire History hidden', async () => {
+    const toRead = await load(TO_READ_URL)
+    await viewDrawn(toRead)
+    await rerun(toRead, () => toRead.evaluate(() => browser.storage.local.set({ 'option.searchReadWorks': false })))
+    assert.equal(await toRead.$('.AO3E--search-read-works--button'), null)
+    assert.deepEqual((await pageChrome(toRead)).links.map(link => link.text), ['History'])
+    await toRead.close()
+  })
+
   test('someone else\'s readings page is none of our business', async () => {
     const other = await load('https://archiveofourown.org/users/someone/readings')
     assert.equal(await other.$('.AO3E--search-read-works--button'), null, 'not your history')
@@ -563,10 +572,28 @@ describe('read list auto-reload', { skip }, () => {
       storedListIds(await storedList(tab, 'read-works:me')).length === 1)
 
     assert.deepEqual(await shownTitles(tab), ['Stored work 1'], 'gone without a reload')
+    const buttons = await tab.$$eval('.AO3E--search-read-works--button', els =>
+      els.filter(el => getComputedStyle(el.closest('li')).display !== 'none').length)
+    assert.equal(buttons, 0, 'the view stands in for its button still')
     assert.deepEqual(listPages, [])
     const stored = await storedList(tab, 'read-works:me')
     assert.deepEqual(storedListIds(stored), ['1'], 'and gone from the stored copy')
     assert.ok(Math.abs(stored.scrapedAt - scrapedAt) < 5000, 'without counting as a reload')
+    await tab.close()
+  })
+
+  test('taking the last read mark off every work closes the view and says nothing is marked', async () => {
+    const tab = await open({ stored: storedReadList(['1', '3'], 2 * HOUR) })
+    assert.deepEqual((await shownTitles(tab)).sort(), ['Stored work 1', 'Stored work 3'])
+
+    const marks = {
+      ...SEED['option.workMarks'],
+      marks: Object.fromEntries(Object.entries(SEED['option.workMarks'].marks)
+        .map(([id, mark]) => [id, { ...mark, items: id === 'continue' ? mark.items : '' }])),
+    }
+    await rerun(tab, () => tab.evaluate(m => browser.storage.local.set({ 'option.workMarks': m }), marks))
+    await until('the reader to be told nothing is marked', () => toastNamed(tab, 'nothing-marked'))
+    assert.equal(await tab.$('.AO3E--search-host'), null, 'the view is gone')
     await tab.close()
   })
 

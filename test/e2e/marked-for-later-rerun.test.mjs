@@ -95,10 +95,9 @@ function slowStorage() {
 }
 
 /**
- * What an options change does to a Marked for Later list that is already on
- * screen. Every change re-runs the whole page — that is how a new setting
- * reaches every unit — but the list itself has nothing new to fetch, so the
- * reader should never see it leave: not blank, not a frame without it.
+ * What a mark does to a Marked for Later list that is already on screen: the
+ * list is patched in place, and it has nothing new to fetch, so the reader
+ * should never see it leave: not blank, not a frame without it.
  */
 describe('Marked for Later across a re-run', { skip }, () => {
   let browser

@@ -1,13 +1,16 @@
 import type { OpenOptions, SearchSource } from '#content_script/searchView/host.tsx'
+import type { UnitClass } from '#content_script/Unit.js'
 
 import { ADDON_CLASS, dateFilterOf, getArchiveLink, newestUpdatedFirst, textSearchKey, withoutDateBounds } from '#common'
 import { linkedTo, resumeView } from '#content_script/lists/openLink.ts'
+import { pageOptions } from '#content_script/pageOptions.ts'
+import { VIEW_UNITS } from '#content_script/searchView/decorate.ts'
 import { refreshIntervalMs } from '#content_script/searchView/freshness.ts'
-import { openSearchView, suspendSearchView } from '#content_script/searchView/host.tsx'
+import { openSearchView, VIEW_READS } from '#content_script/searchView/host.tsx'
 import { BY_DATE_UPDATED } from '#content_script/searchView/listedDays.ts'
 import { detectFoundCount, detectPageCount } from '#content_script/searchView/scrape.ts'
 import { applyStatus } from '#content_script/searchView/status.ts'
-import { Unit } from '#content_script/Unit.js'
+import { unitReading } from '#content_script/Unit.js'
 import React from '#dom'
 
 const FEATURE = `${ADDON_CLASS}--search-text-results`
@@ -54,13 +57,14 @@ function foundCount(doc: Document = document): number | null {
  * cached snapshot, background refresh, back to list — is the host's too; this
  * unit only says where the works come from and where the view goes.
  */
-export class SearchTextResults extends Unit {
+export class SearchTextResults extends unitReading('savedLists', 'searchListingsRefreshHours', 'searchTextResults', 'trackedLists', 'workMarks', ...VIEW_READS) {
   static override get name() { return 'SearchTextResults' }
   override get enabled() { return this.options.searchTextResults || linkedTo('text-search') }
 
-  static override async clean(): Promise<void> {
-    suspendSearchView()
-  }
+  static override get follows(): readonly UnitClass[] { return VIEW_UNITS }
+
+  /** The view is the search host's to patch, and nothing else this unit draws shows a mark. */
+  override marksChanged(): void {}
 
   override async ready(): Promise<void> {
     const list = resultsList()
@@ -81,18 +85,18 @@ export class SearchTextResults extends Unit {
       button.addEventListener('click', () => {
         void this.openView(list)
       })
-      subnav.append(<li class={ADDON_CLASS}>{button}</li>)
+      subnav.append(this.own(<li class={ADDON_CLASS}>{button}</li>))
       this.logger.debug('Search text results button added.')
     }
 
-    // If a global re-run (say a "Hide tag" from a context menu) closed an open
-    // view, put it back from cache where the reader left off. Failing that, a
+    // A view on screen is drawn again under the options now, where the reader
+    // left it (say after a "Hide tag" from a context menu). Failing that, a
     // saved list's open URL or refining link opens on the list's filter.
     resumeView(this.options, 'text-search', snapshotKey(), opts => this.openView(list, opts))
   }
 
   async openView(list: HTMLOListElement, opts: OpenOptions = {}): Promise<void> {
-    await openSearchView(this.source(list), this.options, opts)
+    await openSearchView(this.source(list), pageOptions(), { ...opts, by: this.name })
   }
 
   /** Everything the shared host needs to know about a works search's results. */

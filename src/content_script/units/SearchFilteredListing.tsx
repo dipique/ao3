@@ -1,14 +1,17 @@
 import type { FilteredListing } from '#common'
 import type { OpenOptions, SearchSource } from '#content_script/searchView/host.tsx'
+import type { UnitClass } from '#content_script/Unit.js'
 
 import { ADDON_CLASS, FILTERED_LISTING_SOURCE_ID, filteredListing, getArchiveLink, newestUpdatedFirst, withPage } from '#common'
 import { linkedTo, resumeView } from '#content_script/lists/openLink.ts'
+import { pageOptions } from '#content_script/pageOptions.ts'
+import { VIEW_UNITS } from '#content_script/searchView/decorate.ts'
 import { refreshIntervalMs } from '#content_script/searchView/freshness.ts'
-import { openSearchView, suspendSearchView } from '#content_script/searchView/host.tsx'
+import { openSearchView, VIEW_READS } from '#content_script/searchView/host.tsx'
 import { BY_DATE_UPDATED } from '#content_script/searchView/listedDays.ts'
 import { detectPageCount, detectResultCount } from '#content_script/searchView/scrape.ts'
 import { applyStatus } from '#content_script/searchView/status.ts'
-import { Unit } from '#content_script/Unit.js'
+import { unitReading } from '#content_script/Unit.js'
 import React from '#dom'
 
 const FEATURE = `${ADDON_CLASS}--search-filtered-listing`
@@ -63,13 +66,14 @@ function pageAddress(): string {
  * background refresh, back to the list — is the host's too; this unit only
  * says where the works come from and where the view goes.
  */
-export class SearchFilteredListing extends Unit {
+export class SearchFilteredListing extends unitReading('savedLists', 'searchFilteredListing', 'searchListingsRefreshHours', 'trackedLists', 'workMarks', ...VIEW_READS) {
   static override get name() { return 'SearchFilteredListing' }
   override get enabled() { return this.options.searchFilteredListing || linkedTo('works-filter') }
 
-  static override async clean(): Promise<void> {
-    suspendSearchView()
-  }
+  static override get follows(): readonly UnitClass[] { return VIEW_UNITS }
+
+  /** The view is the search host's to patch, and nothing else this unit draws shows a mark. */
+  override marksChanged(): void {}
 
   override async ready(): Promise<void> {
     const listing = filteredListing(location.href)
@@ -93,18 +97,18 @@ export class SearchFilteredListing extends Unit {
       button.addEventListener('click', () => {
         void this.openView(listing, list)
       })
-      subnav.append(<li class={ADDON_CLASS}>{button}</li>)
+      subnav.append(this.own(<li class={ADDON_CLASS}>{button}</li>))
       this.logger.debug('Search filtered listing button added.')
     }
 
-    // If a global re-run (say a "Hide tag" from a context menu) closed an open
-    // view, put it back from cache where the reader left off. Failing that, a
+    // A view on screen is drawn again under the options now, where the reader
+    // left it (say after a "Hide tag" from a context menu). Failing that, a
     // saved list's open URL or refining link opens on the list's filter.
     resumeView(this.options, 'works-filter', listing.key, opts => this.openView(listing, list, opts))
   }
 
   async openView(listing: FilteredListing, list: HTMLOListElement, opts: OpenOptions = {}): Promise<void> {
-    await openSearchView(this.source(listing, list), this.options, opts)
+    await openSearchView(this.source(listing, list), pageOptions(), { ...opts, by: this.name })
   }
 
   /** Everything the shared host needs to know about a filtered listing. */

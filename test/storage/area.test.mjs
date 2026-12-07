@@ -62,6 +62,22 @@ describe('createStorage honors the configured area', () => {
 
     store.removeListener(() => {})
   })
+
+  test('the change listener is given each changed key\'s previous value, its default where none was stored', async () => {
+    const store = createStorage({ area: 'sync', name: 'T', prefix: 'p.', defaults: { a: 1, list: [0], skip: 0 }, ignoredEvents: ['skip'] })
+    const seen = []
+    const listener = (change, previous) => seen.push({ change, previous })
+    store.addListener(listener)
+
+    await globalThis.browser.storage.sync.set({ 'p.a': 2, 'p.list': [1], 'p.skip': 5 })
+    await globalThis.browser.storage.sync.set({ 'p.a': 3 })
+
+    assert.deepEqual(seen, [
+      { change: { a: 2, list: [1] }, previous: { a: 1, list: [0] } },
+      { change: { a: 3 }, previous: { a: 2 } },
+    ])
+    store.removeListener(listener)
+  })
 })
 
 describe('createStorage survives an orphaned extension context', () => {

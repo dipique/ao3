@@ -2,7 +2,7 @@ import { parseUser } from '#common'
 import { putOnMarkedForLater } from '#content_script/markedForLaterCopy.ts'
 import { loadMarkedForLaterIndex, onSavedChange } from '#content_script/markedForLaterIndex.js'
 import { blurbFromLivePage } from '#content_script/searchView/workPageBlurb.tsx'
-import { Unit } from '#content_script/Unit.js'
+import { unitReading } from '#content_script/Unit.js'
 import { parseMarkedForLater } from '#content_script/units/FilterEntityToolbars.tsx'
 import { workPageId } from '#content_script/workPage.ts'
 
@@ -19,7 +19,7 @@ let visitKept = false
  * when the page is visited while it is on the list, and when it is saved for
  * later while the page is open — from the page, or from another tab.
  */
-export class KeepMarkedForLater extends Unit {
+export class KeepMarkedForLater extends unitReading('searchMarkedForLater') {
   static override get name() { return 'KeepMarkedForLater' }
   override get enabled() { return this.options.searchMarkedForLater }
 

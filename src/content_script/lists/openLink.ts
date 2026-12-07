@@ -2,7 +2,7 @@ import type { ListHost, OpenAsk, Options } from '#common'
 import type { OpenOptions } from '#content_script/searchView/host.tsx'
 
 import { openAsk, openTarget, ownPageLink, savedListsOf, toast } from '#common'
-import { isOpening, resumeSearchView } from '#content_script/searchView/host.tsx'
+import { rebuildSearchView } from '#content_script/searchView/host.tsx'
 import { arrivingList } from '#content_script/tracked/refining.ts'
 import { restoreListFilter } from '#content_script/tracked/restore.ts'
 import { filterStateOf } from '#content_script/tracked/viewFilter.ts'
@@ -35,6 +35,8 @@ interface PageLinks {
   ask: OpenAsk | null
   /** Whether {@link ask}'s view has yet to be opened. */
   owed: boolean
+  /** How many opens of it have been started, to tell the latest. */
+  opens: number
   /** The views a list's own link asked this page for. */
   hosts: ReadonlySet<ListHost>
 }
@@ -65,6 +67,7 @@ export function readListLinks(options: Options): void {
   links = {
     ask,
     owed: !!ask,
+    opens: 0,
     hosts: new Set([ask?.host, restoring].filter((host): host is ListHost => !!host)),
   }
   if (target && !ask) {
@@ -80,40 +83,36 @@ export function linkedTo(host: ListHost): boolean {
 
 /**
  * Open the view the page's open URL asks of `host`, if it still owes it: `open`
- * opens the unit's view, `cacheKey` being that view's. Null, opening nothing,
- * when the link asks nothing of `host`, or its view is already opened.
+ * opens the unit's view. Null, opening nothing, when the link asks nothing of
+ * `host`, or its view is already opened.
  *
  * The view is owed until an open of it has settled, opened, failed or
- * cancelled. A re-run that takes the page down around a view still loading
- * hands that view's opening to the re-run's own open of it
- * ({@link resumeSearchView}), and the open made here settles when that one
- * does. A re-run can also overtake an open still reading what it needs before
- * it opens anything, and open the view again from here; so an open that a
- * newer one of the same view has taken over leaves it owed, for that one to
- * settle.
+ * cancelled. A unit re-running can overtake an open still reading what it needs
+ * before it opens anything, and open the view again from here; so an open that
+ * a newer one from here has taken over leaves it owed, for that one to settle.
  */
-export function openLinked(host: ListHost, cacheKey: string, open: (opts: OpenOptions) => Promise<void>): Promise<void> | null {
+export function openLinked(host: ListHost, open: (opts: OpenOptions) => Promise<void>): Promise<void> | null {
   const page = links
   const ask = page?.owed && page.ask?.host === host ? page.ask : null
   if (!page || !ask)
     return null
   const seed = ask.list && filterStateOf(ask.list.filter)
+  const mine = ++page.opens
   return open(seed ? { seed } : {}).then(() => {
-    if (!isOpening(cacheKey))
+    if (page.opens === mine)
       page.owed = false
   })
 }
 
 /**
- * Bring a unit's view up as this run of the page owes it: put back what a
- * re-run took down, a view where the reader left it or one still opening as far
- * as it had got; failing that, open the list the page's open URL names; failing
- * that, put back the view filter of a list the tab has come to refine
- * ({@link restoreListFilter}).
+ * Bring a unit's view up as this run of the page owes it: draw the view on
+ * screen again under the options now ({@link rebuildSearchView}); failing that,
+ * open the list the page's open URL names; failing that, put back the view
+ * filter of a list the tab has come to refine ({@link restoreListFilter}).
  */
-export function resumeView(options: Options, host: ListHost, cacheKey: string, open: (opts: OpenOptions) => Promise<void>): void {
-  if (!resumeSearchView(cacheKey, open))
-    void (openLinked(host, cacheKey, open) ?? restoreListFilter(options, cacheKey, open))
+export function resumeView(options: Pick<Options, 'trackedLists' | 'savedLists'>, host: ListHost, cacheKey: string, open: (opts: OpenOptions) => Promise<void>): void {
+  if (!rebuildSearchView(cacheKey, open))
+    void (openLinked(host, open) ?? restoreListFilter(options, open))
 }
 
 /** Run `show` once the page has a body to show things on. */

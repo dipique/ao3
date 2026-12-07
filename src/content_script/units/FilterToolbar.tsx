@@ -30,9 +30,11 @@ import { metaUnsettled, needsScan, pageQuery, resolveMeta, sidebarNameId, tracka
 import { keepFirstCopy } from '#content_script/tracked/firstCopy.ts'
 import { endRefining, openRefining, refiningList, startRefining, takeRefiningLink } from '#content_script/tracked/refining.ts'
 import { trackedFilterOf } from '#content_script/tracked/viewFilter.ts'
-import { Unit } from '#content_script/Unit.js'
+import { unitReading } from '#content_script/Unit.js'
 import { hidesAnyWork } from '#content_script/units/HideWorks.tsx'
 import React from '#dom'
+
+import { HideWorks } from './HideWorks.tsx'
 
 /** The tracking pill and the box it grows — see {@link FilterToolbar.buildTrackButton}. */
 const TRACK_CLASS = `${ADDON_CLASS}--filter-toolbar--track`
@@ -183,8 +185,9 @@ let mounted: FloatingToolbar | null = null
  *
  * Runs after HideWorks so the hidden markers the peek counts are already in place.
  */
-export class FilterToolbar extends Unit {
+export class FilterToolbar extends unitReading('contextMenusEnabled', 'fandomToolbar', 'filterToolbar', 'hideAuthorToolbar', 'hideCrossovers', 'hideMarkedForLater', 'markForLaterToolbar', 'muteAuthorToolbar', 'readerMode', 'rules', 'savedLists', 'showOriginalTags', 'subscribeAuthorToolbar', 'tagSets', 'tagToolbar', 'textReplacements', 'trackedLists', 'workMarks') {
   static override get name() { return 'FilterToolbar' }
+  static override get follows() { return [HideWorks] }
 
   /** A single work / chapter page — the only place the reader-mode pill applies. */
   private get onWorkPage(): boolean {
@@ -267,9 +270,16 @@ export class FilterToolbar extends Unit {
 
     const showOriginal = this.originalTagsAvailable
 
-    document.body.append(this.buildToolbar(peek, showMenus, showReader, showReplace, trackable, showOriginal))
+    document.body.append(this.own(this.buildToolbar(peek, showMenus, showReader, showReplace, trackable, showOriginal)))
     this.logger.debug(`Filter toolbar added (peek: ${!!peek}, muted authors: ${!!muted}, menus toggle: ${showMenus}, reader: ${showReader}, replace tools: ${showReplace}, original tags: ${showOriginal}, trackable: ${trackable?.normalized.kind ?? 'no'}).`)
   }
+
+  /**
+   * Of the marks, only whether they are switched on reaches the toolbar, which a
+   * mark leaves as it is. The peek's count is kept by `HideWorks`, which tells
+   * the toolbar when it hides or shows a work.
+   */
+  override marksChanged(): void {}
 
   /** `peekWith` is null for no peek pill, else what it needs: the selector for works by muted authors, if the page has any. */
   buildToolbar(peekWith: { muted: string | null } | null, showMenus: boolean, showReader: boolean, showReplace: boolean, trackable: TrackablePage | null, showOriginal: boolean): HTMLElement {

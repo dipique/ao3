@@ -19,6 +19,7 @@ import React from '#dom'
 
 import type { MenuItem } from './contextMenu.tsx'
 
+import { dropClasses } from './attributes.ts'
 import { closeFloating, openMenu, openPopover } from './contextMenu.tsx'
 
 /**
@@ -112,20 +113,29 @@ interface Trigger {
    * title that isn't a link.
    */
   link: HTMLElement | null
+  /** The unit that registered it ({@link Unit.owner}), whose clean drops it; null for one no unit owns. */
+  owner: string | null
 }
 
 const triggers = new Map<HTMLElement, Trigger>()
 
 /**
- * Drop every registered trigger. Called from each menu unit's `clean()`.
+ * Drop the triggers `owner` registered, or every trigger when no owner is
+ * named, and the class each put on its element. Called from each menu unit's
+ * `clean()`.
  *
- * Also shuts whatever menu or popover is open, because the very next thing a
- * `clean()` does is remove every `.AO3E` node — which takes the floating element
- * with it but leaves its four document/window listeners pointing at a node
- * nothing else can reach.
+ * Also shuts whatever menu or popover is open: what it was opened on may be
+ * about to go, and a floating element removed from under its four
+ * document/window listeners leaves them pointing at a node nothing else can
+ * reach.
  */
-export function clearMenuTriggers(): void {
-  triggers.clear()
+export function clearMenuTriggers(owner?: string): void {
+  for (const [el, trigger] of triggers) {
+    if (owner === undefined || trigger.owner === owner) {
+      triggers.delete(el)
+      dropClasses(el, TRIGGER_CLASS)
+    }
+  }
   closeFloating()
 }
 
@@ -153,6 +163,8 @@ export interface TriggerOptions {
    * link (an indicator). Shift+click follows it — see {@link Trigger.link}.
    */
   link?: HTMLElement | null
+  /** The unit registering it ({@link Unit.owner}), whose clean drops it. */
+  owner?: string
 }
 
 /**
@@ -170,6 +182,7 @@ export function attachMenuTrigger(
     indicator: !!opts.indicator,
     clickToOpen: !!opts.clickToOpen,
     link: opts.link ?? null,
+    owner: opts.owner ?? null,
     open: (x, y) => {
       void Promise.resolve(build()).then((items) => {
         if (items && items.length)
@@ -180,12 +193,13 @@ export function attachMenuTrigger(
 }
 
 /** Register `el` so the same triggers open an informational popover instead of a menu. */
-export function attachPopoverTrigger(el: HTMLElement, getContent: () => Node | string): void {
+export function attachPopoverTrigger(el: HTMLElement, getContent: () => Node | string, owner?: string): void {
   el.classList.add(TRIGGER_CLASS)
   triggers.set(el, {
     indicator: true,
     clickToOpen: false,
     link: null,
+    owner: owner ?? null,
     open: (x, y) => openPopover(getContent(), { x, y }),
   })
 }

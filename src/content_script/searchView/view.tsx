@@ -83,10 +83,10 @@ export interface ViewState {
   /**
    * Rule-implied exclusions the reader has lifted by hand, as `key:value`.
    *
-   * Part of the state rather than of the view, because a view is torn down and
-   * rebuilt on every options change — which is every mark click — and a lifted
-   * exclusion that lived only in the old view's closure came straight back each
-   * time, against what {@link SearchViewConfig.autoExcludes} promises.
+   * Part of the state rather than of the view, because a view is rebuilt
+   * whenever a change it shows re-runs its unit, and a lifted exclusion that
+   * lived only in the old view's closure came straight back each time, against
+   * what {@link SearchViewConfig.autoExcludes} promises.
    */
   releasedAutoExcludes: string[]
   /**
@@ -101,10 +101,10 @@ export interface ViewState {
    * time the reader said what they wanted — only recorded, and only honoured, by
    * a view built with {@link SearchViewConfig.stablePages}.
    *
-   * It is what lets a view be torn down and rebuilt — which happens on every
-   * options change, so on every mark click — and come back holding the same works
-   * on the same page, instead of closing the gap left by whatever the reader just
-   * did and sliding a work off the next page onto one they have already read.
+   * It is what lets a view be rebuilt — whenever a change it shows re-runs its
+   * unit — and come back holding the same works on the same page, instead of
+   * closing the gap left by whatever the reader just did and sliding a work off
+   * the next page onto one they have already read.
    */
   order?: string[]
   /**
@@ -204,6 +204,15 @@ export interface SearchView {
    * now holds, as for {@link update}.
    */
   merge: (added: Work[], goneIds: ReadonlySet<string>, autoExcludes?: FacetValueRef[]) => void
+  /**
+   * Draw the works with these ids again, from the markup the store keeps, as
+   * they now stand: the caller has stamped them again (a mark changes a work's
+   * Status values, and whether a rule hides it). The page on screen, the
+   * filters, the sort, the text search and the facets' open and closed groups
+   * stay; the facets are rebuilt, so their counts move and a new value gets a
+   * row. `autoExcludes` as for {@link update}.
+   */
+  redraw: (workIds: ReadonlySet<string>, autoExcludes?: FacetValueRef[]) => void
   /**
    * Let go of the registration a blurb's menu drives this view's facets
    * through, for a caller that has taken the view off the page for good. The
@@ -435,7 +444,7 @@ export function createSearchView(initialWorks: Work[], handlers: SearchViewHandl
   // Selection sections opened or shut by hand; see `ViewState.openSelections`.
   // Kept per view rather than per group, so a facet rebuild (a refresh) keeps them.
   const openSelections = new Map<string, boolean>(Object.entries(config.initialState?.openSelections ?? {}))
-  // Restore a prior snapshot (e.g. after a global re-run reopened the view), else
+  // Restore a prior snapshot (e.g. a view drawn again in place), else
   // start blank. cloneFilterState so we never mutate the caller's snapshot.
   const state: FilterState = config.initialState ? cloneFilterState(config.initialState.filter) : emptyFilterState()
   const defaultStatus = config.defaultStatus ?? DEFAULT_STATUS
@@ -1622,6 +1631,7 @@ export function createSearchView(initialWorks: Work[], handlers: SearchViewHandl
       if (decorated.has(work.el))
         continue
       decorated.add(work.el)
+      added = true
       const drop = layout?.dropped.get(work)
       // Left to itself, the hiding decoration would take a work the rules now
       // cover off the page altogether, and the slot kept for it would be blank.
@@ -1642,8 +1652,8 @@ export function createSearchView(initialWorks: Work[], handlers: SearchViewHandl
         config.collapseWork?.(work.el, drop === 'gone' ? config.goneReason ?? DROP_REASONS.gone : DROP_REASONS[drop])
       }
     }
-    // New blurbs in the list: wire the context-menu toolbars over it again. They
-    // keep one registry for the whole list and start it afresh each run, and
+    // Blurbs decorated just now: wire the context-menu toolbars over the list
+    // again. They keep one registry for the whole list and start it afresh each run, and
     // they take up the indicators an earlier run left rather than adding more.
     // After the blurbs are decorated, as on AO3's own pages, so the toolbars
     // find the tag links decoration adds, such as a tag a tag set added.
@@ -1777,17 +1787,44 @@ export function createSearchView(initialWorks: Work[], handlers: SearchViewHandl
     }
     // A work whose slot changes what it says is drawn again from the markup the
     // store keeps, so the decoration runs over it afresh.
-    for (const work of changed) {
-      if (hasNode(work) && decorated.has(work.el)) {
-        pristineBlurb(work.el, { inPlace: true })
-        decorated.delete(work.el)
-        collapsedInPlace.delete(work)
-      }
-    }
+    for (const work of changed)
+      undecorate(work)
     sortSig = ''
     renderFacets()
     render()
     searchAdded(unsearched)
+  }
+
+  function redraw(workIds: ReadonlySet<string>, nextAutoExcludes?: FacetValueRef[]): void {
+    pool = resultsOf(works)
+    if (nextAutoExcludes) {
+      setAutoExcludes(nextAutoExcludes)
+      applyAutoExcludes()
+    }
+    for (const work of works) {
+      if (workIds.has(work.workId))
+        undecorate(work)
+    }
+    sortSig = ''
+    renderFacets()
+    render()
+  }
+
+  /**
+   * Take `work`'s blurb back to the markup the store keeps, so the decoration
+   * runs over it afresh the next time it is on the page: hidden until then if
+   * it is off the page now, and with its excerpt drawn again.
+   */
+  function undecorate(work: Work): void {
+    if (!hasNode(work) || !decorated.has(work.el))
+      return
+    pristineBlurb(work.el, { inPlace: true })
+    decorated.delete(work.el)
+    collapsedInPlace.delete(work)
+    if (mounted.has(work) && !shown.includes(work))
+      work.el.classList.add(HIDDEN_CLASS)
+    snippetEls.get(work)?.remove()
+    snippetEls.delete(work)
   }
 
   /**
@@ -1814,10 +1851,8 @@ export function createSearchView(initialWorks: Work[], handlers: SearchViewHandl
           continue
         applied.hits.add(work.workId)
         // Drawn collapsed while the search hadn't looked at it yet.
-        if (collapsedInPlace.delete(work) && hasNode(work)) {
-          pristineBlurb(work.el, { inPlace: true })
-          decorated.delete(work.el)
-        }
+        if (collapsedInPlace.has(work))
+          undecorate(work)
       }
       render()
     }, (error: unknown) => {
@@ -2011,6 +2046,7 @@ export function createSearchView(initialWorks: Work[], handlers: SearchViewHandl
     getWorks: () => works,
     remove: removeWork,
     merge,
+    redraw,
     dispose: releaseFacetBridge,
   }
 }

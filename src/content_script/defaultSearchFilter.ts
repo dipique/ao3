@@ -1,16 +1,17 @@
 import { searchFilterChanged } from '#content_script/pendingSearch.js'
-import { Unit } from '#content_script/Unit.js'
+import { unitReading } from '#content_script/Unit.js'
 
 /**
  * The default each control has already been offered, keyed by the element that
  * stands for the control, so it is offered once.
  *
- * Every options change re-runs every unit — a rule picked from a context menu
- * included — and a reader who cleared the control and hasn't searched yet would
- * otherwise find the default quietly put back. So a control only takes the
- * default the first time a unit sees it with that default to give. Keyed by the
- * default rather than a plain seen-set so that changing the setting itself still
- * reaches an open page: that is a new instruction, not a re-run of the old one.
+ * A change to any of the defaults re-runs every one of these units, the other
+ * controls' included, and a reader who cleared a control and hasn't searched
+ * yet would otherwise find its default quietly put back. So a control only
+ * takes the default the first time a unit sees it with that default to give.
+ * Keyed by the default rather than a plain seen-set so that changing the
+ * setting itself still reaches an open page: that is a new instruction, not a
+ * re-run of the old one.
  */
 const offered = new WeakMap<Element, string>()
 
@@ -24,7 +25,7 @@ const offered = new WeakMap<Element, string>()
  * by the reader, or carried in the page URL — is left alone. We only set the
  * control and say so ({@link searchFilterChanged}); the reader runs the search.
  */
-export abstract class DefaultSearchFilter<T, C extends Element = Element> extends Unit {
+export abstract class DefaultSearchFilter<T, C extends Element = Element> extends unitReading('searchCompletion', 'searchCrossovers', 'searchLanguage', 'searchWordCount') {
   /** The default to offer, or null when the options don't ask for one. */
   protected abstract resolve(): T | null
   /** Tells one default from another, so a changed setting is offered afresh. */

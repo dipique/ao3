@@ -6,12 +6,15 @@ import type { Completion } from '#common'
 import type { MenuItem } from '#content_script/contextMenu.js'
 
 import { ADDON_CLASS, COMPLETION_LABELS } from '#common'
+import { dropClasses } from '#content_script/attributes.ts'
 import { attachMenuTrigger, clearMenuTriggers } from '#content_script/contextTrigger.js'
 import { searchFilterChanged } from '#content_script/pendingSearch.js'
 import { completionFilter } from '#content_script/radioFilter.js'
 import { findFacetBridge } from '#content_script/searchView/facetBridge.ts'
-import { Unit } from '#content_script/Unit.js'
+import { unitReading } from '#content_script/Unit.js'
 import React from '#dom'
+
+import { Stats } from './Stats/Stats.ts'
 
 /**
  * Turns the chapter count in a work's stats line into a completion filter:
@@ -149,12 +152,13 @@ function chapterTotal(dd: HTMLElement): HTMLElement | null {
   return span
 }
 
-export class CompletionToolbar extends Unit {
+export class CompletionToolbar extends unitReading('completionToolbar') {
   static override get name() { return 'CompletionToolbar' }
+  static override get follows() { return [Stats] }
   override get enabled() { return this.options.completionToolbar }
 
   static override async clean(): Promise<void> {
-    clearMenuTriggers()
+    clearMenuTriggers(this.name)
     for (const el of document.querySelectorAll(`.${COMPLETION_CLASS}`)) {
       if (el.tagName === 'SPAN') {
         const parent = el.parentNode
@@ -162,7 +166,7 @@ export class CompletionToolbar extends Unit {
         parent?.normalize()
       }
       else {
-        el.classList.remove(COMPLETION_CLASS)
+        dropClasses(el, COMPLETION_CLASS)
       }
     }
   }
@@ -174,7 +178,7 @@ export class CompletionToolbar extends Unit {
       el.classList.add(COMPLETION_CLASS)
       // Not a link, so a plain click always opens the menu (while the menus
       // are enabled at all), as on the word count.
-      attachMenuTrigger(el, () => buildCompletionMenu(target), { clickToOpen: true })
+      attachMenuTrigger(el, () => buildCompletionMenu(target), { clickToOpen: true, owner: this.owner })
       count++
     }
 

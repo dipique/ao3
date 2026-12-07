@@ -305,6 +305,9 @@ describe('tracked lists: a custom search view’s own filters', { skip }, () => 
 
   test('the filter is put back once per arrival, never over what the reader does next', async () => {
     const [list] = await lists()
+    // From another page: from the tag's own, the link differs only by its
+    // fragment, and the browser would scroll rather than load it.
+    await tab.goto(`${ARCHIVE}/nowhere`, { waitUntil: 'domcontentloaded' })
     await visit(tab, link)
     await until('the view to be back with the list’s filter', async () => (await refiningMark(tab))?.restore === false)
     assert.equal(await viewOpen(), true)

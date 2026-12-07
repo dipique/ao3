@@ -8,6 +8,9 @@ import { nativeTagTarget, onFilterTargetChange } from '#content_script/filterTar
 import { syncTagLinkEntries, TagLinkToolbar } from '#content_script/tagLinkToolbar.js'
 import { getTagFromElement } from '#content_script/utils.js'
 
+import { ApplyTagSets } from './ApplyTagSets.ts'
+import { TextReplace } from './TextReplace.ts'
+
 /**
  * Blurb tag links we decorate. These are the text-based tags (relationships,
  * characters, additional tags, warnings) shown under each work — NOT the
@@ -24,6 +27,7 @@ onFilterTargetChange(() => syncTagLinkEntries(entries))
 
 export class TagToolbar extends TagLinkToolbar {
   static override get name() { return 'TagToolbar' }
+  static override get follows() { return [ApplyTagSets, TextReplace] }
   override get enabled() { return this.options.tagToolbar }
 
   protected override get noun() { return 'tag' }
@@ -38,7 +42,7 @@ export class TagToolbar extends TagLinkToolbar {
 
   static override async clean(): Promise<void> {
     entries.length = 0
-    clearMenuTriggers()
+    clearMenuTriggers(this.name)
     resetFilterSidebarCaches()
   }
 

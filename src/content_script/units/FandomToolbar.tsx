@@ -13,6 +13,9 @@ import { nativeFandomTarget, onFilterTargetChange } from '#content_script/filter
 import { findFacetBridge } from '#content_script/searchView/facetBridge.ts'
 import { syncTagLinkEntries, TagLinkToolbar } from '#content_script/tagLinkToolbar.js'
 
+import { ApplyTagSets } from './ApplyTagSets.ts'
+import { TextReplace } from './TextReplace.ts'
+
 /**
  * Blurb fandom links. Unlike the text-based tags handled by TagToolbar, the
  * sidebar filters fandoms by numeric id, so include/exclude must resolve each
@@ -29,6 +32,7 @@ onFilterTargetChange(() => syncTagLinkEntries(entries))
 
 export class FandomToolbar extends TagLinkToolbar {
   static override get name() { return 'FandomToolbar' }
+  static override get follows() { return [ApplyTagSets, TextReplace] }
   override get enabled() { return this.options.fandomToolbar }
 
   protected override get noun() { return 'fandom' }
@@ -40,7 +44,7 @@ export class FandomToolbar extends TagLinkToolbar {
 
   static override async clean(): Promise<void> {
     entries.length = 0
-    clearMenuTriggers()
+    clearMenuTriggers(this.name)
     resetFilterSidebarCaches()
   }
 

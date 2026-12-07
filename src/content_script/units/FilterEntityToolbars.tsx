@@ -31,7 +31,7 @@ import { markIcon } from '#content_script/markIcons.js'
 import { openProgressEditor } from '#content_script/progressEditor.js'
 import { ruleBehaviorItems } from '#content_script/ruleMenuItems.js'
 import { refreshIntervalMs } from '#content_script/searchView/freshness.ts'
-import { Unit } from '#content_script/Unit.js'
+import { unitReading } from '#content_script/Unit.js'
 import { pressToUnsaveOnly } from '#content_script/units/CaptureMarkButtons.ts'
 import { applyMark, applyMarkGroup, applyMarkMove, applyMarkProgress } from '#content_script/workMarks.js'
 import { workPageId, workPageTitle } from '#content_script/workPage.ts'
@@ -83,7 +83,7 @@ interface MarkState {
   /**
    * We changed this state ourselves this session. Seeding reads the *page*, which
    * still shows the pre-toggle markup after a background {@link submitMark} — so
-   * a re-run (every options change triggers one) would otherwise re-seed the old
+   * a re-run of this unit would otherwise re-seed the old
    * value and bring the saved-clock back on a work just marked read.
    */
   acted: boolean
@@ -341,7 +341,7 @@ function entityTitle(link: HTMLElement): string {
 
 // ---------------------------------------------------------------------------
 
-abstract class FilterEntityToolbar extends Unit {
+abstract class FilterEntityToolbar extends unitReading('markForLaterButton', 'markForLaterToolbar', 'markGrid', 'markGridPinned', 'rules', 'searchMarkedForLater', 'searchProfileListsRefreshHours', 'workMarks') {
   /** `'work'` or `'series'` — used in labels, and the rule target for this kind. */
   protected abstract get noun(): 'work' | 'series'
   /** The path segment the entity's links use. */
@@ -386,7 +386,7 @@ abstract class FilterEntityToolbar extends Unit {
       const entry: EntityEntry = { link, id, indicator, after, button: after ? null : existingLaterButton(link, indicator) }
       this.entries.push(entry)
       if (!after)
-        attachMenuTrigger(link, () => this.buildMenu(id, link), { clickToOpen })
+        attachMenuTrigger(link, () => this.buildMenu(id, link), { clickToOpen, owner: this.owner })
       this.syncIndicator(entry)
     }
 
@@ -885,7 +885,7 @@ abstract class FilterEntityToolbar extends Unit {
       ...this.markOverrides(entry),
     })
     if (next)
-      attachMenuTrigger(next, () => this.buildMenu(entry.id, entry.link), { indicator: true, link: entry.link })
+      attachMenuTrigger(this.own(next), () => this.buildMenu(entry.id, entry.link), { indicator: true, link: entry.link, owner: this.owner })
 
     if (entry.indicator && next)
       entry.indicator.replaceWith(next)
@@ -915,7 +915,7 @@ abstract class FilterEntityToolbar extends Unit {
       busy: !!savedState.get(id)?.busy || laterChecks.has(id),
       onPress: () => void this.onPressLater(id),
     })
-    borrowMenuTrigger(next, () => link)
+    borrowMenuTrigger(this.own(next), () => link)
     entry.button?.remove()
     if (entry.indicator)
       entry.indicator.after(next)
@@ -1090,6 +1090,14 @@ export class FilterWorkToolbar extends FilterEntityToolbar {
     this.offerMarkGrid()
   }
 
+  /** Each changed work's indicator and Mark for later button, drawn again from the table now; and the rating grid, which reads it. */
+  override marksChanged(works: ReadonlySet<string>): void {
+    loadMarkSets(this.options.workMarks)
+    for (const id of works)
+      this.syncEntriesFor(id)
+    this.offerMarkGrid()
+  }
+
   /**
    * Hand the rating grid this page's work, when it is a work page and the grid
    * is on. A run over somewhere with no work title (a site export's list) hands
@@ -1243,7 +1251,7 @@ export class FilterWorkToolbar extends FilterEntityToolbar {
     stopHearing = null
     retireMarkGridHost()
     workEntries.length = 0
-    clearMenuTriggers()
+    clearMenuTriggers(this.name)
   }
 }
 
@@ -1256,6 +1264,9 @@ export class FilterSeriesToolbar extends FilterEntityToolbar {
 
   static override async clean(): Promise<void> {
     seriesEntries.length = 0
-    clearMenuTriggers()
+    clearMenuTriggers(this.name)
   }
+
+  /** A series shows no work's marks: only the table's labels and icons, which a mark leaves as they are. */
+  override marksChanged(): void {}
 }

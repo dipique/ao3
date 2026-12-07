@@ -24,9 +24,16 @@ import { markIcon } from '#content_script/markIcons.js'
 import { forgetOverruled, type OverruledRule, recordOverruled } from '#content_script/overruled.ts'
 import { describeRemoval } from '#content_script/removalLog.js'
 import { recordRuleTiming } from '#content_script/ruleTiming.ts'
-import { Unit } from '#content_script/Unit.js'
+import { HOST } from '#content_script/searchView/classes.ts'
+import { stampOwner, sweepOwned, unitReading } from '#content_script/Unit.js'
 import { refreshFilterToolbar } from '#content_script/units/FilterToolbar.tsx'
 import React from '#dom'
+
+import { ApplyTagSets } from './ApplyTagSets.ts'
+import { CacheStateButton } from './CacheStateButton.tsx'
+import { CacheWorkPage } from './CacheWorkPage.ts'
+import { KeepMarkedForLater } from './KeepMarkedForLater.ts'
+import { UpdateWorkBlurb } from './UpdateWorkBlurb.ts'
 
 const BLURB_WRAPPER_CLASS = `${ADDON_CLASS}--hide-works--wrapper`
 const REASONS_CLASS = `${ADDON_CLASS}--hide-works--reasons`
@@ -232,10 +239,13 @@ interface RunState {
   tagSets: TagSetIndex | null
 }
 
-const runStates = new WeakMap<Options, RunState>()
+/** What a {@link RunState} is worked out from: it holds while each of these is the same object. */
+type RunStateOptions = Pick<Options, 'workMarks' | 'rules' | 'tagSets'>
+
+const runStates = new WeakMap<RunStateOptions, { from: unknown[], state: RunState }>()
 
 /** Whether anything in `options` can take a work out of a listing. */
-export function hidesAnyWork(options: Options): boolean {
+export function hidesAnyWork(options: Pick<Options, 'rules' | 'hideCrossovers' | 'hideMarkedForLater' | 'workMarks'>): boolean {
   const { rules, hideCrossovers, hideMarkedForLater, workMarks } = options
   return rules.enabled
     || hideCrossovers.enabled
@@ -245,11 +255,13 @@ export function hidesAnyWork(options: Options): boolean {
     || (workMarks.enabled && marksHideAnything(workMarks.marks))
 }
 
-function runState(options: Options): RunState {
-  const cached = runStates.get(options)
-  if (cached)
-    return cached
+function runState(options: RunStateOptions): RunState {
   const { workMarks } = options
+  const today = todayEpochDays()
+  const from = [workMarks, workMarks.marks, options.rules, options.tagSets, today]
+  const cached = runStates.get(options)
+  if (cached && cached.from.every((value, i) => value === from[i]))
+    return cached.state
   const state: RunState = {
     hiddenMarks: workMarks.enabled ? hiddenByMarks(workMarks.marks) : new Map(),
     // Only the *hiding* progress marks matter here; one left visible is still
@@ -257,7 +269,7 @@ function runState(options: Options): RunState {
     progress: workMarks.enabled
       ? progressSources(workMarks.marks).filter(source => markHidesResults(workMarks.marks, source.id))
       : [],
-    today: todayEpochDays(),
+    today,
     // Presentational rules are handled elsewhere (HighlightTags colours the tag,
     // HideFilters hides it) and never hide or force-show, so they're dropped here.
     rules: options.rules.enabled ? options.rules.filters.filter(ruleAffectsWorks) : [],
@@ -265,12 +277,13 @@ function runState(options: Options): RunState {
     markPriority: markHidePriority(workMarks),
     tagSets: tagSetIndexFor(options),
   }
-  runStates.set(options, state)
+  runStates.set(options, { from, state })
   return state
 }
 
-export class HideWorks extends Unit {
+export class HideWorks extends unitReading('hideCrossovers', 'hideMarkedForLater', 'hideShowMatchedValues', 'hideShowReason', 'rules', 'tagSets', 'workMarks') {
   static override get name() { return 'HideWorks' }
+  static override get follows() { return [CacheWorkPage, CacheStateButton, KeepMarkedForLater, UpdateWorkBlurb, ApplyTagSets] }
 
   /**
    * Everything {@link processBlurb} needs beyond the blurb itself — the hiding
@@ -306,22 +319,41 @@ export class HideWorks extends Unit {
   static override async clean(): Promise<void> {
     excludeButtons.length = 0
     forgetOverruled()
-    clearMenuTriggers()
+    clearMenuTriggers(this.name)
     resetFilterSidebarCaches()
     const wrappers = document.querySelectorAll(`.${BLURB_WRAPPER_CLASS}`)
     this.logger.debug('Cleaning wrappers', wrappers)
-    for (const wrapper of wrappers) {
-      const parent = wrapper.parentNode! as HTMLLIElement
-      delete parent.dataset.ao3eHidden
-      delete parent.dataset.ao3eHiddenBy
-      // `hide` mode put this on the <li> itself, and the page sweep only removes
-      // `.AO3E` nodes — so without this a work stays invisible until the page is
-      // reloaded, however the rule that hid it was cleared. {@link file://../searchView/pristine.ts}
-      // undoes the same thing when a blurb goes back to the store.
-      parent.hidden = false
-      wrapper.parentNode!.append(...wrapper.childNodes)
-      wrapper.remove()
+    for (const wrapper of wrappers)
+      unhideBlurb(wrapper.parentNode as HTMLElement, this.name)
+  }
+
+  /**
+   * Each changed work on the page weighed again, as a re-run would weigh it: a
+   * mark can hide a work or show it, and change why. A search view's works are
+   * the view's to draw.
+   */
+  override marksChanged(works: ReadonlySet<string>): void {
+    let usedFandomExclude = false
+    let touched = false
+    for (const blurbElement of this.rootBlurbs()) {
+      if (blurbElement.closest(`.${HOST}`))
+        continue
+      const blurb = knownBlurb(blurbElement) ?? getBlurb(blurbElement)
+      if (!blurb.work || !works.has(blurb.work.id))
+        continue
+      for (let i = excludeButtons.length - 1; i >= 0; i--) {
+        if (blurbElement.contains(excludeButtons[i]!.button))
+          excludeButtons.splice(i, 1)
+      }
+      unhideBlurb(blurbElement as HTMLElement, this.owner)
+      if (this.weigh(blurbElement, blurb))
+        usedFandomExclude = true
+      touched = true
     }
+    if (touched)
+      refreshFilterToolbar()
+    if (usedFandomExclude)
+      void loadFandomIdLookup().then(refreshExcludeButtons)
   }
 
   /**
@@ -353,32 +385,19 @@ export class HideWorks extends Unit {
 
     const started = performance.now()
     let works = 0
-    let matchMs = 0
-    let pageMs = 0
+    const timing = { matchMs: 0, pageMs: 0 }
     let usedFandomExclude = false
     for (const blurbElement of blurbElements) {
       works++
       // A search view's blurb was parsed already, when its list was read.
       const blurb = knownBlurb(blurbElement) ?? getBlurb(blurbElement)
-      const matchStarted = performance.now()
-      const { mode, reasons, kinds, overruled } = this.processBlurb(blurb)
-      matchMs += performance.now() - matchStarted
-      recordOverruled(blurbElement, overruled)
-
-      if (!mode)
-        continue
-
-      const removal = handedToFilter(blurbElement) ? 'collapse' : mode
-      this.logger.log(describeRemoval(removal, blurb, reasons), blurbElement)
-      const pageStarted = performance.now()
-      if (this.hideWork(blurbElement, removal, reasons, kinds))
+      if (this.weigh(blurbElement, blurb, timing))
         usedFandomExclude = true
-      pageMs += performance.now() - pageStarted
     }
     // A search view's per-blurb runs are left out: its whole set was weighed,
     // and recorded, before any blurb was shown (see `applyHidden`).
     if (this.root === document) {
-      recordRuleTiming({ at: Date.now(), where: 'page', works, rules: this.run.rules, ms: performance.now() - started, matchMs, pageMs })
+      recordRuleTiming({ at: Date.now(), where: 'page', works, rules: this.run.rules, ms: performance.now() - started, ...timing })
       // Units are readied together, and this one waits on the saved-work index
       // before it hides anything: the toolbar has counted the hidden works by now.
       refreshFilterToolbar()
@@ -389,6 +408,29 @@ export class HideWorks extends Unit {
     // buttons we built.
     if (usedFandomExclude)
       void loadFandomIdLookup().then(refreshExcludeButtons)
+  }
+
+  /**
+   * Weigh one blurb and take its work out of the listing if the verdict says
+   * so, adding the time each half took to `timing`. True when it drew a fandom
+   * exclude button, which needs the id lookup.
+   */
+  private weigh(blurbElement: Element, blurb: Blurb, timing?: { matchMs: number, pageMs: number }): boolean {
+    const matchStarted = performance.now()
+    const { mode, reasons, kinds, overruled } = this.processBlurb(blurb)
+    if (timing)
+      timing.matchMs += performance.now() - matchStarted
+    recordOverruled(blurbElement, overruled)
+    if (!mode)
+      return false
+
+    const removal = handedToFilter(blurbElement) ? 'collapse' : mode
+    this.logger.log(describeRemoval(removal, blurb, reasons), blurbElement)
+    const pageStarted = performance.now()
+    const usedFandomExclude = this.hideWork(blurbElement, removal, reasons, kinds)
+    if (timing)
+      timing.pageMs += performance.now() - pageStarted
+    return usedFandomExclude
   }
 
   /**
@@ -625,7 +667,7 @@ export class HideWorks extends Unit {
 
     const showValues = this.options.hideShowMatchedValues
     const reasonsNode = this.buildReasons(blurb, reasons, showValues)
-    collapseBlurb(blurb, reasonsNode.node)
+    collapseBlurb(blurb, reasonsNode.node, this.owner)
     return reasonsNode.usedFandomExclude
   }
 
@@ -654,7 +696,7 @@ export class HideWorks extends Unit {
         // The rule stays in `title` for desktop hover; tap/click/long-press (and
         // right-click) opens it as a popover so it's reachable without a pointer.
         const valueSpan = <span class={item.decisive ? `${VALUE_CLASS}  ${DECISIVE_CLASS}` : VALUE_CLASS} title={title}>{text}</span>
-        attachPopoverTrigger(valueSpan, () => hintNode(title))
+        attachPopoverTrigger(valueSpan, () => hintNode(title), this.owner)
         container.append(valueSpan)
 
         const excluder = item.exclude ? this.buildExcludeButton(blurb, item.exclude) : null
@@ -706,6 +748,25 @@ export class HideWorks extends Unit {
 }
 
 /**
+ * Undo what {@link HideWorks.hideWork} did to a blurb: its reason line, the
+ * wrapper that hiding toggles, and the marks on the <li> itself, `hidden` among
+ * them, without which a work hidden outright would stay invisible until the
+ * page was reloaded. {@link file://../searchView/pristine.ts} undoes the same
+ * when a blurb goes back to the store.
+ */
+function unhideBlurb(blurb: HTMLElement, owner: string): void {
+  delete blurb.dataset.ao3eHidden
+  delete blurb.dataset.ao3eHiddenBy
+  blurb.hidden = false
+  sweepOwned(owner, blurb)
+  const wrapper = blurb.querySelector(`:scope > .${BLURB_WRAPPER_CLASS}`)
+  if (wrapper) {
+    blurb.append(...wrapper.childNodes)
+    wrapper.remove()
+  }
+}
+
+/**
  * Move a blurb's contents into the element that hiding toggles, and return it.
  *
  * Everything the reader would have seen goes inside, so showing the work again
@@ -732,8 +793,9 @@ function wrapBlurbBody(blurb: Element): HTMLElement {
  * as the same kind of thing, not as a second invention. `reason` is the line's
  * own wording: for a rule, the nodes naming what it matched; for anything else,
  * a sentence, which is wrapped in the same emphasis the rules' reasons use.
+ * The line is `owner`'s, whose clean takes it down.
  */
-export function collapseBlurb(blurb: Element, reason: Node | string): void {
+export function collapseBlurb(blurb: Element, reason: Node | string, owner: string): void {
   // Already set aside, by a rule or by whoever asked first. A second pass would
   // bury the first reason line inside the second's wrapper, and the reader would
   // have two "Show" buttons to press before seeing anything.
@@ -784,7 +846,7 @@ export function collapseBlurb(blurb: Element, reason: Node | string): void {
     }
   })
 
-  blurb.insertBefore(msg, blurb.childNodes[0]!)
+  blurb.insertBefore(stampOwner(msg, owner), blurb.childNodes[0]!)
 }
 
 /**
@@ -835,11 +897,11 @@ function tagExcludeTarget(tag: BlurbTag): ExcludeTarget {
  * the contest; `runState`'s cache means a whole listing pays for the mark table
  * once, however many of these are built.
  */
-export function hideVerdict(blurb: Blurb, options: Options): HideVerdict {
+export function hideVerdict(blurb: Blurb, options: HideWorks['options']): HideVerdict {
   return new HideWorks(options).processBlurb(blurb)
 }
 
 /** The rules {@link hideVerdict} weighs: the enabled ones able to hide or show a work. */
-export function hidingRules(options: Options): Rule[] {
+export function hidingRules(options: RunStateOptions): Rule[] {
   return runState(options).rules
 }

@@ -1,6 +1,6 @@
 import type { Options, RuleTimingSample } from '#common'
 import type { Work } from '#content_script/blurb.js'
-import type { HideVerdict } from '#content_script/units/HideWorks.tsx'
+import type { HideVerdict, HideWorks } from '#content_script/units/HideWorks.tsx'
 
 import { excludesFromSearch } from '#common'
 import { blurbOf, hasNode } from '#content_script/blurb.js'
@@ -24,6 +24,9 @@ const TAG_FACETS = Object.keys(FACET_TAG_TYPES) as FacetKey[]
 function facetKey(key: FacetKey, value: string): string {
   return `${key}:${value}`
 }
+
+/** What {@link applyHidden} reads of the options. */
+export type HiddenOptions = HideWorks['options'] & Pick<Options, 'autoExcludeHidden' | 'autoExcludeMinPriority'>
 
 /**
  * Stamp each work with whether the reader's rules take it out of the listing
@@ -70,7 +73,7 @@ function facetKey(key: FacetKey, value: string): string {
  */
 export function applyHidden(
   works: Work[],
-  options: Options,
+  options: HiddenOptions,
   opts: { hidesNothing?: boolean, log?: (line: string) => void, timed?: (sample: RuleTimingSample) => void } = {},
 ): FacetValueRef[] {
   if (opts.hidesNothing) {

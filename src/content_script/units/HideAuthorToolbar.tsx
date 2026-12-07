@@ -20,7 +20,7 @@ import {
 } from '#content_script/contextTrigger.js'
 import { toggleRuleBehavior } from '#content_script/persistentFilters.js'
 import { ruleBehaviorItems } from '#content_script/ruleMenuItems.js'
-import { Unit } from '#content_script/Unit.js'
+import { unitReading } from '#content_script/Unit.js'
 import React from '#dom'
 
 /** Author byline links AO3 marks with rel="author" (blurbs, work pages, etc.). */
@@ -55,7 +55,7 @@ function parseAuthorLink(link: HTMLAnchorElement): AuthorLink | null {
   return author && { ...author, href: link.href }
 }
 
-export class HideAuthorToolbar extends Unit {
+export class HideAuthorToolbar extends unitReading('hideAuthorToolbar', 'muteAuthorToolbar', 'openMenuOnClick', 'rules', 'subscribeAuthorToolbar', 'user') {
   static override get name() { return 'HideAuthorToolbar' }
 
   // The author menu unit is enabled if any of its sub-features is on.
@@ -65,7 +65,7 @@ export class HideAuthorToolbar extends Unit {
 
   static override async clean(): Promise<void> {
     entries.length = 0
-    clearMenuTriggers()
+    clearMenuTriggers(this.name)
     resetAuthorPageCache()
   }
 
@@ -99,7 +99,7 @@ export class HideAuthorToolbar extends Unit {
 
       const entry: AuthorEntry = { link, author, highlightColor, indicator: existingIndicator(link) }
       entries.push(entry)
-      attachMenuTrigger(link, () => this.buildMenu(author, link), { clickToOpen: this.options.openMenuOnClick })
+      attachMenuTrigger(link, () => this.buildMenu(author, link), { clickToOpen: this.options.openMenuOnClick, owner: this.owner })
       this.syncIndicator(entry)
     }
 
@@ -242,7 +242,7 @@ export class HideAuthorToolbar extends Unit {
 
     const next = buildIndicators(states, { highlightColor: entry.highlightColor })
     if (next)
-      attachMenuTrigger(next, () => this.buildMenu(entry.author, entry.link), { indicator: true, link: entry.link })
+      attachMenuTrigger(this.own(next), () => this.buildMenu(entry.author, entry.link), { indicator: true, link: entry.link, owner: this.owner })
 
     if (entry.indicator && next)
       entry.indicator.replaceWith(next)

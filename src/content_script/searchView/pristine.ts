@@ -1,4 +1,5 @@
 import { ADDON_CLASS } from '#common'
+import { dropClasses, dropStyles } from '#content_script/attributes.ts'
 import { restoreTagLists } from '#content_script/tagLists.ts'
 
 /**
@@ -58,24 +59,17 @@ export function pristineBlurb<T extends Element>(blurb: T, { inPlace = false } =
   // and an export keeps every blurb it strips.
   for (const el of [li, ...li.querySelectorAll('*')]) {
     if (el.getAttribute('class')?.includes(ADDON_CLASS)) {
-      for (const name of [...el.classList]) {
-        if (name === ADDON_CLASS || name.startsWith(`${ADDON_CLASS}--`))
-          el.classList.remove(name)
-      }
+      dropClasses(el, ...[...el.classList].filter(name => name === ADDON_CLASS || name.startsWith(`${ADDON_CLASS}--`)))
     }
-    if (el.getAttribute('class') === '')
+    else if (el.getAttribute('class') === '') {
       el.removeAttribute('class')
+    }
     for (const name of el.getAttributeNames()) {
       if (name.startsWith(DATA_PREFIX))
         el.removeAttribute(name)
     }
     if (el instanceof HTMLElement && el.getAttribute('style')?.includes(STYLE_PREFIX)) {
-      for (const prop of [...el.style]) {
-        if (prop.startsWith(STYLE_PREFIX))
-          el.style.removeProperty(prop)
-      }
-      if (!el.style.length)
-        el.removeAttribute('style')
+      dropStyles(el, ...[...el.style].filter(prop => prop.startsWith(STYLE_PREFIX)))
     }
   }
   return li

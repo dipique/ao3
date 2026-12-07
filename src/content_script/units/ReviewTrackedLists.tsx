@@ -10,6 +10,7 @@ import type { LoadResult, SearchHeaderControl, SearchSource } from '#content_scr
 import type { ViewState } from '#content_script/searchView/view.tsx'
 import type { ReviewWindow } from '#content_script/tracked/reviewWindow.ts'
 import type { ReadStatus } from '#content_script/tracked/updateCopies.ts'
+import type { UnitClass } from '#content_script/Unit.js'
 
 import {
   ADDON_CLASS,
@@ -45,17 +46,21 @@ import { PATIENCE, WAIT_BUDGET, watchWaitLine } from '#content_script/archiveFet
 import { extensionAlive } from '#content_script/extensionAlive.js'
 import { linkedTo, openLinked } from '#content_script/lists/openLink.ts'
 import { loadMarkedForLaterIndex, markedForLaterIds } from '#content_script/markedForLaterIndex.js'
+import { pageOptions } from '#content_script/pageOptions.ts'
 import { PAGE_RUN } from '#content_script/pageRun.ts'
 import { anchorItem, hideClearHistory, listChrome, onHistoryPage, readingsUser, showClearHistory, showListChrome } from '#content_script/readingsNav.tsx'
 import { pruneBlurbs } from '#content_script/searchView/blurbStore.ts'
 import { onStoredListsChanged, readStoredLists, snapshotWorkIds } from '#content_script/searchView/cache.ts'
-import { closeSearchView, isSearchViewOpen, openSearchView, resumeSearchView, suspendSearchView, undecorated } from '#content_script/searchView/host.tsx'
+import { VIEW_UNITS } from '#content_script/searchView/decorate.ts'
+import { closeSearchView, isSearchViewOpen, openSearchView, rebuildSearchView, undecorated, VIEW_READS } from '#content_script/searchView/host.tsx'
 import { applyStatus } from '#content_script/searchView/status.ts'
 import { claimReads } from '#content_script/tracked/readClaim.ts'
 import { computeWindow } from '#content_script/tracked/reviewWindow.ts'
 import { updateTrackedCopies } from '#content_script/tracked/updateCopies.ts'
-import { Unit } from '#content_script/Unit.js'
+import { unitReading } from '#content_script/Unit.js'
 import React from '#dom'
+
+import { SearchReadWorks } from './SearchReadWorks.tsx'
 
 const FEATURE = `${ADDON_CLASS}--tracked-review`
 const BUTTON_CLASS = `${FEATURE}--button`
@@ -100,8 +105,8 @@ const EMPTY_MESSAGE = 'Nothing new from your tracked lists.'
 // ---------------------------------------------------------------------------
 // What one page run remembers.
 //
-// All of it outlives a global re-run — which happens on every options change, so
-// on every mark click — and none of it outlives the page. That is exactly the
+// All of it outlives a run of the page's units — which happens on every options
+// change, so on every mark click — and none of it outlives the page. That is exactly the
 // lifetime a review has: the reader's place in it, the works already parsed,
 // and the set of works that counted as reviewed when they started.
 // ---------------------------------------------------------------------------
@@ -156,9 +161,9 @@ let showNext = false
 /** The last reading here stopped because AO3 kept refusing. */
 let readingStopped = false
 /**
- * The unit of the latest run. Every options change builds new units, so work
- * an older one queued — a recompute, a claim to try again, the next reading —
- * is done by this one, under the options as they are now.
+ * The unit of the latest run that re-ran it. Each such run builds a new one,
+ * so work an older one queued — a recompute, a claim to try again, the next
+ * reading — is done by this one, under the options as they are now.
  */
 const run: { latest: ReviewTrackedLists | null } = { latest: null }
 
@@ -233,8 +238,9 @@ interface ReviewedSet {
  * window next loads. Marking is taking notes on the box, not emptying it, and
  * the work falls inside the reviewed range either way.
  */
-export class ReviewTrackedLists extends Unit {
+export class ReviewTrackedLists extends unitReading('hideCrossovers', 'hideMarkedForLater', 'hideShowMatchedValues', 'hideShowReason', 'rules', 'tagSets', 'trackedLists', 'workMarks', ...VIEW_READS) {
   static override get name() { return 'ReviewTrackedLists' }
+  static override get follows(): readonly UnitClass[] { return [SearchReadWorks, ...VIEW_UNITS] }
 
   // Nothing to review with no list tracked, and nothing the entry point could
   // honestly offer. Its open URL opens it whatever *Tracked lists* says
@@ -244,11 +250,12 @@ export class ReviewTrackedLists extends Unit {
   }
 
   static override async clean(): Promise<void> {
-    // A global re-run (options change, navigation) tears the view down. If it was
-    // open, snapshot it so ready() can reopen it where the reader left off.
-    suspendSearchView()
+    await super.clean()
     showClearHistory()
   }
+
+  /** The view is the search host's to patch, and nothing else this unit draws shows a mark. */
+  override marksChanged(): void {}
 
   override async ready(): Promise<void> {
     // Only your own readings pages, and only when signed in: the review reads
@@ -271,16 +278,13 @@ export class ReviewTrackedLists extends Unit {
     if (this.options.trackedLists.enabled && host && !host.parentElement?.querySelector(`.${BUTTON_CLASS}`))
       this.addEntryPoint(host, pageUser)
 
-    // A global re-run took the view down: put it back where the reader left
-    // off. After a Mark reviewed the window has moved on, so the reader's
+    // A view on screen is drawn again under the options now, where the reader
+    // left it. After a Mark reviewed the window has moved on, so the reader's
     // filters come across but the works don't.
-    const resumed = resumeSearchView(CACHE_KEY, (opts) => {
-      const moved = advanced
-      advanced = false
-      return this.openView(pageUser, { ...opts, reuseWorks: !moved })
-    })
-    if (!resumed)
-      void openLinked('review', CACHE_KEY, opts => this.openView(pageUser, opts))
+    const moved = advanced
+    advanced = false
+    if (!rebuildSearchView(CACHE_KEY, opts => this.openView(pageUser, opts), { reuseWorks: !moved }))
+      void openLinked('review', opts => this.openView(pageUser, opts))
   }
 
   /** The **Tracked** subnav item, after the read list's own. */
@@ -291,7 +295,7 @@ export class ReviewTrackedLists extends Unit {
     button.addEventListener('click', () => {
       void this.openView(pageUser)
     })
-    host.after(<li class={ADDON_CLASS}>{button}</li>)
+    host.after(this.own(<li class={ADDON_CLASS}>{button}</li>))
   }
 
   /**
@@ -304,7 +308,7 @@ export class ReviewTrackedLists extends Unit {
     emptyWindow = null
     await this.readFacts()
     reviewed ??= await takeReviewed(userId, this.options)
-    await openSearchView(this.source(userId), this.options, opts)
+    await openSearchView(this.source(userId), pageOptions(), { ...opts, by: this.name })
     // A window holding no works at all, with nothing left to read, closes the
     // view: the host has nothing to put on screen. A quiet range is still a
     // range the reader can clear, so the offer it would have carried is made
@@ -496,7 +500,7 @@ export class ReviewTrackedLists extends Unit {
    * rather than fetching its page, so a work marked during a review is exactly
    * the one worth keeping.
    */
-  private async retire(previous: TrackedReviewCache | null, incoming: { [sid: string]: string }, opts: Options): Promise<Set<string>> {
+  private async retire(previous: TrackedReviewCache | null, incoming: { [sid: string]: string }, opts: Pick<Options, 'workMarks'>): Promise<Set<string>> {
     const waiting = unpackIds(previous?.retired ?? '')
     for (const sid of Object.keys(previous?.sources ?? {})) {
       if (sid in incoming)
@@ -1017,7 +1021,7 @@ export class ReviewTrackedLists extends Unit {
  * other that they chose it — so neither belongs in a stream of things they have
  * yet to look at.
  */
-async function takeReviewed(userId: string, opts: Options): Promise<ReviewedSet> {
+async function takeReviewed(userId: string, opts: Pick<Options, 'workMarks'>): Promise<ReviewedSet> {
   const ids = new Set(readWorkIds(opts.workMarks))
   let savedKnown = false
   try {
@@ -1082,7 +1086,7 @@ function lastReadAt(records: ReadonlyMap<string, ListView> | undefined): string 
 }
 
 /** Every work id any mark holds — the works a retired blurb is kept for. */
-function keptWorkIds(opts: Options): Set<string> {
+function keptWorkIds(opts: Pick<Options, 'workMarks'>): Set<string> {
   const kept = markedWorkIds(opts.workMarks.marks)
   // The saved-work index as it stands, not as it stood when the review opened:
   // a work the reader saved for later *during* the review is exactly the one

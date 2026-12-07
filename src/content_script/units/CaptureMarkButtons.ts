@@ -1,5 +1,5 @@
 import { noteMarkedForLater } from '#content_script/markedForLaterIndex.js'
-import { Unit } from '#content_script/Unit.js'
+import { unitReading } from '#content_script/Unit.js'
 import { applyMarkGroup } from '#content_script/workMarks.js'
 
 /**
@@ -73,7 +73,7 @@ function parseMarkForm(form: HTMLFormElement): { id: string, read: boolean } | n
   return { id: match[1]!, read: match[2] === 'mark_as_read' }
 }
 
-export class CaptureMarkButtons extends Unit {
+export class CaptureMarkButtons extends unitReading('markForLaterToolbar', 'workMarks') {
   static override get name() { return 'CaptureMarkButtons' }
 
   // Either record rides on these buttons, so one being on is enough (each side
@@ -106,4 +106,7 @@ export class CaptureMarkButtons extends Unit {
     }
     document.addEventListener('submit', submitHandler, true)
   }
+
+  /** The handler reads the table as each press arrives, and draws nothing. */
+  override marksChanged(): void {}
 }

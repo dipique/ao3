@@ -1,4 +1,4 @@
-import { Unit } from '#content_script/Unit.js'
+import { unitReading } from '#content_script/Unit.js'
 
 /**
  * The AO3 "Sort and Filter" sidebar form on works-listing pages. It's a plain
@@ -77,7 +77,7 @@ export function compressFilterFormUrl(form: HTMLFormElement): string {
   return `${action}?${parts.join('&')}`
 }
 
-export class CompressSearchUrls extends Unit {
+export class CompressSearchUrls extends unitReading('compressSearchUrls') {
   static override get name() { return 'CompressSearchUrls' }
   override get enabled() { return this.options.compressSearchUrls }
 

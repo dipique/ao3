@@ -1,4 +1,4 @@
-import type { Unit } from '#content_script/Unit.js'
+import type { UnitClass } from '#content_script/Unit.js'
 
 import { ApplyTagSets } from './ApplyTagSets.ts'
 import { AutoExcludeHidden } from './AutoExcludeHidden.ts'
@@ -104,4 +104,4 @@ export const UNITS = [
   OptionsUpdater,
   // Last: a toast about sync, independent of everything the page itself shows.
   SyncNotice,
-] as typeof Unit[]
+] as UnitClass[]

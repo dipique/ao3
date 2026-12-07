@@ -1,13 +1,17 @@
 import type { OpenOptions, SearchSource } from '#content_script/searchView/host.tsx'
+import type { UnitClass } from '#content_script/Unit.js'
 
 import { ADDON_CLASS, getArchiveLink, tagWorksKey } from '#common'
 import { linkedTo, resumeView } from '#content_script/lists/openLink.ts'
+import { pageOptions } from '#content_script/pageOptions.ts'
+import { HOST } from '#content_script/searchView/classes.ts'
+import { VIEW_UNITS } from '#content_script/searchView/decorate.ts'
 import { refreshIntervalMs } from '#content_script/searchView/freshness.ts'
-import { openSearchView, suspendSearchView } from '#content_script/searchView/host.tsx'
+import { openSearchView, VIEW_READS } from '#content_script/searchView/host.tsx'
 import { detectPageCount } from '#content_script/searchView/scrape.ts'
 import { applyStatus } from '#content_script/searchView/status.ts'
 import { TAG_BLURB_SELECTOR as BLURB_SELECTOR, tagPageName, uncommonTagPage } from '#content_script/tagPage.ts'
-import { Unit } from '#content_script/Unit.js'
+import { unitReading } from '#content_script/Unit.js'
 import React from '#dom'
 
 const FEATURE = `${ADDON_CLASS}--search-tag-works`
@@ -32,13 +36,14 @@ const SOURCE_ID = 'tag-works'
  * shared search-view host ({@link file://./../searchView/host.tsx}); this unit
  * only describes where the works come from and where the view goes.
  */
-export class SearchTagWorks extends Unit {
+export class SearchTagWorks extends unitReading('savedLists', 'searchListingsRefreshHours', 'searchTagWorks', 'trackedLists', 'workMarks', ...VIEW_READS) {
   static override get name() { return 'SearchTagWorks' }
   override get enabled() { return this.options.searchTagWorks || linkedTo('tag-works') }
 
-  static override async clean(): Promise<void> {
-    suspendSearchView()
-  }
+  static override get follows(): readonly UnitClass[] { return VIEW_UNITS }
+
+  /** The view is the search host's to patch, and nothing else this unit draws shows a mark. */
+  override marksChanged(): void {}
 
   override async ready(): Promise<void> {
     const page = uncommonTagPage()
@@ -52,13 +57,16 @@ export class SearchTagWorks extends Unit {
     // sits between the parent tags and the works. Hang the link off the end of
     // it, so the offer reads as the answer to what it just said. If AO3 ever
     // stops printing it, fall back to a paragraph of our own in the same place.
-    const previous = listbox.previousElementSibling
+    // Past the view, which goes in just after it.
+    let previous = listbox.previousElementSibling
+    if (previous?.classList.contains(HOST))
+      previous = previous.previousElementSibling
     let notice: HTMLElement
     if (previous instanceof HTMLParagraphElement) {
       notice = previous
     }
     else {
-      notice = (<p class={ADDON_CLASS} />) as HTMLElement
+      notice = this.own(<p class={ADDON_CLASS} />) as HTMLElement
       listbox.before(notice)
     }
 
@@ -70,13 +78,17 @@ export class SearchTagWorks extends Unit {
       offer.addEventListener('click', () => {
         void this.openView(notice, listbox, offer)
       })
-      notice.append(' ', offer)
+      // The space before it stays when a re-run takes the offer away, for the
+      // next one to sit after.
+      if (notice.lastChild?.nodeValue !== ' ')
+        notice.append(' ')
+      notice.append(this.own(offer))
       link = offer
       this.logger.debug('Search tag works link added.')
     }
 
-    // If a global re-run (say a "Hide tag" from a context menu) closed an open
-    // view, put it back from cache where the reader left off. Failing that, a
+    // A view on screen is drawn again under the options now, where the reader
+    // left it (say after a "Hide tag" from a context menu). Failing that, a
     // saved list's open URL or refining link opens on the list's filter.
     resumeView(this.options, 'tag-works', snapshotKey(), opts => this.openView(notice, listbox, link, opts))
   }
@@ -87,7 +99,7 @@ export class SearchTagWorks extends Unit {
     link: HTMLElement | null,
     opts: OpenOptions = {},
   ): Promise<void> {
-    await openSearchView(this.source(notice, listbox, link), this.options, opts)
+    await openSearchView(this.source(notice, listbox, link), pageOptions(), { ...opts, by: this.name })
   }
 
   /** Everything the shared host needs to know about a tag's works listing. */

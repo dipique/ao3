@@ -279,14 +279,17 @@ export function tagSetIndex(setting: TagSets | undefined, actions: Readonly<Reco
   return { sets, producersOf, alwaysReplaced }
 }
 
-const indexes = new WeakMap<object, TagSetIndex | null>()
+const indexes = new WeakMap<TagSets, TagSetIndex | null>()
 
-/** {@link tagSetIndex} for an options object, built once per object. */
-export function tagSetIndexFor(options: { tagSets?: TagSets }): TagSetIndex | null {
-  if (indexes.has(options))
-    return indexes.get(options)!
-  const index = tagSetIndex(options.tagSets)
-  indexes.set(options, index)
+/** {@link tagSetIndex} for an options object's tag sets, built once per tag sets object. */
+export function tagSetIndexFor(options: { tagSets: TagSets | undefined }): TagSetIndex | null {
+  const { tagSets } = options
+  if (!tagSets)
+    return null
+  if (indexes.has(tagSets))
+    return indexes.get(tagSets)!
+  const index = tagSetIndex(tagSets)
+  indexes.set(tagSets, index)
   return index
 }
 

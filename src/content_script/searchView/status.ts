@@ -21,6 +21,6 @@ import { stampStatuses } from './statusValues.ts'
  * (cached or fresh), which also re-reads today's date — a background refresh can
  * outlive midnight on a tab left open.
  */
-export function applyStatus(works: Work[], options: Options, cached: ReadonlySet<string> | null = cachedTextIds()): void {
+export function applyStatus(works: Work[], options: Pick<Options, 'workMarks'>, cached: ReadonlySet<string> | null = cachedTextIds()): void {
   stampStatuses(works, options.workMarks, { saved: markedForLaterIds(), cached, today: todayEpochDays() })
 }

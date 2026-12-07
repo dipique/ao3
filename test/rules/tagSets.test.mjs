@@ -60,10 +60,15 @@ describe('tagSetIndex', () => {
     assert.equal(on([{ action: 'toString', inputs: ['a'], outputs: [{ name: 'b' }] }]), null)
   })
 
-  test('is cached per options object', () => {
+  test('is cached per tag sets object, so an options object given new tag sets gets their index', () => {
     const options = { tagSets: { enabled: true, sets: [BLOOD] } }
-    assert.equal(tagSetIndexFor(options), tagSetIndexFor(options))
-    assert.notEqual(tagSetIndexFor(options), tagSetIndexFor({ ...options }))
+    const first = tagSetIndexFor(options)
+    assert.equal(tagSetIndexFor({ ...options }), first)
+    options.tagSets = { enabled: false, sets: [BLOOD] }
+    assert.equal(tagSetIndexFor(options), null)
+    options.tagSets = { enabled: true, sets: [BLOOD] }
+    assert.notEqual(tagSetIndexFor(options), null)
+    assert.notEqual(tagSetIndexFor(options), first)
   })
 })
 

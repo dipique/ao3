@@ -1,4 +1,5 @@
 import { ADDON_CLASS } from '#common'
+import { undoClass } from '#content_script/attributes.ts'
 
 /**
  * Taking tags out of AO3's own tag lists, and putting hover text on them, in a
@@ -116,10 +117,8 @@ function unwrapSeparators(root: ParentNode): void {
 /** Put every tag hidden under `root` back. */
 export function unhideTags(root: ParentNode): void {
   unwrapSeparators(root)
-  for (const el of root.querySelectorAll(`.${HIDDEN_CLASS}`))
-    el.classList.remove(HIDDEN_CLASS)
-  for (const el of root.querySelectorAll(`.${LAST_VISIBLE_CLASS}`))
-    el.classList.remove(LAST_VISIBLE_CLASS)
+  undoClass(HIDDEN_CLASS, [], root)
+  undoClass(LAST_VISIBLE_CLASS, [], root)
 }
 
 /** Give one of AO3's links hover text, such as a tag's or a work title's, remembering what it had. */

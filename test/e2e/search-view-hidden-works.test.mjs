@@ -3,7 +3,8 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 
-import { packIds } from '../../src/common/workMarks.ts'
+import { OPTION_DEFAULTS } from '../../src/common/optionDefaults.ts'
+import { createDefaultMarks, packIds } from '../../src/common/workMarks.ts'
 import { figures } from '../facts.mjs'
 import { DIST, ensureBuilt, findChrome, installMock, launch } from './helpers.mjs'
 import { rerun, settled, viewDrawn } from './trackedPages.mjs'
@@ -13,8 +14,17 @@ const skip = chromePath ? false : 'Chrome not found (set CHROME_PATH to a Chrome
 
 const TAG_URL = 'https://archiveofourown.org/tags/marriage%20problems'
 
+/** Read works collapse, as a rule's do; none is read yet. */
+function markTable(readIds = []) {
+  const marks = createDefaultMarks()
+  marks.read.hideSearchResult = true
+  marks.read.items = packIds(readIds)
+  return { ...OPTION_DEFAULTS.workMarks, enabled: true, marks, hideMode: 'collapse' }
+}
+
 const SEED = {
   'option.searchTagWorks': true,
+  'option.workMarks': markTable(),
   'option.filterToolbar': true,
   'option.hideCrossovers': { enabled: true, maxFandoms: 1 },
   'option.rules': {
@@ -244,11 +254,11 @@ describe('hidden works in the search view', { skip }, () => {
     await page.evaluate(() => {
       document.querySelector('.AO3E--search-view--results').dataset.stale = ''
     })
-    // Any options change re-runs the units, which puts the view back from the
-    // works it was already showing. HideWorks is the one decoration that
+    // A change the view reads draws it again from the works it was already
+    // showing (Stats decorates its blurbs). HideWorks is the one decoration that
     // *rewrites* a blurb rather than adding to it, so a copy handed back without
     // being stripped first shows as a reason line inside a reason line.
-    await rerun(page, () => page.evaluate(() => browser.storage.local.set({ 'option.showKudosHitsRatio': true })))
+    await rerun(page, () => page.evaluate(() => browser.storage.local.set({ 'option.showKudosHitsRatio': false })))
     await viewDrawn(page)
     assert.ok(
       await page.evaluate(() => document.querySelector('.AO3E--search-view--results')?.dataset.stale === undefined),
@@ -308,5 +318,22 @@ describe('hidden works in the search view', { skip }, () => {
     assert.ok(titles.includes('A crossover'))
     assert.equal(titles.length, PAGES * PER_PAGE - 1)
     assert.deepEqual(await peekPill(), { peeking: false, count: [1] })
+  })
+
+  test('a work marked read collapses where it is, and the pill counts it', async () => {
+    await page.evaluate(() => {
+      document.querySelector('.AO3E--search-view').__ao3eSame = true
+    })
+    await rerun(page, () => page.evaluate(table => browser.storage.local.set({ 'option.workMarks': table }), markTable(['1'])))
+    const plain = await page.evaluate(() => {
+      const li = [...document.querySelectorAll('.AO3E--search-view--results > li.blurb')]
+        .find(one => one.querySelector('h4.heading a').textContent === 'Plain one')
+      return { hiddenBy: li.dataset.ao3eHiddenBy ?? null, reasons: li.querySelectorAll('.AO3E--hide-works--msg').length }
+    })
+    assert.equal(plain.reasons, 1, 'it is collapsed, once')
+    assert.notEqual(plain.hiddenBy, null)
+    assert.ok((await visibleTitles()).includes('Plain one'), 'it keeps its slot')
+    assert.deepEqual(await peekPill(), { peeking: false, count: [2] })
+    assert.equal(await page.evaluate(() => document.querySelector('.AO3E--search-view').__ao3eSame), true, 'the view is the same one')
   })
 })

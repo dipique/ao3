@@ -1,11 +1,12 @@
 import type { Options } from '#common'
 
-import { Unit } from '#content_script/Unit.js'
+import { unitReading } from '#content_script/Unit.js'
 
+import { TextReplace } from '../TextReplace.ts'
 import { ChapterStats } from './ChapterStats.tsx'
 import { TotalStats } from './TotalStats.tsx'
 
-export class Stats extends Unit {
+export class Stats extends unitReading('showChapterDate', 'showChapterFinish', 'showChapterTime', 'showChapterWords', 'showKudosHitsRatio', 'showTotalFinish', 'showTotalTime', 'wordsPerMinute') {
   total: TotalStats
   chapter: ChapterStats
 
@@ -16,7 +17,8 @@ export class Stats extends Unit {
     this.chapter = new ChapterStats(options, root)
   }
 
-  override get name() { return 'Stats' }
+  static override get name() { return 'Stats' }
+  static override get follows() { return [TextReplace] }
   override get enabled() { return true }
 
   static override async clean(): Promise<void> {

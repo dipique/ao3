@@ -12,7 +12,7 @@ import { tagSetView } from './engine.ts'
  * Always writes the field, since a view reopened from memory is handed the same
  * work objects the last load stamped.
  */
-export function applyTagSetViews(works: readonly Work[], options: Options): void {
+export function applyTagSetViews(works: readonly Work[], options: Pick<Options, 'tagSets'>): void {
   const index = tagSetIndexFor(options)
   for (const work of works)
     work.tagView = tagSetView(work, index)

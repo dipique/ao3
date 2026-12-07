@@ -1,6 +1,7 @@
-import type { ComputedWindow, Day, ListView, Options, TrackedListsOption } from '#common'
+import type { ComputedWindow, Day, ListView, TrackedListsOption } from '#common'
 import type { Work } from '#content_script/blurb.js'
 import type { FilterState } from '#content_script/searchView/engine.ts'
+import type { HiddenOptions } from '#content_script/searchView/hidden.ts'
 
 import { copyKeysOf, copyViews, fromShortId, reviewStart, toShortId, unpackRows, utcToday, windowFromRecords } from '#common'
 import { recordRuleTiming } from '#content_script/ruleTiming.ts'
@@ -22,7 +23,7 @@ import { filterStateOf } from '#content_script/tracked/viewFilter.ts'
 /** What {@link computeWindow} is given. */
 export interface WindowRequest {
   option: TrackedListsOption
-  options: Options
+  options: HiddenOptions
   /** Archive work ids the reader has already dealt with: they neither count nor show. */
   reviewed: ReadonlySet<string>
   /** The reader's ± day, or an end held for the visit. */
@@ -123,7 +124,7 @@ export async function computeWindow(request: WindowRequest): Promise<ReviewWindo
  * Parse the stored blurbs of these works into `works`, and take their hide
  * verdicts. Short ids with no stored blurb go in `missing`.
  */
-async function loadWorks(sids: string[], works: Map<string, Work>, missing: Set<string>, options: Options): Promise<void> {
+async function loadWorks(sids: string[], works: Map<string, Work>, missing: Set<string>, options: HiddenOptions): Promise<void> {
   const ids = sids.map(fromShortId).filter((id): id is string => id !== null)
   const { works: found, stale } = worksFromRecords(ids, await readRecords(ids))
   if (stale.length)

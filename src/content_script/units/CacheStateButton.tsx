@@ -28,7 +28,7 @@ import { loadCachedTextIds } from '#content_script/siteExport/cachedTextIds.ts'
 import { cacheWorkText } from '#content_script/siteExport/fetchWorkText.ts'
 import { freshnessFromWork, WORK_TEXT_INDEX_KEY } from '#content_script/siteExport/workText.ts'
 import { removeWorkTexts } from '#content_script/siteExport/workTextCache.ts'
-import { Unit } from '#content_script/Unit.js'
+import { unitReading } from '#content_script/Unit.js'
 import { workPageId, workPageTitle } from '#content_script/workPage.ts'
 import React from '#dom'
 
@@ -68,7 +68,7 @@ let stopListening: (() => void) | null = null
  * unit order, and copying each blurb before anything is awaited, so the blurb it
  * keeps is the author's and not the page's rewrite of it.
  */
-export class CacheStateButton extends Unit {
+export class CacheStateButton extends unitReading('cacheComments', 'cacheStateButton') {
   static override get name() { return 'CacheStateButton' }
   // A site export draws the same blurbs, with no store to keep them in.
   override get enabled() { return this.options.cacheStateButton && process.env.CONTEXT !== 'site' }
@@ -122,9 +122,9 @@ export class CacheStateButton extends Unit {
     // A blurb's heading starts with the title link; the work page's title is
     // the heading itself.
     if (title instanceof HTMLAnchorElement)
-      title.before(button)
+      title.before(this.own(button))
     else
-      title.prepend(button)
+      title.prepend(this.own(button))
   }
 
   private async press(button: HTMLButtonElement): Promise<void> {

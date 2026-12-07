@@ -1,5 +1,6 @@
 import { ADDON_CLASS, entityIdFromURL, highlightingRules, ruleMatchesEntity } from '#common'
-import { Unit } from '#content_script/Unit.js'
+import { undoClass } from '#content_script/attributes.ts'
+import { unitReading } from '#content_script/Unit.js'
 
 const COLOR_PROP = '--ao3e-highlight-color'
 
@@ -14,7 +15,7 @@ const COLOR_PROP = '--ao3e-highlight-color'
  * series highlight identically (and their default colours come from the rule
  * target, not from here).
  */
-abstract class HighlightEntities extends Unit {
+abstract class HighlightEntities extends unitReading('rules') {
   /** `'work'` or `'series'` — the rule target its links carry. */
   protected abstract get target(): 'work' | 'series'
   /** CSS class applied to highlighted links (its own default colour lives in CSS). */
@@ -53,13 +54,7 @@ abstract class HighlightEntities extends Unit {
 
 /** Removes a highlight class added by a {@link HighlightEntities} unit. */
 async function cleanHighlightClass(className: string): Promise<void> {
-  // The highlight class sits on native page elements (not our own nodes), so the
-  // generic ADDON_CLASS cleanup won't catch it — undo it by hand.
-  for (const el of document.querySelectorAll(`.${className}`)) {
-    el.classList.remove(className)
-    if (el instanceof HTMLElement)
-      el.style.removeProperty(COLOR_PROP)
-  }
+  undoClass(className, [COLOR_PROP])
 }
 
 const HIGHLIGHT_WORK_CLASS = `${ADDON_CLASS}--highlight-work`

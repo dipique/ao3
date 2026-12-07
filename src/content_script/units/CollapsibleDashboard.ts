@@ -1,5 +1,6 @@
 import { ADDON_CLASS } from '#common'
-import { Unit } from '#content_script/Unit.js'
+import { dropClasses, dropStyles } from '#content_script/attributes.ts'
+import { unitReading } from '#content_script/Unit.js'
 
 /**
  * CollapsibleDashboard — folds your own dashboard sidebar out of the way.
@@ -66,12 +67,11 @@ function teardown(): void {
   // Always leave the sidebar showing. This also runs when the option is switched
   // off, and a hidden sidebar with no rail left to reopen it would be a trap.
   const root = document.documentElement
-  root.classList.remove(COLLAPSED_CLASS, FOLDABLE_CLASS)
-  root.style.removeProperty('--ao3e-dashboard-rail-width')
-  root.style.removeProperty('--ao3e-dashboard-rail-color')
+  dropClasses(root, COLLAPSED_CLASS, FOLDABLE_CLASS)
+  dropStyles(root, '--ao3e-dashboard-rail-width', '--ao3e-dashboard-rail-color')
 }
 
-export class CollapsibleDashboard extends Unit {
+export class CollapsibleDashboard extends unitReading('collapsibleDashboard') {
   static override get name() { return 'CollapsibleDashboard' }
   override get enabled() { return this.options.collapsibleDashboard }
 

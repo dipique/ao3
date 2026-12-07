@@ -9,7 +9,7 @@ import { captureStep, pageFreshness } from '#content_script/siteExport/pageCaptu
 import { commentPageCount, sanitizeWorkPage } from '#content_script/siteExport/sanitize.ts'
 import { freshnessFromWork, needsFetch } from '#content_script/siteExport/workText.ts'
 import { readWorkTextIndex, writeWorkText } from '#content_script/siteExport/workTextCache.ts'
-import { Unit } from '#content_script/Unit.js'
+import { unitReading } from '#content_script/Unit.js'
 import { parseMarkedForLater } from '#content_script/units/FilterEntityToolbars.tsx'
 import { workPageId } from '#content_script/workPage.ts'
 
@@ -31,7 +31,7 @@ const COMMENTS = '#comments_placeholder'
  * First of the units, so the copy is taken before any other has decorated the
  * page, and before text replacements have rewritten it.
  */
-export class CacheWorkPage extends Unit {
+export class CacheWorkPage extends unitReading('cacheComments', 'opportunisticCache', 'savedLists', 'trackedLists') {
   static override get name() { return 'CacheWorkPage' }
   override get enabled() { return this.options.opportunisticCache !== null }
 

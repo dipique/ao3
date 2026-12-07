@@ -1,20 +1,25 @@
 import type { ReadingsView } from '#content_script/readingsNav.tsx'
 import type { SearchSource } from '#content_script/searchView/host.tsx'
 import type { ViewState } from '#content_script/searchView/view.tsx'
+import type { UnitClass } from '#content_script/Unit.js'
 
-import { ADDON_CLASS, builtinOpens, getArchiveLink, parseUser, readWorkIds, toast } from '#common'
+import { ADDON_CLASS, builtinOpens, getArchiveLink, parseUser, readWorkIdsCached, toast } from '#common'
 import { linkedTo, resumeView } from '#content_script/lists/openLink.ts'
 import { loadMarkedForLaterIndex } from '#content_script/markedForLaterIndex.js'
+import { pageOptions } from '#content_script/pageOptions.ts'
 import { anchorItem, hideClearHistory, listChrome, onHistoryPage, readingsUser, showClearHistory, showListChrome } from '#content_script/readingsNav.tsx'
 import { recoverReadWorks } from '#content_script/readWorks.ts'
 import { readMisses } from '#content_script/searchView/cache.ts'
+import { VIEW_UNITS } from '#content_script/searchView/decorate.ts'
 import { refreshIntervalMs } from '#content_script/searchView/freshness.ts'
-import { limitFor, openSearchView, suspendSearchView } from '#content_script/searchView/host.tsx'
+import { closeSearchView, limitFor, openSearchView, searchViewOpener, VIEW_READS } from '#content_script/searchView/host.tsx'
 import { BY_LAST_VISIT } from '#content_script/searchView/listedDays.ts'
 import { detectPageCount, fetchPageDoc } from '#content_script/searchView/scrape.ts'
 import { applyStatus } from '#content_script/searchView/status.ts'
-import { Unit } from '#content_script/Unit.js'
+import { unitReading } from '#content_script/Unit.js'
 import React from '#dom'
+
+import { SearchMarkedForLater } from './SearchMarkedForLater.tsx'
 
 const FEATURE = `${ADDON_CLASS}--search-read-works`
 const BUTTON_CLASS = `${FEATURE}--button`
@@ -68,16 +73,26 @@ const SOURCE_ID = 'read-works'
  * Everything generic (cached snapshot, background refresh, back to list) is the
  * shared search-view host ({@link file://./../searchView/host.tsx}).
  */
-export class SearchReadWorks extends Unit {
+export class SearchReadWorks extends unitReading('savedLists', 'searchMaxResults', 'searchProfileListsRefreshHours', 'searchReadWorks', 'trackedLists', 'workMarks', ...VIEW_READS) {
   static override get name() { return 'SearchReadWorks' }
+  static override get follows(): readonly UnitClass[] { return [SearchMarkedForLater, ...VIEW_UNITS] }
   // Marks are the list; with them off there is nothing this could show.
   override get enabled() { return (this.options.searchReadWorks || linkedTo('read-works')) && builtinOpens('read-works', this.options) }
 
   static override async clean(): Promise<void> {
-    // A global re-run (options change, navigation) tears the view down. If it was
-    // open, snapshot it so ready() can reopen it where the user left off.
-    suspendSearchView()
+    await super.clean()
     showClearHistory()
+  }
+
+  /**
+   * The view is the search host's to patch, and nothing else this unit draws
+   * shows a mark. With the last read mark gone it has nothing left to show.
+   */
+  override marksChanged(): void {
+    if (searchViewOpener() === this.name && !readWorkIdsCached(this.options.workMarks).size) {
+      closeSearchView()
+      sayNothingMarked()
+    }
   }
 
   override async ready(): Promise<void> {
@@ -105,21 +120,23 @@ export class SearchReadWorks extends Unit {
       button.addEventListener('click', () => {
         void this.openView(pageUser)
       })
-      host.after(<li class={ADDON_CLASS}>{button}</li>)
+      host.after(this.own(<li class={ADDON_CLASS}>{button}</li>))
       this.logger.debug('Search read items button added.')
     }
 
-    // If a global re-run closed an open view, reopen it (from cache, no
-    // re-scrape) where the user left off. Failing that, its open URL opens it.
+    // A view on screen is drawn again under the options now, where the reader
+    // left it. Failing that, its open URL opens it.
     resumeView(this.options, 'read-works', snapshotKey(pageUser), opts => this.openView(pageUser, opts))
   }
 
   async openView(userId: string, opts: { initialState?: ViewState, refresh?: boolean } = {}): Promise<void> {
-    const wanted = readWorkIds(this.options.workMarks)
     // Nothing marked means nothing to look for, and a whole history read to
     // discover it. Say so instead.
-    if (!wanted.size) {
-      toast('You haven’t marked any works as read yet.', { type: 'error', name: 'nothing-marked' })
+    if (!readWorkIdsCached(this.options.workMarks).size) {
+      // A view drawn again with its last mark gone has nothing left to show.
+      if (opts.initialState)
+        closeSearchView()
+      sayNothingMarked()
       return
     }
     // The Status facet's "Marked for later" value is read synchronously per work
@@ -131,15 +148,17 @@ export class SearchReadWorks extends Unit {
       this.logger.error('Could not read the works the last scrape missed', err)
       return new Set<string>()
     })
-    await openSearchView(this.source(userId, wanted, absent), this.options, opts)
+    await openSearchView(this.source(userId, absent), pageOptions(), { ...opts, by: this.name })
   }
 
   /**
-   * Everything the shared host needs: the marked works to look for, the history
-   * to look for them in, and which of them the last scrape looked for and didn't
-   * find (kept up to date as scrapes finish, which is why it is a live set).
+   * Everything the shared host needs: the marked works to look for, read from
+   * the marks as they stand each time, the history to look for them in, and
+   * which of them the last scrape looked for and didn't find (kept up to date as
+   * scrapes finish, which is why it is a live set).
    */
-  source(userId: string, wanted: Set<string>, absent: Set<string>): SearchSource {
+  source(userId: string, absent: Set<string>): SearchSource {
+    const wanted = (): ReadonlySet<string> => readWorkIdsCached(this.options.workMarks)
     const listUrl = getArchiveLink(`/users/${userId}/readings`)
     // Page 1, when counting the pages had to fetch it (see `pageCount`). One-shot:
     // whoever reads it next is the scrape that the count was worked out for.
@@ -169,7 +188,7 @@ export class SearchReadWorks extends Unit {
       // doing that every day for works that aren't there is the cost this avoids.
       topUp: (stored) => {
         const have = new Set(stored.map(work => work.workId))
-        const missing = new Set([...wanted].filter(id => !have.has(id) && !absent.has(id)))
+        const missing = new Set([...wanted()].filter(id => !have.has(id) && !absent.has(id)))
         if (!missing.size)
           return null
         return {
@@ -193,11 +212,11 @@ export class SearchReadWorks extends Unit {
       // and visited before then is fetched from its own page (`recover`).
       newestFirst: () => BY_LAST_VISIT,
       // The list is the marks; the history is only where their blurbs live.
-      select: works => works.filter(work => wanted.has(work.workId)),
+      select: works => works.filter(work => wanted().has(work.workId)),
       // Stateless on purpose. The source outlives a single scrape — a background
       // refresh reuses it — so a running tally of what is left to find would be
       // empty by the second scrape and stop it on its first page.
-      satisfied: ids => [...wanted].every(id => ids.has(id)),
+      satisfied: ids => [...wanted()].every(id => ids.has(id)),
       // Nothing here is hidden: every work is one the reader marked themselves,
       // and the whole point of the list is to look back over what they marked —
       // a verdict set to hide its works would otherwise empty the very list that
@@ -222,7 +241,7 @@ export class SearchReadWorks extends Unit {
       },
       // A read work in no history is fetched from its own page; only one whose
       // page fails is written off (and remembered, for `topUp` above to skip).
-      recover: (works, opts) => recoverReadWorks(snapshotKey(userId), wanted, works, opts),
+      recover: (works, opts) => recoverReadWorks(snapshotKey(userId), wanted(), works, opts),
       prepare: (works, { fresh }) => {
         applyStatus(works, this.options)
         if (!fresh || reported)
@@ -231,13 +250,13 @@ export class SearchReadWorks extends Unit {
         // have held: a cached render answers an older question (marks made since
         // are simply not in it yet), and a list cut short by the reader's own
         // works ceiling is not a list with anything missing from it.
-        const reachable = Math.min(wanted.size, limitFor(this.options))
+        const reachable = Math.min(wanted().size, limitFor(this.options))
         const missed = reachable - works.length
         if (missed <= 0)
           return
         reported = true
         toast(
-          `${missed.toLocaleString()} of your ${wanted.size.toLocaleString()} read works couldn’t be loaded from AO3 — deleted, locked, or not reached yet.`,
+          `${missed.toLocaleString()} of your ${wanted().size.toLocaleString()} read works couldn’t be loaded from AO3 — deleted, locked, or not reached yet.`,
           { type: 'error' },
         )
       },
@@ -257,4 +276,8 @@ export class SearchReadWorks extends Unit {
 
 function snapshotKey(userId: string): string {
   return `${SOURCE_ID}:${userId}`
+}
+
+function sayNothingMarked(): void {
+  toast('You haven’t marked any works as read yet.', { type: 'error', name: 'nothing-marked' })
 }

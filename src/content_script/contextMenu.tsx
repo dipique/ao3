@@ -434,9 +434,9 @@ function mount(node: HTMLElement, at: { x: number, y: number }, opts: PopoverOpt
   node.style.top = `${top}px`
   node.style.visibility = ''
 
-  // A global re-run removes every `.AO3E` node, ours included, without going
-  // through closeFloating — so a handler that fires afterwards would be acting
-  // on a detached element. Treat that as "already dismissed" and tidy up.
+  // Whatever takes the menu out of the page without going through closeFloating
+  // leaves a handler that fires afterwards acting on a detached element. Treat
+  // that as "already dismissed" and tidy up.
   const stale = (): boolean => {
     if (current?.isConnected)
       return false

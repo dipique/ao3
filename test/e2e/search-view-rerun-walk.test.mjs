@@ -99,9 +99,8 @@ const writeOption = (tab, name, value) => rerun(tab, () => tab.evaluate((key, ne
 
 /**
  * A listing walked for the first time — the walk that keeps its copy — while an
- * options change re-runs the page under it. Every options change does, from any
- * tab, and a re-run takes everything the extension drew off the page; the walk
- * mustn't go with it, nor be started again.
+ * options change re-runs the page's units under it. Every options change does,
+ * from any tab; the walk mustn't stop, nor be started again.
  */
 describe('a search view\'s first walk across a re-run', { skip }, () => {
   let browser
@@ -154,7 +153,7 @@ describe('a search view\'s first walk across a re-run', { skip }, () => {
     await until('the first page to be on screen', async () => await walkNote(tab) === '1/2')
   }
 
-  test('pressed, its first page is up while it walks on; the re-run puts it back still walking, then the rest, drawn as the options now say, and no page is fetched twice', async () => {
+  test('pressed, its first page is up while it walks on; the re-run leaves it walking, then the rest, drawn as the options now say, and no page is fetched twice', async () => {
     const page = await heldListing(ON)
     const { tab, requests } = page
     try {
@@ -165,7 +164,7 @@ describe('a search view\'s first walk across a re-run', { skip }, () => {
       assert.deepEqual(await allStoredLists(tab), {}, 'and nothing kept yet')
 
       await writeOption(tab, 'searchPerPage', 25)
-      await until('the view to be back', async () => await walkNote(tab) !== null)
+      await until('the view to be there still', async () => await walkNote(tab) !== null)
       assert.equal(await walkNote(tab), '1/2', 'the same walk, where it had got to')
       assert.deepEqual(await shownIds(tab), IDS.slice(0, PER_PAGE))
       assert.deepEqual(await hidden(tab, NATIVE), [true, true, true], 'the listing stays out of the way')
@@ -198,7 +197,7 @@ describe('a search view\'s first walk across a re-run', { skip }, () => {
       await until('the progress to be up', async () => await progressText(tab) === '0/2')
 
       await writeOption(tab, 'searchPerPage', 25)
-      await until('the progress to be back', async () => await progressText(tab) === '0/2')
+      await until('the progress to be there still', async () => await progressText(tab) === '0/2')
 
       page.releaseFirst()
       await until('the first page to be on screen', async () => await walkNote(tab) === '1/2')
@@ -243,7 +242,7 @@ describe('a search view\'s first walk across a re-run', { skip }, () => {
     }
   })
 
-  test('waiting at the limit gate, it asks again after the re-run, and loads only what is agreed to', async () => {
+  test('waiting at the limit gate, it is still waiting after the re-run, and loads only what is agreed to', async () => {
     const page = await heldListing({ ...ON, 'option.searchMaxResults': PER_PAGE })
     const { tab, requests } = page
     try {
@@ -252,7 +251,7 @@ describe('a search view\'s first walk across a re-run', { skip }, () => {
       await tab.waitForSelector(GATE_LOAD)
 
       await writeOption(tab, 'searchPerPage', 51)
-      await until('the gate to be back', async () => await tab.$(GATE_LOAD) !== null)
+      await until('the gate to be there still', async () => await tab.$(GATE_LOAD) !== null)
       assert.deepEqual(walks(requests), [], 'nothing is walked before the reader agrees')
 
       await tab.click(GATE_LOAD)
@@ -286,7 +285,7 @@ describe('a search view\'s first walk across a re-run', { skip }, () => {
       await halfWalked(page)
 
       await writeOption(tab, 'searchPerPage', 51)
-      await until('the view to be back', async () => await walkNote(tab) !== null)
+      await until('the view to be there still', async () => await walkNote(tab) !== null)
       assert.equal(await walkNote(tab), '1/2')
 
       page.release()
@@ -314,7 +313,7 @@ describe('a search view\'s first walk across a re-run', { skip }, () => {
       await halfWalked(page)
 
       await writeOption(tab, 'searchPerPage', 51)
-      await until('the view to be back', async () => await walkNote(tab) !== null)
+      await until('the view to be there still', async () => await walkNote(tab) !== null)
       assert.equal(await walkNote(tab), '1/2')
 
       page.release()
@@ -361,7 +360,7 @@ describe('a search view\'s first walk across a re-run', { skip }, () => {
         await until('the review to be up', async () => !!await tab.$('.AO3E--search-host.AO3E--tracked-review'))
 
         await writeOption(tab, 'searchPerPage', 51)
-        await until('the review to be back', async () => !!await tab.$('.AO3E--search-host.AO3E--tracked-review .AO3E--tracked-review--bar'))
+        await until('the review to be there still', async () => !!await tab.$('.AO3E--search-host.AO3E--tracked-review .AO3E--tracked-review--bar'))
 
         held.resolve()
         await until('the review to show its works', async () => JSON.stringify((await shownIds(tab)).sort()) === JSON.stringify(ids))
