@@ -11,12 +11,14 @@ import { attachMenuTrigger, buildIndicators, existingIndicator, standardLinkItem
 import { activeFilterDirs, facetForTagType, filterMenuItems, filterTargetFor } from './filterTarget.js'
 import { matchedRuleItems, ruleBehaviorItems } from './ruleMenuItems.tsx'
 import { stampOwner, unitReading } from './Unit.js'
+import { WORK_META_SELECTOR } from './workPage.ts'
 
 /**
  * The shared half of the toolbars that decorate a *tag link* — a link standing
  * for a {@link Tag} that the reader can filter on and write a rule about.
  * `TagToolbar` (the text-based tags under a blurb) and `FandomToolbar` (the
- * id-based fandoms in `h5.fandoms`) are both this, and differ only in which
+ * id-based fandoms in `h5.fandoms`) are both this, and both also claim their
+ * kind of tag in a work page's tag box. They differ only in which
  * links they claim, how a link becomes a `Tag`, and what the page's own sidebar
  * can do with one — which is exactly what {@link TagLinkToolbar}'s abstract
  * members ask for.
@@ -149,7 +151,8 @@ export abstract class TagLinkToolbar extends unitReading('fandomToolbar', 'openM
         // The star's colour follows the tag's own type, so a highlighted
         // relationship can read differently from a highlighted freeform.
         highlightColor: ruleTargetColor(tag.type ?? 'tag', rules.colors),
-        filter: filterTargetFor(link, this.facetFor(tag), this.nativeTargetFor(link)),
+        // A work page has no search for its tag box to filter.
+        filter: link.closest(WORK_META_SELECTOR) ? null : filterTargetFor(link, this.facetFor(tag), this.nativeTargetFor(link)),
         indicator: existingIndicator(link),
         noun: this.noun,
         owner: this.owner,

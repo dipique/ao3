@@ -7,16 +7,18 @@ import { resetFilterSidebarCaches } from '#content_script/filterSidebar.js'
 import { nativeTagTarget, onFilterTargetChange } from '#content_script/filterTarget.js'
 import { syncTagLinkEntries, TagLinkToolbar } from '#content_script/tagLinkToolbar.js'
 import { getTagFromElement } from '#content_script/utils.js'
+import { WORK_META_SELECTOR } from '#content_script/workPage.ts'
 
 import { ApplyTagSets } from './ApplyTagSets.ts'
 import { TextReplace } from './TextReplace.ts'
 
 /**
- * Blurb tag links we decorate. These are the text-based tags (relationships,
- * characters, additional tags, warnings) shown under each work — NOT the
- * fandom tags in `h5.fandoms`, which are id-based and handled by FandomToolbar.
+ * Tag links we decorate. These are the text-based tags (relationships,
+ * characters, additional tags, warnings) shown under each work, and every tag
+ * but the fandoms in a work page's tag box — NOT the fandom tags, which are
+ * id-based and handled by FandomToolbar.
  */
-const TAG_LINK_SELECTOR = '.blurb ul.tags a.tag'
+const TAG_LINK_SELECTOR = `.blurb ul.tags a.tag, ${WORK_META_SELECTOR} dd.tags:not(.fandom) a.tag`
 
 const entries: TagLinkEntry[] = []
 

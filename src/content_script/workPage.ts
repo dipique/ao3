@@ -1,6 +1,12 @@
 import { entityIdFromURL } from '#common'
 
 /**
+ * The tag box at the top of a work page: its rating, warnings, fandoms and the
+ * rest, each list in a `dd` named for its tag type.
+ */
+export const WORK_META_SELECTOR = 'dl.work.meta'
+
+/**
  * The individual work page's own title heading — a bare `<h2>`, not a link, so a
  * blurb-link selector misses it. Null on any other page.
  */

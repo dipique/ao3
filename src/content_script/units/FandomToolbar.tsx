@@ -12,19 +12,20 @@ import {
 import { nativeFandomTarget, onFilterTargetChange } from '#content_script/filterTarget.js'
 import { findFacetBridge } from '#content_script/searchView/facetBridge.ts'
 import { syncTagLinkEntries, TagLinkToolbar } from '#content_script/tagLinkToolbar.js'
+import { WORK_META_SELECTOR } from '#content_script/workPage.ts'
 
 import { ApplyTagSets } from './ApplyTagSets.ts'
 import { TextReplace } from './TextReplace.ts'
 
 /**
- * Blurb fandom links. Unlike the text-based tags handled by TagToolbar, the
+ * Fandom links, in a blurb or a work page's tag box. Unlike the text-based tags handled by TagToolbar, the
  * sidebar filters fandoms by numeric id, so include/exclude must resolve each
  * displayed name to an id first — the one thing the in-memory search view's
  * fandom facet doesn't need, since it filters the works it already holds by
  * name. Hide / always-show / highlight, however, are persistent rules keyed by
  * name (target {@link TagType.Fandom}), so they need no id and work on any page.
  */
-const FANDOM_LINK_SELECTOR = 'h5.fandoms a.tag'
+const FANDOM_LINK_SELECTOR = `h5.fandoms a.tag, ${WORK_META_SELECTOR} dd.fandom a.tag`
 
 const entries: TagLinkEntry[] = []
 
