@@ -172,6 +172,20 @@ export function excludesFromSearch(priority: number, minPriority: unknown): bool
  */
 export type RuleTarget = 'tag' | TagType | 'author' | 'work' | 'series'
 
+/**
+ * What a rule does while it is on: every behaviour but `none`, which is what
+ * the editor's Rule Enabled switch writes when it is off.
+ */
+export type RuleAction = Exclude<FilterBehavior, 'none'>
+
+export const RULE_ACTIONS: readonly { value: RuleAction, label: string, help: string }[] = [
+  { value: 'hide', label: 'Hide Work', help: 'Takes matching works out of listings entirely.' },
+  { value: 'collapse', label: 'Collapse', help: 'Folds matching works down to a line saying why, with a button to show them.' },
+  { value: 'highlight', label: 'Highlight', help: 'Colours the match on each work, so it stands out. Hides nothing.' },
+  { value: 'invert', label: 'Always show', help: 'Keeps matching works in sight when another rule would hide them, unless that rule has a higher priority.' },
+  { value: 'hideFilter', label: 'Hide Tag', help: 'Leaves the works alone, and takes the tag itself out of their tag lists and the filter sidebar.' },
+]
+
 /** Every rule target, in the order the options UI offers them. */
 export const RULE_TARGETS: RuleTarget[] = ['tag', ...TagType.values(), 'author', 'work', 'series']
 

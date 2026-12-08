@@ -1,15 +1,13 @@
 <script setup lang="ts">
-import type { Rule, SynonymRuleFix, TagSet, TagSetAction, TagType } from '#common'
+import type { Rule, SetDraft, SynonymRuleFix, TagSet, TagSetAction, TagType } from '#common'
 
-import { ruleSubject, TAG_SET_ACTIONS } from '#common'
+import { addSlotLabel, conflictRuleLine, draftProblems, fixesAt, newRetargetConflicts, openSetDraft, OUTPUT_TYPE_CHOICES, planSetSave, retargetTarget, rulesStep, showsSlotList, synonymRuleFixes, synonymRulesIntro, TAG_SET_ACTIONS } from '#common'
 
 import type { DropTarget } from '../../model/rowDrag.ts'
-import type { SetDraft } from '../../model/tagSets.ts'
 
 import { listCount } from '../../model/listView.ts'
 import { dropPlace } from '../../model/rowDrag.ts'
-import { RULE_ACTIONS } from '../../model/ruleEditor.ts'
-import { addSlotLabel, draftProblems, findSet, fixesAt, moveSet, newRetargetConflicts, openSetDraft, OUTPUT_TYPE_CHOICES, planSetSave, retargetTarget, rulesStep, setOrderOff, setRow, shownSets, showsSlotList, synonymRuleFixes, synonymRulesIntro, withoutSet } from '../../model/tagSets.ts'
+import { findSet, moveSet, setOrderOff, setRow, shownSets, withoutSet } from '../../model/tagSets.ts'
 
 const { enabled, sets } = useOption('tagSets')
 const { filters } = useOption('rules')
@@ -110,14 +108,6 @@ function removeOutput(index: number) {
   draft.value.outputs.splice(index, 1)
   if (draft.value.outputs.length === 0)
     draft.value.outputs.push({ name: '', type: null })
-}
-
-/** What a rule the new inputs would leave with no effect says it does. */
-function ruleLine(rule: Rule): string {
-  const behavior = rule.behavior === 'none'
-    ? 'Disabled'
-    : RULE_ACTIONS.find(a => a.value === (rule.behavior ?? 'hide'))?.label ?? 'Hide Work'
-  return `${behavior}: ${ruleSubject(rule)}`
 }
 
 /**
@@ -346,11 +336,11 @@ function setFix(rule: Rule, fix: SynonymRuleFix) {
             :data-rule-fix="filters.indexOf(rule)"
           >
             <legend text="[12.5px]" mb-1.5 font-medium>
-              {{ ruleLine(rule) }}
+              {{ conflictRuleLine(rule) }}
             </legend>
             <RadioBox
               :model-value="fixes.get(rule)!"
-              :aria-label="ruleLine(rule)"
+              :aria-label="conflictRuleLine(rule)"
               class="self-start"
               @update:model-value="setFix(rule, $event as SynonymRuleFix)"
             >

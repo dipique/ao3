@@ -1,4 +1,4 @@
-import type { FilterBehavior, HighlightPreset, Rule, RuleColors, RulePriorityDefaults, RuleTarget } from '../../common/rules.ts'
+import type { FilterBehavior, HighlightPreset, Rule, RuleAction, RuleColors, RulePriorityDefaults, RuleTarget } from '../../common/rules.ts'
 import type { RegexRun } from './regexCheck.ts'
 
 import { TagType } from '../../common/data.ts'
@@ -10,20 +10,6 @@ import { compilePattern } from './regexCheck.ts'
  * {@link RuleDraft}; the functions here take one and return the next, and
  * {@link draftRule} turns it into the rule to store.
  */
-
-/**
- * What a rule does while it is on: every behaviour but `none`, which is what
- * the editor's Rule Enabled switch writes when it is off.
- */
-export type RuleAction = Exclude<FilterBehavior, 'none'>
-
-export const RULE_ACTIONS: readonly { value: RuleAction, label: string, help: string }[] = [
-  { value: 'hide', label: 'Hide Work', help: 'Takes matching works out of listings entirely.' },
-  { value: 'collapse', label: 'Collapse', help: 'Folds matching works down to a line saying why, with a button to show them.' },
-  { value: 'highlight', label: 'Highlight', help: 'Colours the match on each work, so it stands out. Hides nothing.' },
-  { value: 'invert', label: 'Always show', help: 'Keeps matching works in sight when another rule would hide them, unless that rule has a higher priority.' },
-  { value: 'hideFilter', label: 'Hide Tag', help: 'Leaves the works alone, and takes the tag itself out of their tag lists and the filter sidebar.' },
-]
 
 /** Why Hide Tag is inert for an author, a work or a series: there is no tag to take out. */
 export const HIDE_TAG_OFF = 'Only for tags'

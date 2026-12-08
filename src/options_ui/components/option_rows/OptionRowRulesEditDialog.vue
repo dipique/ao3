@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import type { ComponentInstance, GlobalComponents } from 'vue'
 
-import type { Rule, RuleTarget } from '#common'
+import type { Rule, RuleAction, RuleTarget } from '#common'
 
-import { alwaysReplacedBy, HIGHLIGHT_PRESETS, isTagTarget, MAX_PRIORITY, MIN_PRIORITY, replacedRuleNote, RULE_TARGETS, ruleTargetColor, ruleTargetLabel, tagSetIndex } from '#common'
+import { alwaysReplacedBy, HIGHLIGHT_PRESETS, isTagTarget, MAX_PRIORITY, MIN_PRIORITY, replacedRuleNote, RULE_ACTIONS, RULE_TARGETS, ruleTargetColor, ruleTargetLabel, tagSetIndex } from '#common'
 
-import type { RuleAction, Swatch } from '../../model/ruleEditor.ts'
+import type { Swatch } from '../../model/ruleEditor.ts'
 
-import { canSave, draftRule, HIDE_TAG_OFF, HIGHLIGHT_PRIORITY_NOTE, openDraft, RULE_ACTIONS, RULE_OFF_HELP, ruleSummary, saveButton, usesColor, usesPriority, valueField, withAction, withSwatch, withTarget } from '../../model/ruleEditor.ts'
+import { canSave, draftRule, HIDE_TAG_OFF, HIGHLIGHT_PRIORITY_NOTE, openDraft, RULE_OFF_HELP, ruleSummary, saveButton, usesColor, usesPriority, valueField, withAction, withSwatch, withTarget } from '../../model/ruleEditor.ts'
 
 const context = OptionRowRulesContext.inject()
 const { filters, colors } = useOption('rules')

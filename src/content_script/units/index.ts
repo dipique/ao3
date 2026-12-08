@@ -34,6 +34,7 @@ import { SearchTextResults } from './SearchTextResults.tsx'
 import { Stats } from './Stats/Stats.ts'
 import { StyleTweaks } from './StyleTweaks.tsx'
 import { SyncNotice } from './SyncNotice.ts'
+import { TagSetDrag } from './TagSetDrag.ts'
 import { TagToolbar } from './TagToolbar.tsx'
 import { TextReplace } from './TextReplace.ts'
 import { TextReplaceTools } from './TextReplaceTools.tsx'
@@ -83,6 +84,8 @@ export const UNITS = [
   // The context-menu decorators. Subscribe/mute/mark-for-later were folded into
   // the author and work menus, so they're no longer separate units.
   TagToolbar,
+  // Beside the tag menus: dragging a tag onto another opens the tag set editor.
+  TagSetDrag,
   RequiredTagsToolbar,
   FandomToolbar,
   HideAuthorToolbar,

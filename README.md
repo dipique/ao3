@@ -61,6 +61,7 @@ Some features are on out of the box: the statistics, a narrower reading column, 
   - **Deconstruct**: if a work has the tag, its component tags show in its place.
   - **Combine**: if a work has all of the tags, the combined tags show in their place.
   - **Transform**: if a work has all of the tags, the added tags show as well.
+  - In a listing, drag one work's tag onto another tag to add a set from the page: the editor opens as a Consolidate set with the dragged tag as the synonym and the other as the prime tag.
   - An output of Deconstruct, Combine or Transform can have a type of its own (fandom, relationship, character or additional tag), and joins that type's group, starting one where the work has none. Otherwise it takes the type of the tag it replaces. Hovering an added tag names the tags it replaced or was added for.
   - Saving a Consolidate set offers to point the exact rules on its synonyms at the prime, delete them or leave them. A rule left on a tag that a set always replaces is marked as having no effect. Excluding a Consolidate prime or a Deconstruct component from AO3's search excludes the tags it stands for too.
 - **Show original tags**, a pill on the floating toolbar wherever tag sets or Hide Tag rules change a page's tags, shows every work's tags as AO3 lists them, and the sidebar rows Hide Tag rules take out, until you switch it back. Rules still go by the changed tags. It stays on this browser only; an offline copy's work page has the same pill, for as long as the page is open.

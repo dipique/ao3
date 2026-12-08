@@ -1254,24 +1254,28 @@ body.AO3E--peek-hidden li[data-ao3e-hidden-by] > .AO3E--hide-works--wrapper[data
   top: 0 !important;
 }
 
-.AO3E--replace-editor {
+.AO3E--replace-editor,
+.AO3E--set-editor {
   display: flex;
   flex-direction: column;
   gap: 0.6em;
 }
 
-.AO3E--replace-editor--title {
+.AO3E--replace-editor--title,
+.AO3E--set-editor--title {
   font-weight: 700;
   line-height: 1.3;
 }
 
-.AO3E--replace-editor--field {
+.AO3E--replace-editor--field,
+.AO3E--set-editor--field {
   display: flex;
   flex-direction: column;
   gap: 0.25em;
 }
 
-.AO3E--replace-editor--label {
+.AO3E--replace-editor--label,
+.AO3E--set-editor--label {
   font-size: 0.82em;
   font-weight: 700;
   opacity: 0.75;
@@ -1280,7 +1284,8 @@ body.AO3E--peek-hidden li[data-ao3e-hidden-by] > .AO3E--hide-works--wrapper[data
 /* Same fight as the progress editor's fields: AO3's skin styles bare `input`s
    with a selector our single class doesn't outrank, so the colours, the inset
    shadow and the focus state all have to be stated over the top of it. */
-.AO3E--replace-editor--input {
+.AO3E--replace-editor--input,
+.AO3E--set-editor--input {
   box-sizing: border-box;
   width: 100%;
   margin: 0;
@@ -1295,7 +1300,8 @@ body.AO3E--peek-hidden li[data-ao3e-hidden-by] > .AO3E--hide-works--wrapper[data
   font-size: 1em;
 }
 
-.AO3E--replace-editor--input:focus {
+.AO3E--replace-editor--input:focus,
+.AO3E--set-editor--input:focus {
   background: var(--ao3e-field-bg) !important;
   color: var(--ao3e-field-fg) !important;
   border-color: var(--ao3e-surface-accent) !important;
@@ -1332,17 +1338,20 @@ body.AO3E--peek-hidden li[data-ao3e-hidden-by] > .AO3E--hide-works--wrapper[data
   accent-color: var(--ao3e-surface-accent);
 }
 
-.AO3E--replace-editor--error {
+.AO3E--replace-editor--error,
+.AO3E--set-editor--error {
   font-size: 0.8em;
   color: var(--ao3e-surface-danger);
 }
 
-.AO3E--replace-editor--note {
+.AO3E--replace-editor--note,
+.AO3E--set-editor--note {
   font-size: 0.78em;
   opacity: 0.6;
 }
 
-.AO3E--replace-editor--actions {
+.AO3E--replace-editor--actions,
+.AO3E--set-editor--actions {
   display: flex;
   justify-content: flex-end;
   gap: 0.4em;
@@ -1350,7 +1359,10 @@ body.AO3E--peek-hidden li[data-ao3e-hidden-by] > .AO3E--hide-works--wrapper[data
 
 .AO3E--replace-editor--cancel,
 .AO3E--replace-editor--delete,
-.AO3E--replace-editor--save {
+.AO3E--replace-editor--save,
+.AO3E--set-editor--back,
+.AO3E--set-editor--cancel,
+.AO3E--set-editor--save {
   padding: 0.3em 0.9em;
   border: 1px solid var(--ao3e-field-border);
   border-radius: 0.3em;
@@ -1373,11 +1385,99 @@ body.AO3E--peek-hidden li[data-ao3e-hidden-by] > .AO3E--hide-works--wrapper[data
   border-color: var(--ao3e-surface-danger);
 }
 
-.AO3E--replace-editor--save {
+.AO3E--replace-editor--save,
+.AO3E--set-editor--save {
   border-color: transparent;
   background: var(--ao3e-surface-accent);
   color: var(--ao3e-surface-accent-fg);
   font-weight: 700;
+}
+
+/* The tag set editor's own parts. Back sits apart from the pair that close
+   the editor, as Delete does in the replacement editor. */
+.AO3E--set-editor--back {
+  margin-right: auto;
+}
+
+.AO3E--set-editor--save:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.AO3E--set-editor--fields {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6em;
+}
+
+.AO3E--set-editor--slot {
+  display: flex;
+  align-items: center;
+  gap: 0.3em;
+}
+
+.AO3E--set-editor--remove,
+.AO3E--set-editor--add {
+  padding: 0.1em 0.4em;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.AO3E--set-editor--remove {
+  opacity: 0.7;
+}
+
+.AO3E--set-editor--add {
+  align-self: flex-start;
+  padding-left: 0;
+  color: var(--ao3e-surface-accent);
+  font-size: 0.82em;
+  text-decoration: underline;
+}
+
+.AO3E--set-editor--intro {
+  font-size: 0.9em;
+}
+
+.AO3E--set-editor--rule {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2em 0.9em;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.AO3E--set-editor--rule > legend {
+  margin-bottom: 0.3em;
+  padding: 0;
+}
+
+.AO3E--set-editor--choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  margin: 0;
+  font-size: 0.85em;
+  cursor: pointer;
+}
+
+.AO3E--set-editor--radio {
+  width: auto !important;
+  margin: 0 !important;
+  box-shadow: none !important;
+  color-scheme: var(--ao3e-color-scheme);
+  accent-color: var(--ao3e-surface-accent);
+}
+
+/* The tag a dragged tag would be dropped on, to become its synonym. */
+.AO3E--tag-drop-target {
+  outline: 2px solid var(--ao3e-surface-accent);
+  outline-offset: 1px;
+  border-radius: 2px;
 }
 
 .AO3E--symbols-key {
