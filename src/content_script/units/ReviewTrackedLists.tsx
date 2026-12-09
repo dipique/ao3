@@ -3,12 +3,13 @@ import MdiChevronLeft from '~icons/mdi/chevron-left.jsx'
 import MdiChevronRight from '~icons/mdi/chevron-right.jsx'
 import MdiLoading from '~icons/mdi/loading.jsx'
 
-import type { CopyFailure, Day, ListView, Options, SnapshotDescriptor, TrackedList, TrackedReviewCache } from '#common'
+import type { CopyFailure, Day, ListView, TrackedList, TrackedReviewCache } from '#common'
 import type { Work } from '#content_script/blurb.js'
 import type { ReadingsView } from '#content_script/readingsNav.tsx'
 import type { LoadResult, SearchHeaderControl, SearchSource } from '#content_script/searchView/host.tsx'
 import type { ViewState } from '#content_script/searchView/view.tsx'
 import type { ReviewWindow } from '#content_script/tracked/reviewWindow.ts'
+import type { ReviewedSet } from '#content_script/tracked/storeWindow.ts'
 import type { ReadStatus } from '#content_script/tracked/updateCopies.ts'
 import type { UnitClass } from '#content_script/Unit.js'
 
@@ -27,35 +28,29 @@ import {
   fromShortId,
   getArchiveLink,
   listsAtCopy,
-  markedWorkIds,
   options,
-  packIds,
   parseUser,
-  readWorkIds,
-  reviewBasis,
   reviewStart,
   reviewStatus,
   sameReviewBasis,
   sourceLabel,
   toast,
   toShortId,
-  unpackIds,
   utcToday,
 } from '#common'
 import { PATIENCE, WAIT_BUDGET, watchWaitLine } from '#content_script/archiveFetch.js'
 import { extensionAlive } from '#content_script/extensionAlive.js'
 import { linkedTo, openLinked } from '#content_script/lists/openLink.ts'
-import { loadMarkedForLaterIndex, markedForLaterIds } from '#content_script/markedForLaterIndex.js'
 import { pageOptions } from '#content_script/pageOptions.ts'
 import { PAGE_RUN } from '#content_script/pageRun.ts'
 import { anchorItem, hideClearHistory, listChrome, onHistoryPage, readingsUser, showClearHistory, showListChrome } from '#content_script/readingsNav.tsx'
-import { pruneBlurbs } from '#content_script/searchView/blurbStore.ts'
-import { onStoredListsChanged, readStoredLists, snapshotWorkIds } from '#content_script/searchView/cache.ts'
+import { onStoredListsChanged, readStoredLists } from '#content_script/searchView/cache.ts'
 import { VIEW_UNITS } from '#content_script/searchView/decorate.ts'
 import { closeSearchView, isSearchViewOpen, openSearchView, rebuildSearchView, undecorated, VIEW_READS } from '#content_script/searchView/host.tsx'
 import { applyStatus } from '#content_script/searchView/status.ts'
 import { claimReads } from '#content_script/tracked/readClaim.ts'
 import { computeWindow } from '#content_script/tracked/reviewWindow.ts'
+import { REVIEW_HASH, REVIEW_KEY, reviewDescriptor, takeReviewed, writeWindowFacts } from '#content_script/tracked/storeWindow.ts'
 import { updateTrackedCopies } from '#content_script/tracked/updateCopies.ts'
 import { unitReading } from '#content_script/Unit.js'
 import React from '#dom'
@@ -75,19 +70,6 @@ const VIEW: ReadingsView = { buttonClass: BUTTON_CLASS, chromeClass: CHROME_CLAS
 
 /** Identifies this use of the search view — one id for the feature, as everywhere else. */
 const SOURCE_ID = 'tracked-review'
-
-/**
- * The stored window's key. One list, not one per reader: a review is computed
- * from the reader's own options and records, and the readings page it opens on
- * has already refused anyone else's.
- */
-const CACHE_KEY = 'tracked-review'
-
-/**
- * The review's own link, which opens it straight away — what the toolbar's
- * pill links to. Another spelling of its open URL.
- */
-const HASH = '#ao3e-tracked'
 
 /**
  * How long Undo stays on offer after a range is marked reviewed. Longer than an
@@ -178,18 +160,6 @@ function takeEmptyWindow(): QuietWindow | null {
   const quiet = emptyWindow
   emptyWindow = null
   return quiet
-}
-
-/** Work ids the reader has already dealt with, and whether the saved-work half is real. */
-interface ReviewedSet {
-  ids: Set<string>
-  /**
-   * Whether the Marked for Later index has ever been filled on this browser. It
-   * is a local cache of the last visit to that page, so on a browser that has
-   * never opened it only the read half of "already dealt with" applies — and the
-   * toolbar says so rather than quietly showing more.
-   */
-  savedKnown: boolean
 }
 
 /**
@@ -283,7 +253,7 @@ export class ReviewTrackedLists extends unitReading('hideCrossovers', 'hideMarke
     // filters come across but the works don't.
     const moved = advanced
     advanced = false
-    if (!rebuildSearchView(CACHE_KEY, opts => this.openView(pageUser, opts), { reuseWorks: !moved }))
+    if (!rebuildSearchView(REVIEW_KEY, opts => this.openView(pageUser, opts), { reuseWorks: !moved }))
       void openLinked('review', opts => this.openView(pageUser, opts))
   }
 
@@ -325,11 +295,11 @@ export class ReviewTrackedLists extends unitReading('hideCrossovers', 'hideMarke
     // Start Review on the options page falls back on. A review is computed
     // from several queries at once, so there is no listing behind it — which
     // is also why `load` replaces the whole scrape.
-    const home = getArchiveLink(`/users/${encodeURIComponent(userId)}/readings${HASH}`)
+    const home = getArchiveLink(`/users/${encodeURIComponent(userId)}/readings${REVIEW_HASH}`)
     return {
       id: SOURCE_ID,
-      cacheKey: CACHE_KEY,
-      descriptor: () => descriptorFor(userId),
+      cacheKey: REVIEW_KEY,
+      descriptor: () => reviewDescriptor(userId),
       // Required of every source, and meaningless for one that loads its own
       // works: nothing here is ever asked for a page.
       pageUrl: () => home,
@@ -454,92 +424,11 @@ export class ReviewTrackedLists extends unitReading('hideCrossovers', 'hideMarke
    * works are the stored list, which the host writes.
    */
   private async commit(next: ReviewWindow): Promise<void> {
-    const previous = facts
-    const { window } = next
-    const sources: { [sid: string]: string } = {}
-    const shown = new Set(next.works.map(work => toShortId(work.workId)))
-    for (const work of window.works) {
-      if (shown.has(work.sid))
-        sources[work.sid] = work.lists.join(',')
-    }
-    const days: { [day: string]: number } = {}
-    for (const [day, count] of window.days)
-      days[String(day)] = count
-
-    const retired = await this.retire(previous, sources, this.options)
-    const stored: TrackedReviewCache = {
-      start: window.start,
-      end: window.end,
-      computedAt: Date.now(),
-      ...reviewBasis(this.options.trackedLists),
-      sources,
-      days,
-      failed: window.failed,
-      pending: window.pending,
-      retired: packIds(retired),
-    }
-    facts = stored
+    const written = await writeWindowFacts(next, facts, this.options.trackedLists, this.options)
+    for (const id of written.pruned)
+      parsed.delete(id)
+    facts = written.facts
     factsStale = false
-    await cache.set({ trackedReview: stored })
-  }
-
-  /**
-   * Discard the blurbs the outgoing window leaves behind, and hand back the ids
-   * that have to wait.
-   *
-   * A reviewed window is disposable by construction — forty-odd blurbs the
-   * reader has been through, that no list will name again — and a reader who
-   * clears one a day would otherwise pile up a hundred megabytes of them in a
-   * year, unnoticed, because there is no quota to bump into. So this runs
-   * whatever the reader's orphan setting says, which governs the lists they
-   * chose to keep rather than a window that exists to be thrown away.
-   *
-   * Three kinds of work are kept even so: one a stored list still holds — a
-   * tracked list's copy keeps its reviewed works, and lets them go when it is
-   * reset — one carrying a mark, and one saved for later. The read list rebuilds a work from a stored blurb
-   * rather than fetching its page, so a work marked during a review is exactly
-   * the one worth keeping.
-   */
-  private async retire(previous: TrackedReviewCache | null, incoming: { [sid: string]: string }, opts: Pick<Options, 'workMarks'>): Promise<Set<string>> {
-    const waiting = unpackIds(previous?.retired ?? '')
-    for (const sid of Object.keys(previous?.sources ?? {})) {
-      if (sid in incoming)
-        continue
-      const id = fromShortId(sid)
-      if (id)
-        waiting.add(id)
-    }
-    if (!waiting.size)
-      return waiting
-
-    const spared = keptWorkIds(opts)
-    for (const id of [...waiting]) {
-      if (spared.has(id))
-        waiting.delete(id)
-    }
-    if (!waiting.size)
-      return waiting
-
-    try {
-      const referenced = await snapshotWorkIds()
-      const plan = await pruneBlurbs([...waiting], referenced)
-      for (const id of plan.ids) {
-        waiting.delete(id)
-        parsed.delete(id)
-      }
-      // A work another stored list holds is that list's to keep: a tracked
-      // list's copy keeps its reviewed works, and lets them go only when it is
-      // reset. The window's own stored list holds its works only until it is
-      // written again.
-      for (const id of await snapshotWorkIds(CACHE_KEY))
-        waiting.delete(id)
-    }
-    catch (err) {
-      // Nothing was lost: the ids stay in `retired` and the next window tries
-      // again.
-      this.logger.error('Could not discard the blurbs a reviewed window left behind', err)
-    }
-    return waiting
   }
 
   /** Stamp the works with their statuses, their List source facet values and their place in review order. */
@@ -1013,32 +902,6 @@ export class ReviewTrackedLists extends unitReading('hideCrossovers', 'hideMarke
 }
 
 /**
- * Everything that counts as reviewed already: the works the reader has marked
- * read (the `read` mark and every verdict aliasing it) and the works on their
- * Marked for Later list.
- *
- * Both are the reader having dealt with a work — one says they finished it, the
- * other that they chose it — so neither belongs in a stream of things they have
- * yet to look at.
- */
-async function takeReviewed(userId: string, opts: Pick<Options, 'workMarks'>): Promise<ReviewedSet> {
-  const ids = new Set(readWorkIds(opts.workMarks))
-  let savedKnown = false
-  try {
-    const entry = await cache.get('markedForLater')
-    savedKnown = entry.updatedAt > 0 && entry.userId === userId.toLowerCase()
-    for (const id of await loadMarkedForLaterIndex(userId))
-      ids.add(id)
-  }
-  catch {
-    // An unreadable index means the saved half is simply unknown, which is the
-    // harmless direction to be wrong in: a work that should have been skipped
-    // turns up in the review.
-  }
-  return { ids, savedKnown }
-}
-
-/**
  * How far the review asks the copies to be read: through yesterday, or, for a
  * reader reviewed through yesterday who is shown today's works so far, today.
  */
@@ -1085,18 +948,6 @@ function lastReadAt(records: ReadonlyMap<string, ListView> | undefined): string 
   return at ? new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : null
 }
 
-/** Every work id any mark holds — the works a retired blurb is kept for. */
-function keptWorkIds(opts: Pick<Options, 'workMarks'>): Set<string> {
-  const kept = markedWorkIds(opts.workMarks.marks)
-  // The saved-work index as it stands, not as it stood when the review opened:
-  // a work the reader saved for later *during* the review is exactly the one
-  // whose blurb is worth the bytes. Null when nothing has read the index on this
-  // browser, which is not the same as nothing being saved.
-  for (const id of markedForLaterIds() ?? [])
-    kept.add(id)
-  return kept
-}
-
 /**
  * Whether a work still belongs in the review.
  *
@@ -1134,20 +985,6 @@ async function undoReviewed(previous: Day, expected: Day): Promise<void> {
   }
   catch {
     toast('Could not undo that. Please try again.', { type: 'error' })
-  }
-}
-
-/**
- * Where This review lives, which its Start Review on the options page opens it
- * on when the reader's account isn't known there. A review is computed from
- * several queries at once, so there is no listing address to give it — the page
- * the review itself opens on is the honest answer.
- */
-function descriptorFor(userId: string): SnapshotDescriptor {
-  return {
-    sourceId: SOURCE_ID,
-    label: 'Tracked review',
-    listUrl: getArchiveLink(`/users/${encodeURIComponent(userId)}/readings${HASH}`),
   }
 }
 

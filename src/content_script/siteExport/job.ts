@@ -438,8 +438,9 @@ async function runRefresh(job: ExportJob, signal: AbortSignal): Promise<void> {
  * copies, so refreshing it is reading those up to date through yesterday —
  * what the review does in the background, here at bulk patience, for nobody
  * watching. Like the review, it reads under the read claim, and refuses to
- * while another page holds it. The window's own works change the next time the
- * review is opened.
+ * while another page holds it. The window is gathered again from the copies as
+ * each list is done, and once more at the end, so This review counts what the
+ * next review opens on as the reading goes.
  */
 async function readReview(job: ExportJob, signal: AbortSignal): Promise<void> {
   const claim = await claimReads(PAGE_RUN)
@@ -451,6 +452,8 @@ async function readReview(job: ExportJob, signal: AbortSignal): Promise<void> {
   claim.lost.addEventListener('abort', stop)
   if (signal.aborted)
     stop()
+  const gather = gathering(job)
+  let gathered = 0
   try {
     const option = await options.get('trackedLists')
     message = 'Reading your tracked lists…'
@@ -468,6 +471,10 @@ async function readReview(job: ExportJob, signal: AbortSignal): Promise<void> {
         job.total = status.lists
         reads = status.byList
         publish()
+        if (status.listsDone > gathered) {
+          gathered = status.listsDone
+          void gather()
+        }
       },
     }).catch((err: unknown) => {
       // Another page took the claim over: that is the reason, not the abort.
@@ -475,6 +482,7 @@ async function readReview(job: ExportJob, signal: AbortSignal): Promise<void> {
         throw new Error(READING_ELSEWHERE)
       throw err
     })
+    await gather()
     if (outcome.blocked)
       job.blocked = 'rate-limited'
     job.done = 0
@@ -484,6 +492,60 @@ async function readReview(job: ExportJob, signal: AbortSignal): Promise<void> {
     signal.removeEventListener('abort', stop)
     await claim.release()
   }
+}
+
+/**
+ * Gather the review's window from the copies, one gather at a time: a call
+ * while one runs asks for one more after it, and resolves once that one has.
+ * A window that can't be gathered is said once, as a warning: the copies read
+ * are kept all the same, and the review gathers it as it opens.
+ */
+function gathering(job: ExportJob): () => Promise<void> {
+  let running: Promise<void> | null = null
+  let again = false
+  let warned = false
+  const once = async (): Promise<void> => {
+    const all = await options.get()
+    const userId = all.user.userId ?? readingsUserOf(job.descriptor.listUrl)
+    if (!userId)
+      return
+    // Loaded when first wanted: the window's computing reaches the search
+    // view's units, whose imports run in a circle that only resolves when the
+    // page has loaded the view itself first.
+    const { gatherReview } = await import('#content_script/tracked/storeWindow.ts')
+    await gatherReview(all, userId)
+  }
+  return () => {
+    if (running) {
+      again = true
+      return running
+    }
+    running = (async () => {
+      try {
+        do {
+          again = false
+          await once()
+        } while (again)
+      }
+      catch (err) {
+        log.error('Could not gather the review’s window', err)
+        if (!warned) {
+          warned = true
+          warn(`Could not gather the review from the lists read: ${describe(err)}. Opening the review gathers it.`)
+        }
+      }
+      finally {
+        running = null
+      }
+    })()
+    return running
+  }
+}
+
+/** The account whose readings page `url` is, if it is one. */
+function readingsUserOf(url: string | undefined): string | null {
+  const user = url ? /\/users\/([^/]+)\/readings/.exec(url)?.[1] : undefined
+  return user ? decodeURIComponent(user) : null
 }
 
 /**

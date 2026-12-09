@@ -18,7 +18,7 @@ import { latestReviewable, recordsLine, REVIEW_NAME, reviewBlock, reviewedThroug
  * what only the review uses is off and says why.
  */
 const { enabled, target, reviewedThrough, lists } = useOption('trackedLists')
-const { review, userId, view: job, cacheWorks, downloadSite, preloadReview, stop, cancel, resume, discard } = useSiteExport()
+const { review, userId, loading, view: job, cacheWorks, downloadSite, preloadReview, stop, cancel, resume, discard } = useSiteExport()
 const now = useNow({ interval: 60_000 })
 
 const block = computed(() => reviewBlock({
@@ -34,6 +34,7 @@ const block = computed(() => reviewBlock({
   userId: userId.value,
   job: job.value,
   now: now.value.getTime(),
+  loading: loading.value,
 }))
 
 const settingsOffId = useId()
@@ -213,6 +214,10 @@ watch([lists, reviewedThrough], () => void readRecordsLine(), { deep: true })
                 <span class="review__value" data-review-figure="count">{{ block.figure.count }}</span>
                 <span class="review__detail" data-review-figure="detail">{{ block.figure.detail }}</span>
               </div>
+              <p v-else-if="block.loading" class="review__empty review__loading" role="status" data-review-loading>
+                <span class="review__spinner i-tabler-loader-2 motion-safe:animate-spin" aria-hidden="true" />
+                Looking for this review…
+              </p>
               <p v-else class="review__empty">
                 {{ block.empty }}
               </p>
@@ -402,6 +407,15 @@ watch([lists, reviewedThrough], () => void readRecordsLine(), { deep: true })
   margin: 0;
   font-size: 12px;
   line-height: 17px;
+}
+.review__loading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.review__spinner {
+  flex: none;
+  color: rgb(var(--color-brand-fg));
 }
 .review__date {
   height: 28px;

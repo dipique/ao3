@@ -99,6 +99,8 @@ export interface ReviewBlockInput {
   userId?: string
   job: JobView
   now: number
+  /** Whether the stored lists are still being read, so whether there is a window isn't known yet. */
+  loading?: boolean
 }
 
 export interface ReviewBlockView {
@@ -106,8 +108,10 @@ export interface ReviewBlockView {
   settingsOff: string | null
   /** "37 works", and "gathered 22 minutes ago · 0 cached"; null with no window. */
   figure: { count: string, detail: string } | null
-  /** What the cell says with no window. */
+  /** What the cell says with no window; null while it is loading. */
   empty: string | null
+  /** The stored lists are still being read: the cell is loading, not empty. */
+  loading: boolean
   /**
    * Cache works and Download; Stop while the job on the window
    * runs; Continue or Discard while it is stopped; nothing with no window.
@@ -127,7 +131,7 @@ export interface ReviewBlockView {
   preload: { off: string | null }
 }
 
-export function reviewBlock({ enabled, tracking, window, userId, job, now }: ReviewBlockInput): ReviewBlockView {
+export function reviewBlock({ enabled, tracking, window, userId, job, now, loading = false }: ReviewBlockInput): ReviewBlockView {
   const settingsOff = enabled ? null : TRACK_OFF.review
   const open = reviewOpen(window, userId)
   const startOff = settingsOff ?? (!tracking ? START_OFF.noneTracked : !open ? START_OFF.noWindow : null)
@@ -146,7 +150,8 @@ export function reviewBlock({ enabled, tracking, window, userId, job, now }: Rev
       settingsOff,
       figure: null,
       // With a page to open, Start Review gathers the first review itself.
-      empty: open ? REVIEW_EMPTY.opens : REVIEW_EMPTY.elsewhere,
+      empty: loading ? null : open ? REVIEW_EMPTY.opens : REVIEW_EMPTY.elsewhere,
+      loading,
       actions: here ? actions : null,
       offlineOff: null,
       job: here,
@@ -165,6 +170,7 @@ export function reviewBlock({ enabled, tracking, window, userId, job, now }: Rev
       detail: `gathered ${timeAgo(window.scrapedAt, now)} · ${window.buckets.cached.toLocaleString()} cached`,
     },
     empty: null,
+    loading: false,
     actions,
     offlineOff: off,
     job: here,

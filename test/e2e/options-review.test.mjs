@@ -9,9 +9,9 @@ import { READING_ELSEWHERE } from '../../src/common/trackedReads.ts'
 import { FAILED_LINE, failedNote } from '../../src/options_ui/model/preload.ts'
 import { recordsLine, REVIEW_EMPTY, REVIEW_NAME, reviewedThroughLabel, START_OFF, WORKS_PER_REVIEW } from '../../src/options_ui/model/review.ts'
 import { TRACK_OFF } from '../../src/options_ui/model/savedListRows.ts'
-import { DIST, installMock, storedList, storedLists } from './helpers.mjs'
+import { DIST, installMock, storedList, storedListIds, storedLists } from './helpers.mjs'
 import { ARCHIVE, captureDownloads, mentions, skip, startOptions, stubArchive, until } from './optionsPage.mjs'
-import { archiveAnswers, archiveRoutes, CLOCK_BASE, installClock, listing, NO_RESULTS, resetWorkIds, reviewDrawn, trackedOption } from './trackedReview.mjs'
+import { archiveAnswers, archiveRoutes, CLOCK_BASE, installClock, listing, resetWorkIds, reviewDrawn, search, trackedOption } from './trackedReview.mjs'
 
 const TODAY = utcToday()
 const ROW = 'tracked-lists'
@@ -27,6 +27,8 @@ const OTHER = 'tag-works:Coffee%20Shop%20AU'
 const OTHER_NAME = 'Coffee Shop AU'
 
 const COFFEE = { id: 'c0ffee', kind: 'text-search', url: '/works/search?work_search%5Bquery%5D=coffee', alias: 'Coffee shop AUs', tracked: true, since: TODAY - 5 }
+/** What the stand-in for AO3 finds for it: the works of the review's window, {@link WINDOW_COPY}. */
+const COFFEE_LISTING = search('coffee', ['61', '62'].map(id => ({ id, filed: TODAY - 3, dateText: formatDay(TODAY - 3) })), { entry: COFFEE })
 
 const blurb = id => `<li class="work blurb group" id="work_${id}" role="article">
   <div class="header module"><h4 class="heading"><a href="/works/${id}">Work ${id}</a>
@@ -96,9 +98,9 @@ describe('options UI — the Review block', { skip }, () => {
       viewport: { width: 1440, height: 900 },
       prepare: async (p) => {
         await stubArchive(p, async (url) => {
-          // The tracked list, read by the review's refresh: nothing new on it.
+          // The tracked list, read by the review's refresh: the window's own works, which the window is gathered from again.
           if (new URL(url).pathname === '/works/search')
-            return { body: `<!DOCTYPE html><html><body class="logged-in"><div id="main" class="works-search region"><h2 class="heading">Search Results</h2><p>${NO_RESULTS}</p></div></body></html>` }
+            return archiveAnswers({ fixtures: [COFFEE_LISTING], user: 'reader' })(new URL(url))
           const workId = /^\/works\/(\d+)$/.exec(new URL(url).pathname)?.[1]
           if (!workId)
             return { status: 404 }
@@ -610,6 +612,13 @@ describe('options UI — Pre-load', { skip }, () => {
     assert.ok(fetched.some(path => path.startsWith('/tags/alpha/works')), 'the list was read')
   })
 
+  test('Pre-load gathers the review\'s window from what it read, and This review counts it', async () => {
+    const firstTwoDays = alpha.works.slice(0, 6).map(work => work.id)
+    await until('the window to be stored', async () => storedListIds(await storedList(page, WINDOW)).length === firstTwoDays.length)
+    assert.deepEqual(storedListIds(await storedList(page, WINDOW)), firstTwoDays, 'the two days the target fits, oldest first')
+    await until('This review to count it', async () => /\b6\b/.test(await options.text(await page.$('[data-review-figure="count"]'))))
+  })
+
   test('and the review opened afterwards draws from them, asking AO3 for nothing', async () => {
     const store = await page.evaluate(async () => window.browser.storage.local.get(null))
     const asked = []
@@ -704,5 +713,67 @@ describe('options UI — Pre-load, list by list', { skip }, () => {
     assert.equal(await rowRead('alpha'), null, 'a list read to its end draws nothing more')
     assert.ok(mentions(await options.text(await cell()), failedNote({ broken: { name: 'Broken', phase: 'failed', page: 0, of: 0 } })))
     assert.equal(await options.text(await page.$('[data-review-records]')), recordsLine({ through: TODAY - 1, behind: 1 }), 'the list that failed is the one not yet read')
+  })
+})
+
+describe('options UI — Pre-load gathers the window as each list is read', { skip }, () => {
+  let session
+  let options
+  let page
+  let release
+  const held = new Promise((resolve) => {
+    release = resolve
+  })
+
+  resetWorkIds(16000)
+  const since = TODAY - 3
+  const alpha = listing('alpha', Array.from({ length: 3 }, (_, i) => [since + i, 2]), { entry: { alias: 'Alpha', since } })
+  const beta = listing('beta', Array.from({ length: 3 }, (_, i) => [since + i, 1]), { entry: { alias: 'Beta', since } })
+  const fixtures = [alpha, beta]
+
+  before(async () => {
+    session = await startOptions()
+    options = await session.open({
+      seed: {
+        'option.user': { userId: 'me' },
+        'option.trackedLists': trackedOption(fixtures, { reviewedThrough: since - 1 }),
+        'cache.markedForLater': { userId: 'me', updatedAt: Date.now(), ids: '' },
+      },
+      hash: '#review',
+      viewport: { width: 1440, height: 900 },
+      // Beta, read second, is held until the test lets it go.
+      prepare: p => stubArchive(p, async (url) => {
+        const at = new URL(url)
+        if (at.pathname.startsWith('/tags/beta/'))
+          await held
+        return archiveAnswers({ fixtures })(at)
+      }),
+    })
+    page = options.page
+  }, { timeout: 180000 })
+
+  after(() => {
+    release()
+    return session?.close()
+  })
+
+  const cell = () => page.$('[data-review-cell="this-review"]')
+  const windowIds = async () => storedListIds(await storedList(page, WINDOW))
+  const jobState = async () => (await cell()).evaluate(el => el.querySelector('[data-job-state]')?.dataset.jobState ?? null)
+
+  test('the first list read is in the window while the next is still being read', async () => {
+    await (await options.action(await cell(), 'preload')).click()
+    const alphas = alpha.works.map(work => work.id)
+    await until('Alpha’s works to be in the window', async () => (await windowIds()).length === alphas.length)
+    assert.deepEqual(new Set(await windowIds()), new Set(alphas))
+    assert.equal(await jobState(), 'running', 'Beta is still being read')
+  })
+
+  test('and once the last is read, the window holds both', async () => {
+    release()
+    await until('the run to finish', async () => (await jobState()) === 'finished')
+    const both = [...alpha.works, ...beta.works].map(work => work.id)
+    await until('both lists’ works to be in the window', async () => (await windowIds()).length === both.length)
+    assert.deepEqual(new Set(await windowIds()), new Set(both))
   })
 })

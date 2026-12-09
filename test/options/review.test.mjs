@@ -149,6 +149,14 @@ describe('This review', () => {
     assert.deepEqual(start({ window: null }), { href: OPEN, works: [], off: null })
   })
 
+  test('while the stored lists are still being read, the cell is loading rather than saying nothing is gathered', () => {
+    const view = block({ window: null, loading: true })
+    assert.equal(view.loading, true)
+    assert.equal(view.empty, null)
+    assert.equal(block({ window: null }).loading, false)
+    assert.equal(block().loading, false)
+  })
+
   test('with no window and the reader\'s account not known, there is no page to open: the cell says how the first review is gathered', () => {
     const view = block({ window: null, userId: undefined })
     assert.equal(view.empty, REVIEW_EMPTY.elsewhere)
