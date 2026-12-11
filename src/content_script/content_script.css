@@ -2208,13 +2208,13 @@ body.AO3E--peek-hidden li[data-ao3e-hidden-by] > .AO3E--hide-works--wrapper[data
   cursor: pointer;
 }
 
-.AO3E--search-view--words {
+.AO3E--search-view--range {
   display: flex;
   align-items: center;
   gap: 0.3em;
 }
 
-.AO3E--search-view--words .AO3E--search-view--input {
+.AO3E--search-view--range .AO3E--search-view--input {
   width: 5em;
 }
 

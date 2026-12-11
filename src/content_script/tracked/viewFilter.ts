@@ -7,7 +7,7 @@ import type { TrackedFacetFilter, TrackedFilter } from '../../common/trackedList
 import type { FacetKey, FilterState } from '../searchView/engine.ts'
 
 import { canonicalFilter } from '../../common/trackedLists.ts'
-import { completionOf, emptyFilterState, FACET_KEYS, selectCompletion, VIEW_ONLY_KEYS, WIP_VALUE } from '../searchView/engine.ts'
+import { completionOf, emptyFilterState, FACET_KEYS, RANGE_KEYS, rangeOf, selectCompletion, setRange, VIEW_ONLY_KEYS, WIP_VALUE } from '../searchView/engine.ts'
 
 export { excludedTagNames } from '../../common/trackedLists.ts'
 
@@ -15,7 +15,7 @@ export { excludedTagNames } from '../../common/trackedLists.ts'
  * A custom search view's filter as a tracked list keeps it, and back.
  *
  * The view works in {@link FilterState}: a set of selections per facet group,
- * the free-text box and the word-count range. A list keeps the same thing as a
+ * the free-text box and the word-count, kudos % and score ranges. A list keeps the same thing as a
  * {@link TrackedFilter}, canonical and plain enough to sync, because the list
  * outlives the view — it is put back on screen when the reader comes to refine
  * the list, and applied to every page the review reads for it. The groups a
@@ -78,7 +78,7 @@ export function trackedFilterOf(f: FilterState): TrackedFilter | undefined {
   const completion = completionOf(f.facets.status)
   if (completion)
     facets[COMPLETION_KEY] = { in: [completion === 'complete' ? COMPLETE_VALUE : WIP_VALUE] }
-  return canonicalFilter({ facets, text: f.text, words: [f.wordsMin, f.wordsMax] })
+  return canonicalFilter({ facets, text: f.text, ...Object.fromEntries(RANGE_KEYS.map(key => [key, rangeOf(f, key)])) })
 }
 
 /** Whether a stored filter's group is one this build's view has, and one a list may keep. */
@@ -116,7 +116,7 @@ export function filterStateOf(filter: unknown): FilterState | null {
       group.exclude.add(value)
   }
   state.text = canonical.text ?? ''
-  state.wordsMin = canonical.words?.[0] ?? null
-  state.wordsMax = canonical.words?.[1] ?? null
+  for (const key of RANGE_KEYS)
+    setRange(state, key, canonical[key] ?? [null, null])
   return state
 }

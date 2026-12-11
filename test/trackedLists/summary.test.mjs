@@ -66,6 +66,13 @@ describe('describeFilters: the view filter, by name', () => {
     inOrder(full({ url: TAG, filter: { words: [1000, 5000] } }), ['1,000', '5,000'])
   })
 
+  test('the kudos % and score ranges', () => {
+    inOrder(full({ url: TAG, filter: { kudosPct: [2.5, 10] } }), ['2.5%', '10%'])
+    const atMostScore = full({ url: TAG, filter: { score: [null, -2] } })
+    assert.ok(mentions(atMostScore, '-2'), atMostScore)
+    assert.notEqual(atMostScore, full({ url: TAG, filter: { score: [-2, null] } }), 'each says which end is open')
+  })
+
   test('the stored spelling doesn\'t matter', () => {
     assert.equal(
       full({ url: TAG, filter: { facets: { characters: { ex: ['b', 'a', 'b', ' '], in: [] }, fandoms: {} }, text: ' x  y ' } }),

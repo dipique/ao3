@@ -178,7 +178,9 @@ export function blurbHtml(work) {
     + `<p class="datetime">${work.dateText}</p></div>`
     + `<ul class="tags commas">${(work.characters || []).map(name => tagLi(name, 'characters')).join('')}${(work.tags || []).map(name => tagLi(name)).join('')}</ul>`
     + `<dl class="stats"><dt class="words">Words:</dt><dd class="words">1,000</dd>`
-    + `<dt class="chapters">Chapters:</dt><dd class="chapters">1/1</dd></dl></li>`
+    + `<dt class="chapters">Chapters:</dt><dd class="chapters">1/1</dd>`
+    + `${work.kudos === undefined ? '' : `<dt class="kudos">Kudos:</dt><dd class="kudos">${work.kudos}</dd>`}`
+    + `${work.hits === undefined ? '' : `<dt class="hits">Hits:</dt><dd class="hits">${work.hits}</dd>`}</dl></li>`
 }
 
 function pagination(pages) {

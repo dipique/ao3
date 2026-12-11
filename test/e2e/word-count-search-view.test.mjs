@@ -96,7 +96,7 @@ describe('word-count range menu in the search view', { skip }, () => {
       .map(li => li.querySelector('h4.heading a').textContent))
 
   const wordBounds = () => page.evaluate(() => {
-    const inputs = [...document.querySelectorAll('.AO3E--search-view--words input')]
+    const inputs = [...document.querySelectorAll('input[data-ao3e-range="words"]')]
     return { min: inputs[0].value, max: inputs[1].value }
   })
 

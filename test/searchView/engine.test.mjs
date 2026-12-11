@@ -19,6 +19,8 @@ import {
   layoutStablePages,
   matches,
   orderFacetKeys,
+  parseRangeBound,
+  RANGE_KEYS,
   readerFilter,
   selectCompletion,
   sortWorks,
@@ -182,6 +184,81 @@ describe('searchView in-memory engine', () => {
     assert.deepEqual(applyFilters(works, state).map(w => w.workId), ['2'])
   })
 
+  describe('kudos % bounds', () => {
+    const kudosWorks = [
+      work({ workId: 'a', kudos: 21, hits: 400 }), // exactly 5.25 %
+      work({ workId: 'b', kudos: 10, hits: 100 }), // 10 %
+      work({ workId: 'c', kudos: 1, hits: 100 }), // 1 %
+      work({ workId: 'd', kudos: 0, hits: 0 }), // unread: 0 %, as it sorts
+    ]
+    const shown = bounds => applyFilters(kudosWorks, { ...emptyFilterState(), ...bounds }).map(w => w.workId).sort()
+
+    test('are inclusive, to the hundredth of a percent', () => {
+      assert.deepEqual(shown({ kudosPctMin: 5.25 }), ['a', 'b'])
+      assert.deepEqual(shown({ kudosPctMax: 5.25 }), ['a', 'c', 'd'])
+      assert.deepEqual(shown({ kudosPctMin: 5.26 }), ['b'])
+      assert.deepEqual(shown({ kudosPctMax: 5.24 }), ['c', 'd'])
+    })
+
+    test('count a work with no hits as 0 %', () => {
+      assert.deepEqual(shown({ kudosPctMin: 0, kudosPctMax: 0 }), ['d'])
+      assert.deepEqual(shown({ kudosPctMin: 0.01 }), ['a', 'b', 'c'])
+    })
+
+    test('either bound alone leaves the other side open', () => {
+      assert.deepEqual(shown({ kudosPctMin: 2, kudosPctMax: null }), ['a', 'b'])
+      assert.deepEqual(shown({ kudosPctMin: null, kudosPctMax: null }), ['a', 'b', 'c', 'd'])
+    })
+  })
+
+  describe('score bounds', () => {
+    const scored = [
+      work({ workId: 'a', score: -3 }),
+      work({ workId: 'b', score: 0 }),
+      work({ workId: 'c', score: 4 }),
+      work({ workId: 'd' }), // never scored: 0, as it sorts
+    ]
+    const shown = bounds => applyFilters(scored, { ...emptyFilterState(), ...bounds }).map(w => w.workId).sort()
+
+    test('are inclusive and take negative bounds', () => {
+      assert.deepEqual(shown({ scoreMin: -3, scoreMax: 0 }), ['a', 'b', 'd'])
+      assert.deepEqual(shown({ scoreMax: -1 }), ['a'])
+      assert.deepEqual(shown({ scoreMin: 1 }), ['c'])
+    })
+
+    test('count a work never scored as 0', () => {
+      assert.deepEqual(shown({ scoreMin: 0, scoreMax: 0 }), ['b', 'd'])
+    })
+  })
+
+  describe('parseRangeBound', () => {
+    test('an empty or unreadable box is no bound', () => {
+      for (const key of RANGE_KEYS) {
+        assert.equal(parseRangeBound(key, ''), null, key)
+        assert.equal(parseRangeBound(key, '   '), null, key)
+        assert.equal(parseRangeBound(key, 'abc'), null, key)
+      }
+    })
+
+    test('a word count is a whole, non-negative number, its separators ignored', () => {
+      assert.equal(parseRangeBound('words', '1,000'), 1000)
+      assert.equal(parseRangeBound('words', '5000'), 5000)
+    })
+
+    test('a kudos % keeps two decimal places', () => {
+      assert.equal(parseRangeBound('kudosPct', '5.25'), 5.25)
+      assert.equal(parseRangeBound('kudosPct', '5.256'), 5.26)
+      assert.equal(parseRangeBound('kudosPct', '7'), 7)
+      assert.equal(parseRangeBound('kudosPct', '-1'), null)
+    })
+
+    test('a score is a whole number of either sign', () => {
+      assert.equal(parseRangeBound('score', '-4'), -4)
+      assert.equal(parseRangeBound('score', '12'), 12)
+      assert.equal(parseRangeBound('score', '2.6'), 3)
+    })
+  })
+
   test('sort by words ascending and descending', () => {
     assert.deepEqual(sortWorks(works, 'words', 'asc').map(w => w.workId), ['1', '2', '3'])
     assert.deepEqual(sortWorks(works, 'words', 'desc').map(w => w.workId), ['3', '2', '1'])
@@ -243,6 +320,8 @@ describe('searchView in-memory engine', () => {
     original.facets.freeforms.exclude.add('Angst')
     original.wordsMin = 100
     original.wordsMax = 5000
+    original.kudosPctMin = 2.5
+    original.scoreMax = -1
     original.sort = 'kudos'
     original.dir = 'desc'
 
@@ -251,6 +330,7 @@ describe('searchView in-memory engine', () => {
     assert.deepEqual([...copy.facets.fandoms.include], ['Naruto'])
     assert.deepEqual([...copy.facets.freeforms.exclude], ['Angst'])
     assert.deepEqual([copy.wordsMin, copy.wordsMax, copy.sort, copy.dir], [100, 5000, 'kudos', 'desc'])
+    assert.deepEqual([copy.kudosPctMin, copy.kudosPctMax, copy.scoreMin, copy.scoreMax], [2.5, null, null, -1])
 
     // Mutating the copy must not bleed into the original (independent Sets).
     copy.text = 'changed'
@@ -271,6 +351,8 @@ describe('searchView in-memory engine', () => {
       emptyFilterState(),
       mkState((s) => { s.text = 'naruto fluff' }),
       mkState((s) => { s.wordsMin = 1000 }),
+      mkState((s) => { s.kudosPctMin = 50 }),
+      mkState((s) => { s.scoreMax = -1 }),
       mkState(s => s.facets.fandoms.include.add('Naruto')),
       mkState(s => s.facets.fandoms.exclude.add('Bleach')),
       mkState((s) => {

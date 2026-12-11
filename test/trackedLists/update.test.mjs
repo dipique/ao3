@@ -37,6 +37,20 @@ describe('canonicalFilter', () => {
     assert.equal(canonicalFilter({ words: 1000 }), undefined)
   })
 
+  test('a kudos % bound is a non-negative percentage to two places, or open', () => {
+    assert.deepEqual(canonicalFilter({ kudosPct: [5.25, null] }), { kudosPct: [5.25, null] })
+    assert.deepEqual(canonicalFilter({ kudosPct: [null, 5.256] }), { kudosPct: [null, 5.26] })
+    assert.deepEqual(canonicalFilter({ kudosPct: ['5', 0] }), { kudosPct: [null, 0] })
+    assert.equal(canonicalFilter({ kudosPct: [-1, Number.NaN] }), undefined)
+    assert.equal(canonicalFilter({ kudosPct: [null, null] }), undefined)
+  })
+
+  test('a score bound is a whole number of either sign, or open', () => {
+    assert.deepEqual(canonicalFilter({ score: [-3, 4] }), { score: [-3, 4] })
+    assert.deepEqual(canonicalFilter({ score: [2.5, '4'] }), undefined)
+    assert.deepEqual(canonicalFilter({ score: [0, null] }), { score: [0, null] })
+  })
+
   test('keeps facet keys it doesn\'t know, and drops what isn\'t a filter', () => {
     assert.deepEqual(
       canonicalFilter({ facets: { someLaterGroup: { req: ['x', 7] }, characters: ['not a selection'] }, sort: 'title', dir: 'desc', text: 'x' }),
@@ -45,8 +59,8 @@ describe('canonicalFilter', () => {
   })
 
   test('always spells its fields in one order', () => {
-    const filter = canonicalFilter({ words: [1, 2], text: 't', facets: { a: { req: ['r'], ex: ['e'], in: ['i'] } } })
-    assert.equal(JSON.stringify(filter), '{"facets":{"a":{"in":["i"],"ex":["e"],"req":["r"]}},"text":"t","words":[1,2]}')
+    const filter = canonicalFilter({ score: [null, 3], kudosPct: [1.5, null], words: [1, 2], text: 't', facets: { a: { req: ['r'], ex: ['e'], in: ['i'] } } })
+    assert.equal(JSON.stringify(filter), '{"facets":{"a":{"in":["i"],"ex":["e"],"req":["r"]}},"text":"t","words":[1,2],"kudosPct":[1.5,null],"score":[null,3]}')
   })
 
   test('a key spelled __proto__ is kept as a key, not a prototype', () => {
@@ -219,6 +233,18 @@ describe('describeUpdate', () => {
     )
     assert.deepEqual(both.changes.map(change => change.layer), ['query', 'view'])
     assert.ok(adds('include', 'Bees')(both.changes[1].text), both.changes[1].text)
+  })
+
+  test('the view\'s kudos % and score ranges, each as it was and would be', () => {
+    const url = '/tags/marriage%20problems'
+    const update = describeUpdate(
+      { url, filter: { kudosPct: [2, null] } },
+      { url, filter: { kudosPct: [2.5, 10], score: [-3, null] } },
+    )
+    const lines = texts(update)
+    assert.equal(lines.length, 2, JSON.stringify(lines))
+    assert.equal(lines.filter(gives('2%', '2.5%', '10%')).length, 1, JSON.stringify(lines))
+    assert.equal(lines.filter(gives('-3')).length, 1, JSON.stringify(lines))
   })
 
   test('a move to another root is flagged, with what it was and would be a search of', () => {

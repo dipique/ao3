@@ -928,6 +928,8 @@ describe('options UI — site export', { skip }, () => {
       await reader.waitForSelector(RESULTS, { timeout: 15000 })
 
       const before = (await facetGroups(reader)).map(group => group.key)
+      // The pointer only reaches what's in the window.
+      await reader.$eval('.AO3E--search-view--group:first-child', group => group.scrollIntoView({ block: 'start' }))
       const grip = await (await reader.$('.AO3E--search-view--group:first-child .AO3E--search-view--group-grip')).boundingBox()
       const target = await (await reader.$('.AO3E--search-view--group:nth-child(2)')).boundingBox()
       await reader.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2)

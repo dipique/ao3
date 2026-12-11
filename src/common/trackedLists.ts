@@ -145,7 +145,14 @@ export interface TrackedFilter {
   text?: string
   /** The view's word-count range, inclusive; either bound may be open (null), never both. */
   words?: [number | null, number | null]
+  /** The view's kudos % range (kudos as a percentage of hits, to two places), as {@link words}. */
+  kudosPct?: [number | null, number | null]
+  /** The view's score range, in whole numbers of either sign, as {@link words}. */
+  score?: [number | null, number | null]
 }
+
+/** The ranges a view filter keeps, in the order a canonical filter spells them. */
+const FILTER_RANGES = ['words', 'kudosPct', 'score'] as const
 
 /**
  * One tracked list's entry: what carries a saved list's title and query to
@@ -1175,12 +1182,20 @@ export function fillMeta(entry: Pick<TrackedList, 'url' | 'type' | 'entity'>, kn
 /** A facet group's selection modes, in the order a canonical filter spells them. */
 const FACET_MODES = ['in', 'ex', 'req'] as const
 
+/** Each range's bound in its one spelling, or null when the value can't be one. */
+const RANGE_BOUNDS: Record<typeof FILTER_RANGES[number], (value: unknown) => number | null> = {
+  words: value => (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null),
+  kudosPct: value => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.round(value * 100) / 100 : null),
+  score: value => (typeof value === 'number' && Number.isSafeInteger(value) ? value : null),
+}
+
 /**
  * A view filter in its one spelling, or `undefined` when it filters nothing.
  * Every list is deduplicated and sorted; empty values, lists and groups are
  * dropped; the text is trimmed with its spaces collapsed; a word bound is kept
- * only as a whole, non-negative count; and the fields always come in the same
- * order, so the JSON of two equal filters is equal too. Anything that isn't part
+ * only as a whole, non-negative count, a kudos % bound as a non-negative
+ * number to two places and a score bound as a whole number; and the fields
+ * always come in the same order, so the JSON of two equal filters is equal too. Anything that isn't part
  * of a filter is left out.
  *
  * It takes whatever storage or a sync handed over, so it checks every field
@@ -1198,12 +1213,15 @@ export function canonicalFilter(filter: unknown): TrackedFilter | undefined {
   const text = typeof filter.text === 'string' ? collapseSpaces(filter.text) : ''
   if (text)
     out.text = text
-  if (Array.isArray(filter.words)) {
-    const words: [number | null, number | null] = [wordBound(filter.words[0]), wordBound(filter.words[1])]
-    if (words[0] !== null || words[1] !== null)
-      out.words = words
+  for (const key of FILTER_RANGES) {
+    const range = filter[key]
+    if (!Array.isArray(range))
+      continue
+    const bounds: [number | null, number | null] = [RANGE_BOUNDS[key](range[0]), RANGE_BOUNDS[key](range[1])]
+    if (bounds[0] !== null || bounds[1] !== null)
+      out[key] = bounds
   }
-  return out.facets || out.text || out.words ? out : undefined
+  return out.facets || out.text || FILTER_RANGES.some(key => out[key]) ? out : undefined
 }
 
 function canonicalFacets(facets: unknown): TrackedFilter['facets'] {
@@ -1264,9 +1282,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** A word-count bound: a whole, non-negative number, or null for none. */
-function wordBound(value: unknown): number | null {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null
-}
 
 // ---------------------------------------------------------------------------
 // Refining a list
@@ -1696,15 +1711,17 @@ function viewLayer(was: TrackedFilter | undefined, now: TrackedFilter | undefine
   const text = (filter: TrackedFilter | undefined) => (filter?.text ? quoted(filter.text) : 'any')
   if (text(was) !== text(now))
     layer.values.push(['Text', text(was), text(now)])
-  const words = (filter: TrackedFilter | undefined) => rangeText(filter?.words?.[0] ?? null, filter?.words?.[1] ?? null)
-  if (words(was) !== words(now))
-    layer.values.push(['Word count', words(was), words(now)])
+  for (const [key, label, unit] of [['words', 'Word count', ''], ['kudosPct', 'Kudos %', '%'], ['score', 'Score', '']] as const) {
+    const range = (filter: TrackedFilter | undefined) => rangeText(filter?.[key]?.[0] ?? null, filter?.[key]?.[1] ?? null, unit)
+    if (range(was) !== range(now))
+      layer.values.push([label, range(was), range(now)])
+  }
   return layer
 }
 
-/** A word-count range as the reader reads it: `1,000–5,000`, `≥ 1,000`, `≤ 5,000`, or `any`. */
-function rangeText(from: number | string | null, to: number | string | null): string {
-  const show = (bound: number | string) => (typeof bound === 'number' ? bound.toLocaleString('en-US') : bound)
+/** A range as the reader reads it: `1,000–5,000`, `≥ 1,000`, `≤ 5,000`, or `any`, each figure followed by `unit`. */
+function rangeText(from: number | string | null, to: number | string | null, unit = ''): string {
+  const show = (bound: number | string) => `${typeof bound === 'number' ? bound.toLocaleString('en-US') : bound}${unit}`
   if (from !== null && to !== null)
     return `${show(from)}–${show(to)}`
   if (from !== null)

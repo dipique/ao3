@@ -56,6 +56,13 @@ describe('trackedFilterOf', () => {
     assert.deepEqual(trackedFilterOf(state), { text: 'slow burn', words: [5000, null] })
   })
 
+  test('the kudos % and score ranges come along', () => {
+    const state = emptyFilterState()
+    state.kudosPctMin = 2.5
+    state.scoreMax = -1
+    assert.deepEqual(trackedFilterOf(state), { kudosPct: [2.5, null], score: [null, -1] })
+  })
+
   test('status and list source are never kept', () => {
     const state = emptyFilterState()
     state.facets.status.include.add('Ready')
@@ -106,6 +113,8 @@ describe('filterStateOf', () => {
     },
     text: 'slow burn',
     words: [1000, 50000],
+    kudosPct: [null, 7.5],
+    score: [-2, 6],
   }
 
   test('reads a stored filter back as the view’s own', () => {
@@ -115,6 +124,8 @@ describe('filterStateOf', () => {
     assert.deepEqual([...state.facets.freeforms.require], ['Hurt/Comfort'])
     assert.equal(state.text, 'slow burn')
     assert.deepEqual([state.wordsMin, state.wordsMax], [1000, 50000])
+    assert.deepEqual([state.kudosPctMin, state.kudosPctMax], [null, 7.5])
+    assert.deepEqual([state.scoreMin, state.scoreMax], [-2, 6])
   })
 
   test('there and back is the same filter', () => {

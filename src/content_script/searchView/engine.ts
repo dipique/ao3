@@ -259,20 +259,80 @@ export interface FacetSelection {
 /** The three ways a value can be selected in a facet group. */
 export type FacetDir = 'include' | 'exclude' | 'require'
 
+/**
+ * The view's numeric range filters: word count, kudos as a percentage of hits,
+ * and the score the reader's rules give a work. Each has an inclusive
+ * `<key>Min` and `<key>Max` in {@link FilterState}, either of them open (null).
+ */
+export const RANGE_KEYS = ['words', 'kudosPct', 'score'] as const
+export type RangeKey = typeof RANGE_KEYS[number]
+
 export interface FilterState {
   text: string
   facets: Record<FacetKey, FacetSelection>
   wordsMin: number | null
   wordsMax: number | null
+  /** A percentage, to two decimal places. */
+  kudosPctMin: number | null
+  kudosPctMax: number | null
+  /** Whole numbers, of either sign. */
+  scoreMin: number | null
+  scoreMax: number | null
   sort: SortKey
   dir: 'asc' | 'desc'
+}
+
+/** A range's two bounds in a {@link FilterState}: `[min, max]`. */
+export function rangeOf(f: FilterState, key: RangeKey): [number | null, number | null] {
+  return [f[`${key}Min`], f[`${key}Max`]]
+}
+
+/** Set a range's two bounds in a {@link FilterState}. */
+export function setRange(f: FilterState, key: RangeKey, [min, max]: readonly [number | null, number | null]): void {
+  f[`${key}Min`] = min
+  f[`${key}Max`] = max
+}
+
+/** A number to two decimal places, as a kudos % bound is kept. */
+export function toHundredths(value: number): number {
+  return Math.round(value * 100) / 100
+}
+
+/**
+ * What a range box's text bounds its range at, or null when it is empty or not
+ * a number: a word count is a whole, non-negative number (its thousands
+ * separators ignored), a kudos % a non-negative one kept to two decimal places,
+ * and a score a whole number of either sign.
+ */
+export function parseRangeBound(key: RangeKey, value: string): number | null {
+  if (key === 'words') {
+    const digits = value.replace(/\D/g, '')
+    return digits === '' ? null : Number(digits)
+  }
+  const n = value.trim() === '' ? Number.NaN : Number(value)
+  if (!Number.isFinite(n))
+    return null
+  if (key === 'score')
+    return Math.round(n)
+  return n < 0 ? null : toHundredths(n)
 }
 
 export function emptyFilterState(): FilterState {
   const facets = {} as Record<FacetKey, FacetSelection>
   for (const key of FACET_KEYS)
     facets[key] = { include: new Set(), exclude: new Set(), require: new Set() }
-  return { text: '', facets, wordsMin: null, wordsMax: null, sort: 'marked', dir: 'asc' }
+  return {
+    text: '',
+    facets,
+    wordsMin: null,
+    wordsMax: null,
+    kudosPctMin: null,
+    kudosPctMax: null,
+    scoreMin: null,
+    scoreMax: null,
+    sort: 'marked',
+    dir: 'asc',
+  }
 }
 
 /** Deep copy of a filter state (cloning the per-facet Sets), for snapshot/restore. */
@@ -285,7 +345,7 @@ export function cloneFilterState(f: FilterState): FilterState {
       require: new Set(f.facets[key].require),
     }
   }
-  return { text: f.text, facets, wordsMin: f.wordsMin, wordsMax: f.wordsMax, sort: f.sort, dir: f.dir }
+  return { ...f, facets }
 }
 
 /**
@@ -382,6 +442,30 @@ function textQueryOf(f: FilterState): TextQuery | null {
 }
 
 /**
+ * How a work stands against a bound of each range: negative below it, zero at
+ * it, positive above it. A work's kudos % is compared in whole numbers (kudos ×
+ * 10,000 against the bound's hundredths × hits), so 21 kudos in 400 hits sits
+ * exactly at 5.25. A work with no hits is at 0 %, and one never scored at 0,
+ * as each sorts.
+ */
+const RANGE_COMPARE: Record<RangeKey, (work: Work, bound: number) => number> = {
+  words: (work, bound) => work.words - bound,
+  kudosPct: (work, bound) => (work.hits > 0 ? work.kudos * 10000 - Math.round(bound * 100) * work.hits : -bound),
+  score: (work, bound) => (work.score ?? 0) - bound,
+}
+
+/** Whether a work is inside every range of the filter, each bound inclusive. */
+function withinRanges(work: Work, f: FilterState): boolean {
+  for (const key of RANGE_KEYS) {
+    const [min, max] = rangeOf(f, key)
+    const compare = RANGE_COMPARE[key]
+    if ((min !== null && compare(work, min) < 0) || (max !== null && compare(work, max) > 0))
+      return false
+  }
+  return true
+}
+
+/**
  * Whether a work passes the filter. Semantics: within a facet group *included*
  * values are OR'd while *required* values are AND'd (the work must carry every
  * one); across groups they're AND'd; an excluded value anywhere drops the work
@@ -392,9 +476,7 @@ function textQueryOf(f: FilterState): TextQuery | null {
  * filter, i.e. "how many you'd see if you also picked this value").
  */
 export function matches(work: Work, f: FilterState, ignoreKey?: FacetKey): boolean {
-  if (f.wordsMin !== null && work.words < f.wordsMin)
-    return false
-  if (f.wordsMax !== null && work.words > f.wordsMax)
+  if (!withinRanges(work, f))
     return false
 
   const query = textQueryOf(f)
@@ -543,9 +625,7 @@ export function computeView(works: Work[], f: FilterState): ViewComputation {
   }
 
   for (const work of works) {
-    if (f.wordsMin !== null && work.words < f.wordsMin)
-      continue
-    if (f.wordsMax !== null && work.words > f.wordsMax)
+    if (!withinRanges(work, f))
       continue
     if (query && !queryMatches(query, haystack(work)))
       continue

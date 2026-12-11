@@ -102,7 +102,7 @@ describe('search view facet rows', { skip }, () => {
           }
         }
       }).observe(document.querySelector('.AO3E--search-view--facets'), { childList: true, subtree: true })
-      const max = document.querySelector('input[data-ao3e-words="max"]')
+      const max = document.querySelector('input[data-ao3e-range="words"][data-ao3e-bound="max"]')
       max.value = '10000'
       max.dispatchEvent(new Event('input', { bubbles: true }))
     })

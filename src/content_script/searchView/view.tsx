@@ -14,7 +14,7 @@ import { hasNode } from '#content_script/blurb.js'
 import { setTagHover } from '#content_script/tagLists.ts'
 import React from '#dom'
 
-import type { FacetCounts, FacetDir, FacetKey, FacetSelection, FacetValueCount, FacetValueRef, FilterState, SortKey, StableDrop } from './engine.ts'
+import type { FacetCounts, FacetDir, FacetKey, FacetSelection, FacetValueCount, FacetValueRef, FilterState, RangeKey, SortKey, StableDrop } from './engine.ts'
 import type { FacetRowFacts } from './facetRows.ts'
 import type { SearchViewPrefs } from './prefs.ts'
 import type { TextSearchPhase, WorkTextSearcher } from './textSearch.ts'
@@ -34,8 +34,12 @@ import {
   facetValues,
   layoutStablePages,
   orderFacetKeys,
+  parseRangeBound,
+  RANGE_KEYS,
+  rangeOf,
   readerFilter,
   selectCompletion,
+  setRange,
   SORT_LABELS,
   sortWorks,
   WIP_VALUE,
@@ -408,10 +412,11 @@ function setText(el: Element, text: string): void {
     el.textContent = text
 }
 
-/** Parse a word-count bound; blank/invalid -> null (unbounded). */
-function parseBound(value: string): number | null {
-  const digits = value.replace(/\D/g, '')
-  return value.trim() === '' || digits === '' ? null : Number(digits)
+/** Each range's sidebar label, what its boxes' accessible names call it, and what its boxes accept. */
+const RANGE_FIELDS: Record<RangeKey, { label: string, noun: string, attrs: Record<string, string> }> = {
+  words: { label: 'Word count', noun: 'words', attrs: { min: '0', inputmode: 'numeric' } },
+  kudosPct: { label: 'Kudos %', noun: 'kudos %', attrs: { min: '0', step: '0.01', inputmode: 'decimal' } },
+  score: { label: 'Score', noun: 'score', attrs: { step: '1' } },
 }
 
 /**
@@ -489,8 +494,8 @@ export function createSearchView(initialWorks: Work[], handlers: SearchViewHandl
       }
     }
     state.text = seed.text
-    state.wordsMin = seed.wordsMin
-    state.wordsMax = seed.wordsMax
+    for (const key of RANGE_KEYS)
+      setRange(state, key, rangeOf(seed, key))
   }
   // The user's custom facet-group order (persisted locally), applied on every
   // (re)build and mutated by the per-group reorder arrows and grips.
@@ -881,17 +886,51 @@ export function createSearchView(initialWorks: Work[], handlers: SearchViewHandl
   })
   syncDir()
 
-  const minInput = (<input type="number" min="0" inputmode="numeric" class={cx('input')} placeholder="min" aria-label="Minimum words" data-ao3e-words="min" />) as HTMLElement as HTMLInputElement
-  const maxInput = (<input type="number" min="0" inputmode="numeric" class={cx('input')} placeholder="max" aria-label="Maximum words" data-ao3e-words="max" />) as HTMLElement as HTMLInputElement
-  minInput.value = state.wordsMin != null ? String(state.wordsMin) : ''
-  maxInput.value = state.wordsMax != null ? String(state.wordsMax) : ''
-  const onWords = debounce(() => {
-    state.wordsMin = parseBound(minInput.value)
-    state.wordsMax = parseBound(maxInput.value)
-    filterChanged()
-  }, 200)
-  minInput.addEventListener('input', onWords)
-  maxInput.addEventListener('input', onWords)
+  /**
+   * A range's min and max boxes in the sidebar. Typing sets its bounds in
+   * `state`; `show` puts the bounds back in the boxes after they were set some
+   * other way.
+   */
+  function rangeField(key: RangeKey): { el: HTMLElement, show: () => void } {
+    const { label, noun, attrs } = RANGE_FIELDS[key]
+    const box = (bound: 'min' | 'max') => (
+      <input
+        type="number"
+        {...attrs}
+        class={cx('input')}
+        placeholder={bound}
+        aria-label={`${bound === 'min' ? 'Minimum' : 'Maximum'} ${noun}`}
+        data-ao3e-range={key}
+        data-ao3e-bound={bound}
+      />
+    ) as HTMLElement as HTMLInputElement
+    const minBox = box('min')
+    const maxBox = box('max')
+    const show = (): void => {
+      const [min, max] = rangeOf(state, key)
+      minBox.value = min === null ? '' : String(min)
+      maxBox.value = max === null ? '' : String(max)
+    }
+    show()
+    const onInput = debounce(() => {
+      setRange(state, key, [parseRangeBound(key, minBox.value), parseRangeBound(key, maxBox.value)])
+      filterChanged()
+    }, 200)
+    minBox.addEventListener('input', onInput)
+    maxBox.addEventListener('input', onInput)
+    const el = (
+      <div class={cx('field')}>
+        <label class={cx('label')}>{label}</label>
+        <div class={cx('range')}>
+          {minBox}
+          <span class={cx('range-dash')}>–</span>
+          {maxBox}
+        </div>
+      </div>
+    ) as HTMLElement
+    return { el, show }
+  }
+  const rangeFields = Object.fromEntries(RANGE_KEYS.map(key => [key, rangeField(key)])) as Record<RangeKey, ReturnType<typeof rangeField>>
 
   const resetBtn = (<button type="button" class={cx('reset')}>Reset filters</button>) as HTMLElement as HTMLButtonElement
   resetBtn.addEventListener('click', () => {
@@ -909,14 +948,14 @@ export function createSearchView(initialWorks: Work[], handlers: SearchViewHandl
     // reader's own rules applied — including the ones they had lifted since.
     released.clear()
     applyAutoExcludes()
-    state.wordsMin = null
-    state.wordsMax = null
+    for (const key of RANGE_KEYS) {
+      setRange(state, key, [null, null])
+      rangeFields[key].show()
+    }
     state.sort = fresh.sort
     state.dir = fresh.dir
     searchInput.value = ''
     clearTextSearch()
-    minInput.value = ''
-    maxInput.value = ''
     sortSelect.value = state.sort
     for (const group of facetGroups) {
       group.query = ''
@@ -1955,12 +1994,10 @@ export function createSearchView(initialWorks: Work[], handlers: SearchViewHandl
       ? null
       : { from: state.wordsMin, to: state.wordsMax },
     setWordCount: (range) => {
-      state.wordsMin = range?.from ?? null
-      state.wordsMax = range?.to ?? null
+      setRange(state, 'words', [range?.from ?? null, range?.to ?? null])
       // The sidebar inputs are the same filter shown a second time — keep them
       // in step, since the range was picked from a blurb rather than typed here.
-      minInput.value = state.wordsMin != null ? String(state.wordsMin) : ''
-      maxInput.value = state.wordsMax != null ? String(state.wordsMax) : ''
+      rangeFields.words.show()
       filterChanged()
     },
     getCompletion: () => completionOf(state.facets.status),
@@ -2012,14 +2049,7 @@ export function createSearchView(initialWorks: Work[], handlers: SearchViewHandl
               {dirBtn}
             </div>
           </div>
-          <div class={cx('field')}>
-            <label class={cx('label')}>Word count</label>
-            <div class={cx('words')}>
-              {minInput}
-              <span class={cx('words-dash')}>–</span>
-              {maxInput}
-            </div>
-          </div>
+          {RANGE_KEYS.map(key => rangeFields[key].el)}
           {resetBtn}
           {facetsEl}
         </aside>
