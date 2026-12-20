@@ -5,7 +5,7 @@ import type { ChangeImportProgress, ChangeImportReport } from '#content_script/s
 import type { ExportJobPhase, JobStatus } from '#content_script/siteExport/job.js'
 import type { CachingBuckets, WorkTextUsage } from '#content_script/siteExport/workText.js'
 
-import { alreadyTracked, cache, copyKeyOf, copyOwner, createLogger, getArchiveLink, joinSavedLists, listCopies, listUrlFor, options, planRemoveList, planTrackCopy, REVIEW_SOURCE_ID, timeAgo, toast, utcToday } from '#common'
+import { alreadyTracked, cache, copyKeyOf, copyOwner, createLogger, deepToRaw, getArchiveLink, joinSavedLists, listCopies, listUrlFor, options, planRemoveList, planTrackCopy, REVIEW_SOURCE_ID, timeAgo, toast, utcToday } from '#common'
 import { pendingRemovals, retryRemovals as retryListRemovals } from '#content_script/listRemovals.ts'
 import { PAGE_RUN } from '#content_script/pageRun.ts'
 import { createRunQueue } from '#content_script/runQueue.ts'
@@ -211,7 +211,7 @@ const reviewCount = createRunQueue<null>({
   empty: () => null,
   merge: () => null,
   run: async () => {
-    const all = await options.get()
+    const all = deepToRaw(useAllOptions())
     const userId = all.user.userId
     if (!userId) {
       reviewTotal.value = null
@@ -454,7 +454,13 @@ async function run(label: string, start: () => Promise<void>): Promise<void> {
 // Auto-resume: adopt whatever a previous session left unfinished, so opening
 // this page after a crash or a browser restart can offer to carry on.
 void loadJob().then(reload)
-recountReview()
+watch(useOptionsReady(), (ready) => {
+  if (ready)
+    recountReview()
+}, { immediate: true })
+// What counts as waiting reads the tracked lists, the rules and the marks,
+// among more of the options than are worth naming.
+watch(useAllOptions(), recountReview)
 
 // A stored list kept or changed by another page — a list opened on AO3 by its
 // own link keeps its copy there — is shown as it now stands.
@@ -474,9 +480,6 @@ cache.addListener((change) => {
 options.addListener((change) => {
   if ('workMarks' in change || 'user' in change)
     void countRemovals()
-  // What counts as waiting reads the tracked lists, the rules and the marks,
-  // among more of the options than are worth naming.
-  recountReview()
 })
 
 export function useSiteExport() {

@@ -1017,7 +1017,7 @@ function noteLine(lists: readonly TrackedList[], later: number | undefined): str
   const tracked = lists.filter(list => list.tracked).length
   const parts = [`${tracked} ${tracked === 1 ? 'list' : 'lists'}`]
   if (later && later > 0)
-    parts.push(`about ${later.toLocaleString()} more to review`)
+    parts.push(`~${later.toLocaleString()} works to review`)
   return parts.join(' · ')
 }
 
