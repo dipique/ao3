@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
 import { dayOf } from '../../src/common/trackedLists.ts'
-import { packRows, readQuery, windowFromRecords } from '../../src/common/trackedReads.ts'
+import { packRows, readQuery, windowFromRecords, worksToReview } from '../../src/common/trackedReads.ts'
 
 const TODAY = dayOf('20 Sep 2026')
 const START = dayOf('10 Sep 2026')
@@ -282,5 +282,22 @@ describe('windowFromRecords', () => {
     assert.equal(window.reviewable, false)
     assert.deepEqual(window.complete, ['a'])
     assert.deepEqual(window.pending, ['b'])
+  })
+})
+
+describe('worksToReview', () => {
+  const a = list('a')
+  const through = over => compute([a], [['a', read(a, TODAY - 1, many('w', [[START, 30], [START + 1, 0], [START + 2, 25], [TODAY, 4]]))]], { endOverride: TODAY - 1, ...over })
+
+  test('every counting work from the start through yesterday, however far past the target', () => {
+    assert.equal(worksToReview(through(), TODAY), 55)
+  })
+
+  test('works that don\'t count are not waiting', () => {
+    assert.equal(worksToReview(through({ counts: sid => sid !== 'w0' && sid !== 'w30' }), TODAY), 53)
+  })
+
+  test('reviewed through yesterday, nothing is waiting: today\'s works wait for the day to end', () => {
+    assert.equal(worksToReview(through({ start: TODAY }), TODAY), 0)
   })
 })

@@ -5,9 +5,10 @@ import type { ChangeImportProgress, ChangeImportReport } from '#content_script/s
 import type { ExportJobPhase, JobStatus } from '#content_script/siteExport/job.js'
 import type { CachingBuckets, WorkTextUsage } from '#content_script/siteExport/workText.js'
 
-import { alreadyTracked, cache, copyKeyOf, copyOwner, getArchiveLink, joinSavedLists, listCopies, listUrlFor, options, planRemoveList, planTrackCopy, REVIEW_SOURCE_ID, timeAgo, toast, utcToday } from '#common'
+import { alreadyTracked, cache, copyKeyOf, copyOwner, createLogger, getArchiveLink, joinSavedLists, listCopies, listUrlFor, options, planRemoveList, planTrackCopy, REVIEW_SOURCE_ID, timeAgo, toast, utcToday } from '#common'
 import { pendingRemovals, retryRemovals as retryListRemovals } from '#content_script/listRemovals.ts'
 import { PAGE_RUN } from '#content_script/pageRun.ts'
+import { createRunQueue } from '#content_script/runQueue.ts'
 import { blurbOrphans, discardOrphanedBlurbs } from '#content_script/searchView/blurbStore.js'
 import { deleteSnapshot, listSnapshots, onStoredListsChanged, readStoredListRefs, snapshotWorkIds } from '#content_script/searchView/cache.js'
 import { followState, listStored, sharesRefresh } from '#content_script/searchView/listRefresh.ts'
@@ -194,6 +195,40 @@ export function isReviewWindow(row: SiteExportListRow): boolean {
 
 /** The review's stored window, or null before the first review is gathered. */
 const review = computed(() => rows.value.find(isReviewWindow) ?? null)
+
+const log = createLogger('useSiteExport')
+
+/** Every work waiting to be reviewed, past the stored range too; null until counted. */
+const reviewTotal = ref<number | null>(null)
+
+/**
+ * Count the works waiting to be reviewed again, one count at a time: the
+ * copies change list by list while they are read, and a count asked for
+ * meanwhile runs once, after the one under way.
+ */
+const reviewCount = createRunQueue<null>({
+  delay: 0,
+  empty: () => null,
+  merge: () => null,
+  run: async () => {
+    const all = await options.get()
+    const userId = all.user.userId
+    if (!userId) {
+      reviewTotal.value = null
+      return
+    }
+    // Loaded when first wanted, as the job loads the window's gathering: the
+    // window's computing reaches the search view's units, whose imports run
+    // in a circle.
+    const { countToReview } = await import('#content_script/tracked/storeWindow.ts')
+    reviewTotal.value = await countToReview(all, userId)
+  },
+  onError: err => log.error('Could not count the works waiting to be reviewed', err),
+})
+
+function recountReview(): void {
+  reviewCount.start()
+}
 
 /** A stored list by its key. */
 function rowFor(key: string): SiteExportListRow | null {
@@ -419,13 +454,19 @@ async function run(label: string, start: () => Promise<void>): Promise<void> {
 // Auto-resume: adopt whatever a previous session left unfinished, so opening
 // this page after a crash or a browser restart can offer to carry on.
 void loadJob().then(reload)
+recountReview()
 
 // A stored list kept or changed by another page — a list opened on AO3 by its
 // own link keeps its copy there — is shown as it now stands.
-onStoredListsChanged(() => void reload())
+onStoredListsChanged(() => {
+  void reload()
+  recountReview()
+})
 cache.addListener((change) => {
   if ('markedForLater' in change || 'deletedWorks' in change)
     void countRemovals()
+  if ('markedForLater' in change)
+    recountReview()
 })
 
 // Marking a work read, or the reader becoming known, changes what a retry of
@@ -433,6 +474,9 @@ cache.addListener((change) => {
 options.addListener((change) => {
   if ('workMarks' in change || 'user' in change)
     void countRemovals()
+  // What counts as waiting reads the tracked lists, the rules and the marks,
+  // among more of the options than are worth naming.
+  recountReview()
 })
 
 export function useSiteExport() {
@@ -443,6 +487,7 @@ export function useSiteExport() {
     profileRows,
     userId,
     review,
+    reviewTotal,
     usage,
     orphans,
     loading,

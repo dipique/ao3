@@ -612,11 +612,11 @@ describe('options UI — Pre-load', { skip }, () => {
     assert.ok(fetched.some(path => path.startsWith('/tags/alpha/works')), 'the list was read')
   })
 
-  test('Pre-load gathers the review\'s window from what it read, and This review counts it', async () => {
+  test('Pre-load gathers the review\'s window from what it read, and This review counts every work waiting', async () => {
     const firstTwoDays = alpha.works.slice(0, 6).map(work => work.id)
     await until('the window to be stored', async () => storedListIds(await storedList(page, WINDOW)).length === firstTwoDays.length)
     assert.deepEqual(storedListIds(await storedList(page, WINDOW)), firstTwoDays, 'the two days the target fits, oldest first')
-    await until('This review to count it', async () => /\b6\b/.test(await options.text(await page.$('[data-review-figure="count"]'))))
+    await until('This review to count all six days', async () => /\b18\b/.test(await options.text(await page.$('[data-review-figure="count"]'))))
   })
 
   test('and the review opened afterwards draws from them, asking AO3 for nothing', async () => {
@@ -650,6 +650,45 @@ describe('options UI — Pre-load', { skip }, () => {
     await until('the refusal to be said', async () => mentions(await options.text(await cell()), READING_ELSEWHERE))
     assert.equal(fetched.length, before, 'nothing asked of AO3')
     assert.equal(await records(), null)
+  })
+})
+
+/**
+ * A work the rules hide is kept in the review's stored window, but the review
+ * neither shows it nor counts it, so This review doesn't count it as waiting.
+ */
+describe('options UI — Pre-load, with a work the rules hide', { skip }, () => {
+  let session
+
+  resetWorkIds(15000)
+  const since = TODAY - 4
+  const alpha = listing('alpha', [[since, 2], [since, 1, 0, { tags: ['Nope'] }], [since + 1, 3], [since + 2, 3], [since + 3, 3]], { entry: { alias: 'Alpha', since } })
+  const fixtures = [alpha]
+
+  before(async () => {
+    session = await startOptions()
+  }, { timeout: 180000 })
+
+  after(() => session?.close())
+
+  test('This review counts the works waiting, past the range and without the hidden one', async () => {
+    const options = await session.open({
+      seed: {
+        'option.user': { userId: 'me' },
+        'option.trackedLists': trackedOption(fixtures, { target: 6, reviewedThrough: since - 1 }),
+        'option.rules': { enabled: true, filters: [{ target: 'tag', value: 'Nope', matcher: 'exact', behavior: 'hide' }], colors: {} },
+        'cache.markedForLater': { userId: 'me', updatedAt: Date.now(), ids: '' },
+      },
+      hash: '#review',
+      viewport: { width: 1440, height: 900 },
+      prepare: p => stubArchive(p, async url => archiveAnswers({ fixtures })(new URL(url))),
+    })
+    const { page } = options
+    await (await options.action(await page.$('[data-review-cell="this-review"]'), 'preload')).click()
+    const twoDays = alpha.works.slice(0, 6).map(work => work.id)
+    await until('the window to be stored', async () => storedListIds(await storedList(page, WINDOW)).length === twoDays.length)
+    assert.deepEqual(storedListIds(await storedList(page, WINDOW)), twoDays, 'the two days the target fits, the hidden work among them')
+    await until('This review to count the eleven waiting', async () => /\b11\b/.test(await options.text(await page.$('[data-review-figure="count"]'))))
   })
 })
 

@@ -81,7 +81,14 @@ export function reviewedThroughFrom(text: string, today: Day): Day | null {
 export interface ReviewWindow {
   /** Its stored key, which is also what a job names it by. */
   key: string
+  /** The works of the range it holds. */
   count: number
+  /**
+   * Every work waiting to be reviewed, the range's and every day after it
+   * through yesterday that the lists have been read for; null until counted,
+   * and `count` is said instead.
+   */
+  total: number | null
   /** Its works in the cache's buckets: cached, failed and new. */
   buckets: CachingBuckets
   scrapedAt: number
@@ -140,7 +147,7 @@ export function reviewBlock({ enabled, tracking, window, userId, job, now, loadi
   const preload = { off: startOff ?? listJob(job, window?.key ?? REVIEW_KEY).off }
   const start = {
     href: startOff ? null : open,
-    label: window ? `Start the review: ${works(window.count)}` : 'Start the review',
+    label: window ? `Start the review: ${works(window.total ?? window.count)}` : 'Start the review',
     off: startOff,
   }
   if (!window) {
@@ -166,8 +173,8 @@ export function reviewBlock({ enabled, tracking, window, userId, job, now, loadi
   return {
     settingsOff,
     figure: {
-      count: works(window.count),
-      detail: `gathered ${timeAgo(window.scrapedAt, now)} · ${window.buckets.cached.toLocaleString()} cached`,
+      count: works(window.total ?? window.count),
+      detail: `${timeAgo(window.scrapedAt, now)} · ${window.buckets.cached.toLocaleString()} cached`,
     },
     empty: null,
     loading: false,

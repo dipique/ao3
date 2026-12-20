@@ -2,7 +2,7 @@ import type { Options, SnapshotDescriptor, TrackedListsOption, TrackedReviewCach
 import type { Work } from '#content_script/blurb.js'
 import type { ReviewWindow } from '#content_script/tracked/reviewWindow.ts'
 
-import { cache, createLogger, fromShortId, getArchiveLink, markedWorkIds, packIds, readWorkIds, REVIEW_SOURCE_ID, reviewBasis, toShortId, unpackIds } from '#common'
+import { cache, createLogger, fromShortId, getArchiveLink, markedWorkIds, packIds, readWorkIds, REVIEW_SOURCE_ID, reviewBasis, toShortId, unpackIds, utcToday, worksToReview } from '#common'
 import { loadMarkedForLaterIndex, markedForLaterIds } from '#content_script/markedForLaterIndex.js'
 import { pruneBlurbs } from '#content_script/searchView/blurbStore.ts'
 import { snapshotWorkIds, writeSnapshot } from '#content_script/searchView/cache.ts'
@@ -125,6 +125,19 @@ export async function gatherReview(all: Options, userId: string): Promise<void> 
   const next = await computeWindow({ option, options: all, reviewed: reviewed.ids, works: new Map<string, Work>() })
   await writeWindowFacts(next, previous, option, all)
   await writeSnapshot(REVIEW_KEY, next.works, reviewDescriptor(userId), { caughtUp: true })
+}
+
+/**
+ * How many works are waiting to be reviewed: those the review counts, on every
+ * day from its start through yesterday that the copies have been read for,
+ * however many ranges that makes. Null while no tracked list's copy has been
+ * read by date, so nothing is known yet.
+ */
+export async function countToReview(all: Options, userId: string): Promise<number | null> {
+  const today = utcToday()
+  const reviewed = await takeReviewed(userId, all)
+  const { window, records } = await computeWindow({ option: all.trackedLists, options: all, reviewed: reviewed.ids, endOverride: today - 1, works: new Map<string, Work>() })
+  return records.size ? worksToReview(window, today) : null
 }
 
 /**

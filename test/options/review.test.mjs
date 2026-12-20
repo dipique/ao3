@@ -111,6 +111,13 @@ describe('This review', () => {
     assert.deepEqual(figures(block({ window: { ...WINDOW, count: 1 } }).figure.count), [1])
   })
 
+  test('its count is every work waiting to be reviewed, not the works of the next range', () => {
+    const waiting = { window: { ...WINDOW, total: 80 } }
+    assert.deepEqual(figures(block(waiting).figure.count), [80])
+    assert.deepEqual(start(waiting).works, [80], 'Start Review names the same count')
+    assert.deepEqual(figures(block({ window: { ...WINDOW, total: null } }).figure.count), [37], 'until they are counted, the works of the range stored')
+  })
+
   test('Start Review opens the review by its open URL, on the reader\'s readings, and says how much it holds', () => {
     assert.deepEqual(start(), { href: OPEN, works: [37], off: null })
   })

@@ -908,6 +908,21 @@ export function windowFromRecords(input: WindowInput): ComputedWindow {
   }
 }
 
+/**
+ * How many works are waiting to be reviewed, from a window computed through
+ * yesterday (`endOverride: today - 1`): its counting works, every day of it. A
+ * reader reviewed through yesterday has none: today's works are reviewed once
+ * the day is over.
+ */
+export function worksToReview(window: Pick<ComputedWindow, 'start' | 'days'>, today: Day): number {
+  if (window.start > today - 1)
+    return 0
+  let total = 0
+  for (const count of window.days.values())
+    total += count
+  return total
+}
+
 /** What {@link planRecordMigration} makes of the read records an older build kept. */
 export interface RecordMigration {
   /** Copies to store, by key. */

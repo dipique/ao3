@@ -18,7 +18,7 @@ import { latestReviewable, recordsLine, REVIEW_NAME, reviewBlock, reviewedThroug
  * what only the review uses is off and says why.
  */
 const { enabled, target, reviewedThrough, lists } = useOption('trackedLists')
-const { review, userId, loading, view: job, cacheWorks, downloadSite, preloadReview, stop, cancel, resume, discard } = useSiteExport()
+const { review, reviewTotal, userId, loading, view: job, cacheWorks, downloadSite, preloadReview, stop, cancel, resume, discard } = useSiteExport()
 const now = useNow({ interval: 60_000 })
 
 const block = computed(() => reviewBlock({
@@ -27,6 +27,7 @@ const block = computed(() => reviewBlock({
   window: review.value && {
     key: review.value.key,
     count: review.value.count,
+    total: reviewTotal.value,
     buckets: review.value.buckets,
     scrapedAt: review.value.scrapedAt,
     listUrl: review.value.listUrl,
@@ -186,7 +187,7 @@ watch([lists, reviewedThrough], () => void readRecordsLine(), { deep: true })
                 </button>
               </div>
               <template #help>
-                The next review will start on the day after. You can change the date manually to re-review or skip days. Clearing makes the next review start at the earliest tracked list dates.
+                Next review starts the day after. Can be changed manually to re-review or skip days. Clearing starts the next review at the earliest tracked list date.
               </template>
             </ReviewCell>
 
@@ -197,15 +198,15 @@ watch([lists, reviewedThrough], () => void readRecordsLine(), { deep: true })
                   :min="WORKS_PER_REVIEW.min"
                   :max="WORKS_PER_REVIEW.max"
                   size="row"
-                  label="Works per review"
-                  decrement-label="Fewer works per review"
-                  increment-label="More works per review"
+                  label="Works per batch"
+                  decrement-label="Fewer works per batch"
+                  increment-label="More works per batch"
                   :off="block.settingsOff"
                 />
                 <span class="review__unit">works</span>
               </div>
               <template #help>
-                Sets a target for each review page; should be sized to be a bite-sized chunk. A review will cover as many days as possible without exceeding this target (unless a single day exceeds it).{{ WORKS_PER_REVIEW.min }}–{{ WORKS_PER_REVIEW.max }}.
+                Sets a target for each page of works to review. Each batch will cover whole days; as many as possible without exceeding the target (min 1 day).{{ WORKS_PER_REVIEW.min }}–{{ WORKS_PER_REVIEW.max }}.
               </template>
             </ReviewCell>
 
