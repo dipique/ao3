@@ -18,14 +18,14 @@ const outputs = list => list.map(o => typeof o === 'string' ? { name: o } : o)
 
 const consolidate = (prime, ...synonyms) => ({ action: 'consolidate', inputs: synonyms, outputs: [{ name: prime }] })
 const deduplicate = (prime, ...synonyms) => ({ action: 'deduplicate', inputs: synonyms, outputs: [{ name: prime }] })
-const specify = (general, ...specifics) => ({ action: 'specify', inputs: [general], outputs: outputs(specifics) })
+const specify = (general, ...specifics) => ({ action: 'specify', inputs: [general].flat(), outputs: outputs(specifics) })
 const deconstruct = (tag, ...parts) => ({ action: 'deconstruct', inputs: [tag], outputs: outputs(parts) })
 const combine = (inputs, results) => ({ action: 'combine', inputs, outputs: outputs(results) })
 const transform = (inputs, added) => ({ action: 'transform', inputs, outputs: outputs(added) })
 
 const BLOOD = consolidate('Blood', 'Blood & Violence', 'Gore')
 const VIOLENCE = consolidate('Violence', 'Blood & Violence')
-const { consolidate: CONSOLIDATE, specify: SPECIFY, deconstruct: DECONSTRUCT, combine: COMBINE } = TAG_SET_ACTIONS
+const { consolidate: CONSOLIDATE, deconstruct: DECONSTRUCT, combine: COMBINE } = TAG_SET_ACTIONS
 
 describe('archiveNamesFor', () => {
   test('a Consolidate prime expands into itself and its synonyms', () => {
@@ -187,6 +187,7 @@ describe('validateSets', () => {
       consolidate('blood', 'Guts'),
       deduplicate('Angst', 'Sad'),
       specify('Tree', 'Oak Tree', 'Maple Tree'),
+      specify(['Tree', 'Plant'], 'Oak Tree', 'Maple Tree'),
       deconstruct('Harry/Draco', { name: 'Harry', type: 'C' }, 'Draco'),
       combine(['Hurt', 'Comfort'], [{ name: 'H/C', type: 'R' }]),
       transform(['Fluff', 'Humor'], ['Crack', 'Soft']),
@@ -206,7 +207,6 @@ describe('validateSets', () => {
   test('refuses more than one tag in a list that holds one', () => {
     assert.deepEqual(problems([deconstruct('Blood', 'Red')].map(s => ({ ...s, inputs: ['Blood', 'Gore'] }))), [[0, SET_PROBLEMS.tooMany(DECONSTRUCT.inputs)]])
     assert.deepEqual(problems([{ ...BLOOD, outputs: outputs(['Blood', 'Red']) }]), [[0, SET_PROBLEMS.tooMany(CONSOLIDATE.outputs)]])
-    assert.deepEqual(problems([{ ...specify('Tree', 'Oak Tree'), inputs: ['Tree', 'Plant'] }]), [[0, SET_PROBLEMS.tooMany(SPECIFY.inputs)]])
   })
 
   test('refuses a tag listed twice, or in both lists', () => {

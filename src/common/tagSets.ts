@@ -106,8 +106,8 @@ export const TAG_SET_ACTIONS: Readonly<Record<TagSetAction, TagSetActionConfig>>
   },
   specify: {
     label: 'Specify',
-    description: 'If a work has any of the specific tags, hide the general tag.',
-    inputs: { displayName: 'General tag', itemName: 'general tag', allowMultiple: false, triggerIfPresent: 'atLeastOne' },
+    description: 'If a work has any of the specific tags, hide the general tags.',
+    inputs: { displayName: 'General tags', itemName: 'general tag', allowMultiple: true, triggerIfPresent: 'atLeastOne' },
     outputs: { displayName: 'Specific tags', itemName: 'specific tag', allowMultiple: true, triggerIfPresent: 'atLeastOne' },
     removeInputs: true,
     addOutputs: false,

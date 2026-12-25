@@ -100,6 +100,7 @@ describe('options UI — tag sets', { skip }, () => {
     try {
       const expected = [
         { action: 'deduplicate', inputs: ['Blood & Violence'], outputs: [{ name: 'Blood' }] },
+        { action: 'specify', inputs: ['Tree', 'Plant'], outputs: [{ name: 'Oak Tree' }, { name: 'Maple Tree' }] },
         { action: 'deconstruct', inputs: ['Harry/Draco'], outputs: [{ name: 'Harry Potter', type: 'C' }, { name: 'Draco Malfoy' }] },
         { action: 'combine', inputs: ['Alice', 'Bob'], outputs: [{ name: 'Alice/Bob' }] },
         { action: 'transform', inputs: ['Cake'], outputs: [{ name: 'Dessert', type: 'F' }] },

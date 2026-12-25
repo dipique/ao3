@@ -44,6 +44,57 @@ describe('scoreOf', () => {
     assert.equal(scoreOf([contains], blurb(['Torture', 'Torture Mention']), defaults), 1)
   })
 
+  describe('several rules on one tag', () => {
+    const highlight = (value, priority, props = {}) => rule(value, { behavior: 'highlight', priority, ...props })
+    const score = (rules, tags = ['Blood']) => scoreOf(rules, blurb(tags), defaults)
+    /** The score is the same whichever of the two rules is listed first. */
+    const scoresEitherWay = (rules, expected) => {
+      assert.equal(score(rules), expected)
+      assert.equal(score(rules.toReversed()), expected)
+    }
+
+    test('two of equal strength count as one', () => {
+      scoresEitherWay([highlight('Blood', 1), highlight('Blood', 1, { target: 'tag' })], 2)
+      scoresEitherWay([highlight('Blood', 1), rule('Blood', { behavior: 'invert', priority: 1 })], 2)
+    })
+
+    test('only the highest priority counts, whichever way it points', () => {
+      scoresEitherWay([highlight('Blood', 1), highlight('Blood', 3, { target: 'tag' })], 4)
+      scoresEitherWay([highlight('Blood', 1), rule('Blood', { priority: 2 })], -3)
+      scoresEitherWay([highlight('Blood', 3), rule('Blood', { priority: 2 })], 4)
+    })
+
+    test('a tie between adding and subtracting adds', () => {
+      scoresEitherWay([rule('Blood', { behavior: 'invert', priority: 2 }), rule('Blood', { priority: 2 })], 3)
+      scoresEitherWay([highlight('Blood', 0), rule('Blood', { behavior: 'collapse' })], 1)
+    })
+
+    test('a rule worth nothing never stands in for one that scores', () => {
+      scoresEitherWay([highlight('Blood', 1), rule('Blood', { behavior: 'hideFilter', priority: 9 })], 2)
+      scoresEitherWay([highlight('Blood', 1), rule('Blood', { behavior: 'none', priority: 9 })], 2)
+    })
+
+    test('each tag has its own strongest rule', () => {
+      const contains = highlight('blood', 1, { matcher: 'contains' })
+      scoresEitherWay([contains, highlight('Blood', 3)], 4)
+      assert.equal(score([contains, highlight('Blood', 3)], ['Blood', 'Bloody']), 6)
+    })
+
+    test('two tags combined into one score once, and separately when they aren\'t', () => {
+      const rules = [highlight('Blood', 1), highlight('Blood', 1, { target: 'tag' }), highlight('Gore', 1)]
+      const raw = blurb(['Blood', 'Gore'])
+      assert.equal(scoreOf(rules, raw, defaults), 4)
+      const index = tagSetIndex({ enabled: true, sets: [{ action: 'consolidate', inputs: ['Gore'], outputs: [{ name: 'Blood' }] }] })
+      assert.equal(scoreOf(rules, { ...raw, tags: applyTagSets(raw.tags, index) }, defaults), 2)
+    })
+
+    test('several rules on an author, work or series all count', () => {
+      const author = { target: 'author', value: 'someone', matcher: 'exact', behavior: 'highlight', priority: 1 }
+      const rules = [author, { ...author, behavior: 'invert' }]
+      assert.equal(scoreOf(rules, { tags: [], authors: [{ userId: 'someone' }], series: [] }, defaults), 4)
+    })
+  })
+
   test('rules on other subjects count too', () => {
     const author = { target: 'author', value: 'someone', matcher: 'exact', behavior: 'highlight', priority: 1 }
     assert.equal(scoreOf([author], { tags: [], authors: [{ userId: 'someone' }], series: [] }, defaults), 2)
@@ -57,6 +108,42 @@ describe('scoreOf', () => {
     const consolidated = { ...raw, tags: applyTagSets(raw.tags, index) }
     assert.equal(scoreOf(rules, consolidated, defaults), 0)
     assert.equal(scoreOf([...rules, rule('Blood', { behavior: 'highlight' })], consolidated, defaults), 1)
+  })
+
+  describe('one rule and two tags consolidated into one', () => {
+    const index = tagSetIndex({ enabled: true, sets: [{ action: 'consolidate', inputs: ['oak tree'], outputs: [{ name: 'tree' }] }] })
+    const score = (rules, tags) => {
+      const raw = blurb(tags)
+      return scoreOf(rules, { ...raw, tags: applyTagSets(raw.tags, index) }, defaults)
+    }
+    const RULES = {
+      'exact': rule('tree', { behavior: 'highlight', priority: 1 }),
+      'exact, on any tag': rule('tree', { target: 'tag', behavior: 'highlight', priority: 1 }),
+      'contains': rule('tree', { matcher: 'contains', behavior: 'highlight', priority: 1 }),
+      'regex': rule('tree$', { matcher: 'regex', behavior: 'highlight', priority: 1 }),
+    }
+    const WORKS = {
+      'both tags': ['oak tree', 'tree'],
+      'both tags, the prime first': ['tree', 'oak tree'],
+      'only the synonym': ['oak tree'],
+      'only the prime': ['tree'],
+    }
+    for (const [kind, treeRule] of Object.entries(RULES)) {
+      for (const [has, tags] of Object.entries(WORKS)) {
+        test(`a +2 rule (${kind}) scores 2 on a work with ${has}`, () => {
+          assert.equal(score([treeRule], tags), 2)
+        })
+      }
+    }
+
+    test('an exact and a contains rule that both match the prime score it once', () => {
+      assert.equal(score([RULES.exact, RULES.contains], ['oak tree', 'tree']), 2)
+    })
+
+    test('an exact rule left on the synonym adds nothing', () => {
+      const synonymRule = rule('oak tree', { behavior: 'highlight', priority: 1 })
+      assert.equal(score([RULES.exact, synonymRule], ['oak tree', 'tree']), 2)
+    })
   })
 
   test('no rules, no score', () => {

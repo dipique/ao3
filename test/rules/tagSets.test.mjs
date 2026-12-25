@@ -15,7 +15,7 @@ const outputs = list => list.map(o => typeof o === 'string' ? { name: o } : o)
 
 const consolidate = (prime, ...synonyms) => ({ action: 'consolidate', inputs: synonyms, outputs: [{ name: prime }] })
 const deduplicate = (prime, ...synonyms) => ({ action: 'deduplicate', inputs: synonyms, outputs: [{ name: prime }] })
-const specify = (general, ...specifics) => ({ action: 'specify', inputs: [general], outputs: outputs(specifics) })
+const specify = (general, ...specifics) => ({ action: 'specify', inputs: [general].flat(), outputs: outputs(specifics) })
 const deconstruct = (tag, ...parts) => ({ action: 'deconstruct', inputs: [tag], outputs: outputs(parts) })
 const combine = (inputs, results) => ({ action: 'combine', inputs, outputs: outputs(results) })
 const transform = (inputs, added) => ({ action: 'transform', inputs, outputs: outputs(added) })
@@ -242,6 +242,28 @@ describe('applyTagSets: specify', () => {
     const specific = [{ name: 'Oak Tree', type: 'F' }]
     assert.deepEqual(applyTagSets(general, on([TREE])), general)
     assert.deepEqual(applyTagSets(specific, on([TREE])), specific)
+  })
+
+  describe('with several general tags', () => {
+    const PLANTS = specify(['Tree', 'Plant'], 'Oak Tree', 'Maple Tree')
+
+    test('a specific tag hides every general tag on the work', () => {
+      const tags = [{ name: 'Tree', type: 'F' }, { name: 'Fluff', type: 'F' }, { name: 'Oak Tree', type: 'F' }, { name: 'Plant', type: 'F' }]
+      assert.deepEqual(applyTagSets(tags, on([PLANTS])), [
+        { name: 'Fluff', type: 'F' },
+        { name: 'Oak Tree', type: 'F', originals: ['Tree', 'Oak Tree', 'Plant'] },
+      ])
+    })
+
+    test('one general tag is enough: the others needn\'t be on the work', () => {
+      const tags = [{ name: 'Plant', type: 'F' }, { name: 'Maple Tree', type: 'F' }]
+      assert.deepEqual(applyTagSets(tags, on([PLANTS])), [{ name: 'Maple Tree', type: 'F', originals: ['Plant', 'Maple Tree'] }])
+    })
+
+    test('without a specific tag, every general tag stays', () => {
+      const tags = [{ name: 'Tree', type: 'F' }, { name: 'Plant', type: 'F' }]
+      assert.deepEqual(applyTagSets(tags, on([PLANTS])), tags)
+    })
   })
 })
 
