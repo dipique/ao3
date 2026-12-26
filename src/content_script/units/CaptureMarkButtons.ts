@@ -1,3 +1,4 @@
+import { MARK_FORM_SELECTOR, parseMarkForm } from '#content_script/archiveMarkForms.ts'
 import { noteMarkedForLater } from '#content_script/markedForLaterIndex.js'
 import { unitReading } from '#content_script/Unit.js'
 import { applyMarkGroup } from '#content_script/workMarks.js'
@@ -33,21 +34,6 @@ import { applyMarkGroup } from '#content_script/workMarks.js'
  * exactly as it always has.
  */
 
-const UNSAVE_ONLY_ATTR = 'data-ao3e-unsave-only'
-
-/**
- * Press AO3's Mark as Read only to take the work off the list. The reader
- * chose that *instead of* marking it read, so the read mark must not ride
- * along; the flag on the form is spent on that one press.
- */
-export function pressToUnsaveOnly(button: HTMLButtonElement): void {
-  button.form?.setAttribute(UNSAVE_ONLY_ATTR, '')
-  button.click()
-}
-
-/** AO3's mark controls, either direction. */
-const FORM_SELECTOR = 'form.button_to[action*="/mark_as_read"], form.button_to[action*="/mark_for_later"]'
-
 /**
  * Module-scoped so each run's `clean()` detaches the previous listener before
  * `ready()` attaches a fresh one — otherwise re-runs would stack handlers and
@@ -60,17 +46,6 @@ function detachHandler(): void {
     document.removeEventListener('submit', submitHandler, true)
     submitHandler = null
   }
-}
-
-/** The work id and direction a mark form represents, or null if it isn't one. */
-function parseMarkForm(form: HTMLFormElement): { id: string, read: boolean } | null {
-  // getAttribute, not `.action`: the property resolves to an absolute URL, and a
-  // relative attribute is what AO3 actually emits.
-  const action = form.getAttribute('action') ?? ''
-  const match = action.match(/\/works\/(\d+)\/(mark_as_read|mark_for_later)/)
-  if (!match)
-    return null
-  return { id: match[1]!, read: match[2] === 'mark_as_read' }
 }
 
 export class CaptureMarkButtons extends unitReading('markForLaterToolbar', 'workMarks') {
@@ -89,16 +64,13 @@ export class CaptureMarkButtons extends unitReading('markForLaterToolbar', 'work
     // Delegated + capture-phase, so it sees the submit regardless of when AO3
     // rendered the form (and works for forms added after this run).
     submitHandler = (e: Event) => {
-      const form = (e.target as Element | null)?.closest?.(FORM_SELECTOR)
+      const form = (e.target as Element | null)?.closest?.(MARK_FORM_SELECTOR)
       if (!(form instanceof HTMLFormElement))
         return
       const mark = parseMarkForm(form)
       if (!mark)
         return
-      const unsaveOnly = form.hasAttribute(UNSAVE_ONLY_ATTR)
-      form.removeAttribute(UNSAVE_ONLY_ATTR)
-      // A no-op when our own menu already applied it before pressing this button.
-      if (this.options.workMarks.enabled && !unsaveOnly && applyMarkGroup(this.options.workMarks, mark.id, mark.read))
+      if (this.options.workMarks.enabled && applyMarkGroup(this.options.workMarks, mark.id, mark.read))
         this.logger.debug(`Work ${mark.id} marked ${mark.read ? 'read' : 'unread'} from AO3's own button.`)
       // Mark as Read takes the work off the list; Mark for Later puts it on.
       // (A no-op unless FilterWorkToolbar has loaded the index for this page.)

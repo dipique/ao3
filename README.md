@@ -40,7 +40,7 @@ Some features are on out of the box: the statistics, a narrower reading column, 
   - **Menu on tags**: include or exclude the tag in Sort & Filter, or hide, always-show or highlight it everywhere. It also covers the rating, warning, category and completion symbols on each work.
   - **Menu on fandoms**: the same for fandoms, filtered by tag id from a bundled list, so it works for any fandom rather than only those the sidebar lists.
   - **Hide or highlight an author**, **Subscribe to an author** and **Mute an author** (the last two need you logged in to AO3).
-  - **Mark a work for later** adds "Mark for later" and "Mark as read" to a work's menu (needs you logged in). On your Marked for Later list's search view every work carries the Marked for Later clock whether this is on or not, and you mark a work read there from its menu.
+  - **Mark a work for later** adds "Mark for later" and "Mark as read" to a work's menu (needs you logged in). On a work's own page these, and a mark that takes the work off Marked for Later, don't reload it, so you keep your place. On your Marked for Later list's search view every work carries the Marked for Later clock whether this is on or not, and you mark a work read there from its menu.
     - Its **Button beside titles** puts an outlined clock beside each work you haven't read or saved; one click or tap adds the work to Marked for Later.
 - **Open menus with a left-click** makes a plain click open the menu instead of following the link; Shift+click still follows it.
 - The browser's own right-click menu also gets entries to hide or always-show a tag, an author or one of an author's pseuds.
@@ -75,7 +75,7 @@ Some features are on out of the box: the statistics, a narrower reading column, 
 
 - **Work marks**: mark a work Read, or give it a verdict (Favorite, Good, Boring, Bad, Gross, Hot, Dark, Feelsy, Fluff, No, Abandoned), from its menu, and an icon shows the mark wherever the work is listed. A mark can carry a description of what you mean by it, shown beside it in the options and on hover where you mark a work. Marks are kept by the extension, not on AO3; pressing AO3's own "Mark as Read" records one too.
 - Any mark can hide its works from listings. Marks can be renamed, reordered and given other icons (among them rating badges and content-warning icons), and you can add your own.
-- **Rating grid**: press R on a work, on AO3 or in an offline copy, to see every mark in colour as a grid of large buttons. Each one clicked moves up into a row of the work's marks, and the grid stays open for the next; R, Escape or a click outside closes it. Pin it (top right) to save the marks only when it closes, so a work on Marked for Later comes off the list, and its page reloads, once. Its rearrange button lets you drag the tiles into the order your marks are listed in everywhere.
+- **Rating grid**: press R on a work, on AO3 or in an offline copy, to see every mark in colour as a grid of large buttons. Each one clicked moves up into a row of the work's marks, and the grid stays open for the next; R, Escape or a click outside closes it. Pin it (top right) to save the marks only when it closes, so a work on Marked for Later comes off the list once. Its rearrange button lets you drag the tiles into the order your marks are listed in everywhere.
 - The Ongoing mark ("Mark as ongoing…") records the chapter you reached and an optional wait-until date; instant search views then show the work as Ready, Waiting or Caught up.
 
 ### Tracked lists

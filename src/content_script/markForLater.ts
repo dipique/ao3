@@ -15,11 +15,9 @@ import { api, ARCHIVE_UNAVAILABLE, archiveFetch, fetchToken, getArchiveLink, isL
  * the same reasoning that keeps our own marks behind three writers and no more
  * ({@link file://./workMarks.ts}).
  *
- * Where the reader is looking at the work's own page, pressing AO3's own button
- * still beats this: the archive handles its own redirect, so the button flips
- * and its notice matches reality, where a background POST leaves both stale
- * until the page is reloaded. That choice belongs to the caller with the page in
- * front of it.
+ * A page showing AO3's own buttons for the work still offers what it did when it
+ * loaded, so the caller with the page in front of it puts those right
+ * ({@link file://./archiveMarkForms.ts}).
  *
  * And there is a third world, for when the second one stops working:
  * {@link submitFormViaTab} asks a tab that is already on AO3 to make the request
@@ -31,7 +29,7 @@ import { api, ARCHIVE_UNAVAILABLE, archiveFetch, fetchToken, getArchiveLink, isL
  */
 
 /** The page's own CSRF token, present in the head of any AO3 page — but not ours. */
-function pageToken(): string | null {
+export function pageToken(): string | null {
   return document.querySelector('meta[name="csrf-token"]')?.content ?? null
 }
 
@@ -100,6 +98,8 @@ export async function submitForm(form: ArchiveForm): Promise<void> {
     // followed and the URL it settles on is read — which is what the archive's
     // own button does, one request further on than we used to go.
     redirect: 'follow',
+    // A reader who rates a work and leaves at once has still rated it.
+    keepalive: true,
     headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
     body: new URLSearchParams({ _method: form.method, authenticity_token: token }).toString(),
   })

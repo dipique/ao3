@@ -9,6 +9,7 @@ import type { MenuItem } from '#content_script/contextMenu.js'
 
 import { cache, describeProgress, entityIdFromURL, entityKey, findExactRule, getArchiveLink, listRemoval, localMarkIds, markChangesMessage, markClears, markDescription, markGroup, markItems, markLabel, markRoot, markTracksProgress, offeredMarkIds, offersMarkForLater, options, parseUser, progressFor, progressMarkIds, READ_MARK, readiness, readinessColor, removalForm, ruleBehavior, ruleIndicatorBehavior, ruleTargetColor, SAVED_MARK, toast, todayEpochDays, toShortId } from '#common'
 import { fetchArchiveDocument } from '#content_script/archiveDoc.ts'
+import { showSavedState } from '#content_script/archiveMarkForms.ts'
 import { readChapterCounts } from '#content_script/blurb.js'
 import { lastFloatingPoint } from '#content_script/contextMenu.js'
 import {
@@ -32,7 +33,6 @@ import { openProgressEditor } from '#content_script/progressEditor.js'
 import { ruleBehaviorItems } from '#content_script/ruleMenuItems.js'
 import { refreshIntervalMs } from '#content_script/searchView/freshness.ts'
 import { unitReading } from '#content_script/Unit.js'
-import { pressToUnsaveOnly } from '#content_script/units/CaptureMarkButtons.ts'
 import { applyMark, applyMarkGroup, applyMarkMove, applyMarkProgress } from '#content_script/workMarks.js'
 import { workPageId, workPageTitle } from '#content_script/workPage.ts'
 import React from '#dom'
@@ -81,10 +81,10 @@ interface MarkState {
   busy: boolean
   known: boolean
   /**
-   * We changed this state ourselves this session. Seeding reads the *page*, which
-   * still shows the pre-toggle markup after a background {@link submitMark} — so
-   * a re-run of this unit would otherwise re-seed the old
-   * value and bring the saved-clock back on a work just marked read.
+   * We changed this state ourselves this session. Seeding reads what the page
+   * said as it loaded — the Marked for Later view's own works, say — so a re-run
+   * of this unit would otherwise re-seed the old value and bring the saved-clock
+   * back on a work just marked read.
    */
   acted: boolean
   /**
@@ -197,26 +197,6 @@ async function takeOffList(workId: string): Promise<void> {
   if (!userId)
     throw new MarkRequestError(NOT_SIGNED_IN)
   await submitForm(removalForm(removal, userId)!)
-}
-
-/**
- * AO3's own mark button for a work — the `li.mark` form in a work page's header.
- * It renders exactly one of `mark_for_later` / `mark_as_read`, so asking for the
- * action we want also tells us whether it's the right one to press.
- *
- * Pressing it beats posting the request ourselves ({@link submitMark}): AO3
- * handles its own redirect, so the button flips to the opposite action and the
- * "added to your Marked for Later list" notice matches reality. A background POST
- * leaves both stale until the reader reloads by hand — and leaves a "Mark as
- * Read" button sitting there on a work that's already been marked read.
- *
- * Returns null on listings (no such form), where {@link submitMark} is the only
- * option — and is fine there, because nothing on the page claims otherwise.
- */
-function nativeMarkButton(workId: string, save: boolean): HTMLButtonElement | null {
-  const action = save ? 'mark_for_later' : 'mark_as_read'
-  const form = document.querySelector<HTMLFormElement>(`form.button_to[action*="/works/${workId}/${action}"]`)
-  return form?.querySelector<HTMLButtonElement>('button') ?? null
 }
 
 // ---------------------------------------------------------------------------
@@ -618,9 +598,8 @@ abstract class FilterEntityToolbar extends unitReading('markForLaterButton', 'ma
 
   /**
    * Toggle several marks on a work at once, as a pinned rating grid writes them
-   * when it is dismissed: every mark is written before the work comes off the
-   * Marked for Later list, which on a work page reloads it, and it comes off
-   * once however many of the marks would take it off.
+   * when it is dismissed: every mark is written, and the work comes off the
+   * Marked for Later list once however many of them would take it off.
    */
   protected async onToggleMarks(id: string, changes: readonly MarkGridChange[]): Promise<void> {
     if (!changes.length)
@@ -981,6 +960,9 @@ abstract class FilterEntityToolbar extends unitReading('markForLaterButton', 'ma
    * read mark — it's back on the to-read pile — but taking it off leaves the
    * marks alone: that is a choice not to mark it read, and a caller that did
    * mark it has already said so (and says so in `removed`, the toast).
+   *
+   * AO3 is told in the background, so the reader keeps their place, and its own
+   * buttons on a work page are put right to match ({@link showSavedState}).
    */
   async onMark(id: string, removed = 'Removed from your Marked for Later list.'): Promise<void> {
     const state = savedState.get(id) ?? { saved: false, busy: false, known: false, acted: false, cached: false }
@@ -988,20 +970,18 @@ abstract class FilterEntityToolbar extends unitReading('markForLaterButton', 'ma
       return
     const save = !state.saved
 
-    // On a work page, let AO3's own button do it — it reloads the page, so its
-    // mark button and notice end up telling the truth. This navigates away, so
-    // nothing below runs.
-    const native = nativeMarkButton(id, save)
-    if (native) {
-      if (save)
-        native.click()
-      else
-        pressToUnsaveOnly(native)
-      return
-    }
-
     state.busy = true
     savedState.set(id, state)
+    // Keep the cached index in step, so every other listing agrees with what
+    // just happened rather than waiting for the next bulk scrape.
+    const record = () => {
+      noteMarkedForLater(id, save)
+      if (save && this.marksEnabled())
+        this.clearReadLocally(id)
+    }
+    // The request outlives a page left before AO3 answers, but nothing here
+    // would hear the answer.
+    window.addEventListener('pagehide', record)
     try {
       await (save ? submitMark(id, true) : takeOffList(id))
       state.saved = save
@@ -1010,13 +990,8 @@ abstract class FilterEntityToolbar extends unitReading('markForLaterButton', 'ma
       state.cached = false
       // ...and must not be overwritten by a re-seed from the now-stale page.
       state.acted = true
-      // Keep the cached index in step, so every other listing agrees with what
-      // just happened rather than waiting for the next bulk scrape.
-      noteMarkedForLater(id, save)
-      // On the native-button path CaptureMarkButtons clears the read mark — this
-      // branch is the fetch fallback, where no button exists.
-      if (save && this.marksEnabled())
-        this.clearReadLocally(id)
+      record()
+      showSavedState(id, save)
       if (save)
         await this.keepSaved(id)
       else
@@ -1028,6 +1003,7 @@ abstract class FilterEntityToolbar extends unitReading('markForLaterButton', 'ma
       toast('Could not update your Marked for Later list.', { type: 'error' })
     }
     finally {
+      window.removeEventListener('pagehide', record)
       state.busy = false
       savedState.set(id, state)
       // Reflect the saved-clock on every blurb showing this work.
@@ -1233,8 +1209,7 @@ export class FilterWorkToolbar extends FilterEntityToolbar {
     if (!this.markEnabled())
       return
     const id = workPageId()
-    // Don't clobber a toggle in flight, or one we already made — after a
-    // background toggle this page's own mark button still shows the old state.
+    // Don't clobber a toggle in flight, or one we already made.
     const state = id ? savedState.get(id) : undefined
     if (!id || state?.busy || state?.acted)
       return

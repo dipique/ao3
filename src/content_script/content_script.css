@@ -1747,7 +1747,8 @@ body.AO3E--peek-hidden li[data-ao3e-hidden-by] > .AO3E--hide-works--wrapper[data
    panel — shared by every place the view is offered.
    --------------------------------------------------------------------------- */
 .AO3E--search-host--native-hidden,
-.AO3E--clear-history-hidden {
+.AO3E--clear-history-hidden,
+.AO3E--mark-button-gone {
   display: none !important;
 }
 

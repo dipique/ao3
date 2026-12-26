@@ -285,7 +285,7 @@ describe('the pinned rating grid on a work saved for later', { skip }, () => {
   })
 
   const page = saved => `<!doctype html>
-<html><head><meta charset="utf-8"><title>A work</title></head><body class="logged-in">
+<html><head><meta charset="utf-8"><meta name="csrf-token" content="token"><title>A work</title></head><body class="logged-in">
   <div id="main" class="works-show">
     <ul class="work navigation actions"><li class="mark"><form class="button_to" method="post" action="/works/${WORK_ID}/${saved ? 'mark_as_read' : 'mark_for_later'}"><button type="submit">Mark</button></form></li></ul>
     <div id="workskin">
@@ -317,8 +317,8 @@ describe('the pinned rating grid on a work saved for later', { skip }, () => {
       await tab.click(tile('feelsy'))
       assert.deepEqual(posts, [], 'nothing sent while the grid is open')
 
-      await Promise.all([tab.waitForNavigation({ waitUntil: 'domcontentloaded' }), tab.keyboard.press('Escape')])
-      await until('the reloaded page to be readable', () => tab.evaluate(() => document.readyState !== 'loading'))
+      await tab.keyboard.press('Escape')
+      await until('AO3\'s button to offer the work back', () => tab.$eval('li.mark form', form => form.getAttribute('action').endsWith('/mark_for_later')))
       assert.deepEqual(posts, [`/works/${WORK_ID}/mark_as_read`])
       const table = await stored(tab, 'option.workMarks')
       const carries = Object.keys(table.marks).filter(id => unpackIds(table.marks[id].items ?? '').has(WORK_ID)).sort()

@@ -41,7 +41,7 @@ function installBrowser() {
 
   window.fetch = async (url, init = {}) => {
     const href = String(url)
-    state.fetches.push({ url: href, body: String(init.body ?? '') })
+    state.fetches.push({ url: href, body: String(init.body ?? ''), keepalive: init.keepalive === true })
     if (href.includes('token_dispenser'))
       return new Response('{"token":"a-fetched-token"}', { status: 200, headers: { 'content-type': 'application/json' } })
     if (state.archive === 'network')
@@ -168,6 +168,12 @@ describe('markForLater — delegation', { skip }, () => {
     const requests = await fetches()
     assert.equal(requests.length, 1)
     assert.match(requests[0].body, /authenticity_token=the-page-token/)
+  })
+
+  test('the request outlives the page that made it', async () => {
+    await reset({ token: 'the-page-token' })
+    assert.equal(await viaTab(markForm('11', false)), null)
+    assert.equal((await fetches()).at(-1).keepalive, true)
   })
 
   test('a refusal comes back as what the archive said, not as a lost connection', async () => {
