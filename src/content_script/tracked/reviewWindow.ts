@@ -3,7 +3,7 @@ import type { Work } from '#content_script/blurb.js'
 import type { FilterState } from '#content_script/searchView/engine.ts'
 import type { HiddenOptions } from '#content_script/searchView/hidden.ts'
 
-import { copyKeysOf, copyViews, fromShortId, reviewStart, toShortId, unpackRows, utcToday, windowFromRecords } from '#common'
+import { copyKeysOf, copyViews, fromShortId, reviewStart, toShortId, unpackRows, utcToday, windowFromRecords, worksAfter } from '#common'
 import { recordRuleTiming } from '#content_script/ruleTiming.ts'
 import { readRecords, rewriteStale, worksFromRecords } from '#content_script/searchView/blurbStore.ts'
 import { readStoredLists } from '#content_script/searchView/cache.ts'
@@ -39,7 +39,7 @@ export interface ReviewWindow {
   works: Work[]
   /** Each tracked list's view of its copy as the window was computed from it; a list whose copy hasn't been read by date has none. */
   records: Map<string, ListView>
-  /** Works in the copies on days after the window: what is still to review, roughly. */
+  /** Roughly how many works are left to review after the window ({@link worksAfter}). */
   later: number
 }
 
@@ -107,17 +107,7 @@ export async function computeWindow(request: WindowRequest): Promise<ReviewWindo
     drawn.push(work)
   }
 
-  const after = new Set<string>()
-  for (const record of records.values()) {
-    for (const row of unpackRows(record.rows)) {
-      if (Math.min(row.day, today) > window.end)
-        after.add(row.sid)
-    }
-  }
-  for (const work of window.works)
-    after.delete(work.sid)
-
-  return { window, works: drawn, records, later: after.size }
+  return { window, works: drawn, records, later: worksAfter(records, window, today) }
 }
 
 /**

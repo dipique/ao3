@@ -923,6 +923,28 @@ export function worksToReview(window: Pick<ComputedWindow, 'start' | 'days'>, to
   return total
 }
 
+/**
+ * Roughly how many works are left to review after a window: those in the
+ * lists' copies on the days past its end, through yesterday. Today's works
+ * can't be reviewed until the day is over. An upper bound, since only the rows
+ * are read: a work the rules hide, a list's view filter rejects or the reader
+ * has dealt with is counted too.
+ */
+export function worksAfter(records: ReadonlyMap<string, Pick<ListView, 'rows'>>, window: Pick<ComputedWindow, 'end' | 'works'>, today: Day): number {
+  const shown = new Set(window.works.map(work => work.sid))
+  const latest = new Map<string, Day>()
+  for (const record of records.values()) {
+    for (const row of unpackRows(record.rows))
+      latest.set(row.sid, Math.max(row.day, latest.get(row.sid) ?? row.day))
+  }
+  let total = 0
+  for (const [sid, day] of latest) {
+    if (day > window.end && day < today && !shown.has(sid))
+      total++
+  }
+  return total
+}
+
 /** What {@link planRecordMigration} makes of the read records an older build kept. */
 export interface RecordMigration {
   /** Copies to store, by key. */

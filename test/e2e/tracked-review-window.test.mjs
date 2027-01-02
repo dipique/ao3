@@ -55,7 +55,7 @@ describe('tracked review: the window', { skip }, () => {
   const shared = works([[since, 1]])
   const alpha = listing('alpha', [
     ...shared,
-    ...works([[since, 2], [since + 1, 3], [since + 2, 3], [since + 3, 3], [since + 4, 3], [since + 5, 3]]),
+    ...works([[since, 2], [since + 1, 3], [since + 2, 3], [since + 3, 3], [since + 4, 3], [since + 5, 3], [TODAY, 2]]),
   ], { entry: { alias: 'Alpha', since } })
   const beta = search('beta', [...shared], { entry: { alias: 'Beta', since } })
   // No alias: the facet falls back to the tail of the list's own address.
@@ -174,7 +174,8 @@ describe('tracked review: the window', { skip }, () => {
   test('the notes line counts the lists and what is still waiting', async () => {
     const bar = await toolbar()
     // Nineteen works across the three lists from the window's start through
-    // today, the one Alpha and Beta share counted once, ten of them in the window.
+    // yesterday, the one Alpha and Beta share counted once, ten of them in the
+    // window. Today's two can't be reviewed until the day is over.
     assert.deepEqual(bar.notes, [3, 9])
     assert.deepEqual(bar.warnings, [], 'nothing to warn about')
   })

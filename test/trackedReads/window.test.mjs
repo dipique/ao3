@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
 import { dayOf } from '../../src/common/trackedLists.ts'
-import { packRows, readQuery, windowFromRecords, worksToReview } from '../../src/common/trackedReads.ts'
+import { packRows, readQuery, windowFromRecords, worksAfter, worksToReview } from '../../src/common/trackedReads.ts'
 
 const TODAY = dayOf('20 Sep 2026')
 const START = dayOf('10 Sep 2026')
@@ -299,5 +299,40 @@ describe('worksToReview', () => {
 
   test('reviewed through yesterday, nothing is waiting: today\'s works wait for the day to end', () => {
     assert.equal(worksToReview(through({ start: TODAY }), TODAY), 0)
+  })
+})
+
+describe('worksAfter', () => {
+  const a = list('a')
+  const b = list('b')
+  /** The works after a window ending on START + 1, given each list's rows. */
+  const after = (rowsOf, over = {}) => {
+    const records = Object.entries(rowsOf).map(([id, rows]) => [id, read(list(id), TODAY - 1, rows)])
+    const window = compute([a, b], records, { endOverride: START + 1, ...over })
+    return worksAfter(new Map(records), window, TODAY)
+  }
+
+  test('works from the day after the window through yesterday', () => {
+    assert.equal(after({ a: many('w', [[START, 3], [START + 1, 2], [START + 2, 4], [TODAY - 1, 1]]) }), 5)
+  })
+
+  test('today’s works, and any dated past today, wait for the day to end', () => {
+    assert.equal(after({ a: many('w', [[START, 3], [START + 2, 4], [TODAY, 6], [TODAY + 1, 2]]) }), 4)
+  })
+
+  test('a window through yesterday leaves none, whatever today holds', () => {
+    assert.equal(after({ a: many('w', [[START, 3], [TODAY, 11]]) }, { endOverride: TODAY - 1 }), 0)
+  })
+
+  test('a preview of today leaves none', () => {
+    assert.equal(after({ a: many('w', [[TODAY - 1, 2], [TODAY, 3]]) }, { start: TODAY }), 0)
+  })
+
+  test('a work two lists hold is one work, on the later of its days', () => {
+    assert.equal(after({ a: [['x', START + 3], ['y', START + 3]], b: [['x', START + 4], ['y', TODAY]] }), 1)
+  })
+
+  test('a work the window shows isn’t waiting too, though a list that doesn’t want it has it later', () => {
+    assert.equal(after({ a: [['x', START]], b: [['x', START + 4]] }, { member: id => id !== 'b' }), 0)
   })
 })

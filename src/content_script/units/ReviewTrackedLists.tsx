@@ -1012,12 +1012,12 @@ function drawStrip(strip: HTMLElement, window: TrackedReviewCache): void {
   }))
 }
 
-/** `5 lists · about 412 more to review`. */
+/** `5 lists · ~412 more after this batch`. */
 function noteLine(lists: readonly TrackedList[], later: number | undefined): string {
   const tracked = lists.filter(list => list.tracked).length
   const parts = [`${tracked} ${tracked === 1 ? 'list' : 'lists'}`]
   if (later && later > 0)
-    parts.push(`~${later.toLocaleString()} works to review`)
+    parts.push(`~${later.toLocaleString()} more after this batch`)
   return parts.join(' · ')
 }
 
